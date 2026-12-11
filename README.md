@@ -6,6 +6,9 @@
 - `projects/`: по папке на каждый проект, у каждого свой `README.md`,
   `CLAUDE.md` и `KNOWLEDGE.md`.
 - `projects/_template/`: шаблон для нового проекта.
+- `.claude/skills/`: общие скиллы, доступны во всех проектах.
+  - `/grill-me`: допрос раундами, чтобы отточить план или идею (вопросы формой).
+    Изменённая версия скилла из [mattpocock/skills](https://github.com/mattpocock/skills), MIT.
 
 ## Новый проект
 
