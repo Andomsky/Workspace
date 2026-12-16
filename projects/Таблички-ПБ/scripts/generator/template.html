@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Генератор табличек ПБ</title>
+<style>
+@font-face { font-family: 'PBNames'; src: url(data:font/woff;base64,__FONT__) format('woff'); }
+@page { size: 1698pt 1131pt; margin: 0; }
+:root { --ink:#1d2433; --muted:#5b6475; --line:#d9dde5; --blue:#0066cc; --bad:#c62828; --warn:#a15c00; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 "Segoe UI", Arial, sans-serif; color: var(--ink); background: #f4f6f9; }
+header { background: #fff; border-bottom: 1px solid var(--line); padding: 16px 24px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.sub { color: var(--muted); }
+main { padding: 16px 24px 40px; max-width: 1500px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+.steps { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+button, .file { font: inherit; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--blue);
+  background: var(--blue); color: #fff; cursor: pointer; }
+button.sec { background: #fff; color: var(--blue); }
+button:disabled { opacity: .45; cursor: default; }
+input[type=file] { display: none; }
+input.t, select { font: inherit; padding: 3px 5px; border: 1px solid var(--line); border-radius: 4px; width: 100%; }
+#msg { margin-top: 10px; }
+.err { color: var(--bad); } .warn { color: var(--warn); } .ok { color: #2e7d32; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+th { position: sticky; top: 0; background: #fff; z-index: 1; }
+td.n { color: var(--muted); white-space: nowrap; }
+col.w-title { width: 24%; } col.w-l2 { width: 20%; } col.w-hdr { width: 9%; } col.w-sm { width: 6%; } col.w-p { width: 12%; }
+tr.bad td { background: #fdecea; } tr.warn td { background: #fff6e0; }
+.status { min-width: 170px; }
+details { margin-top: 8px; } summary { cursor: pointer; color: var(--muted); }
+.rules { display: grid; grid-template-columns: 220px 1fr; gap: 6px 12px; margin-top: 8px; }
+#pages { display: flex; flex-wrap: wrap; gap: 10px; }
+.page { width: 330px; background: #fff; box-shadow: 0 0 0 1px var(--line); position: relative; }
+.page svg { display: block; width: 100%; height: auto; }
+.page .num { position: absolute; left: 4px; top: 2px; font-size: 11px; color: var(--muted); }
+@media print {
+  body { background: #fff; }
+  header, .card, .noprint { display: none !important; }
+  main { padding: 0; max-width: none; }
+  #pages { display: block; }
+  .page { width: 1698pt; height: 1131pt; box-shadow: none; page-break-after: always; overflow: hidden; }
+  .page:last-child { page-break-after: auto; }
+  .page svg { width: 1698pt; height: 1131pt; }
+  .page .num { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Генератор табличек ПБ</h1>
+  <div class="sub">Excel-перечень → многостраничный SVG (Inkscape) и PDF. Работает без интернета и без установки.
+    Оформление вшито из примера «__TEMPLATE_NAME__» (страница 1).</div>
+</header>
+<main>
+  <div class="card">
+    <div class="steps">
+      <label class="file" for="xlsx">1. Выбрать Excel…</label>
+      <input type="file" id="xlsx" accept=".xlsx">
+      <button id="btnSvg" disabled>2. Скачать SVG</button>
+      <button id="btnPrint" class="sec" disabled>3. Печать в PDF (запасной путь)</button>
+      <span class="sub">Имя файла:</span>
+      <input class="t" id="outName" style="width:220px" value="__OUT_NAME__">
+    </div>
+    <div id="msg" class="sub">Порядок строк Excel = порядок страниц. Правила разбора — ниже, в «Правилах».</div>
+    <details>
+      <summary>Правила разбора Excel (можно поменять под новый перечень)</summary>
+      <div class="rules">
+        <label for="rSections">Участки разделов</label>
+        <input class="t" id="rSections" value="__SECTIONS__">
+        <label for="rAbbr">Аббревиатуры для заголовка</label>
+        <input class="t" id="rAbbr" value="__ABBR__">
+        <span></span>
+        <span class="sub">Строка-раздел = строка без категории, класса и ответственного, последнее слово которой — участок
+          из списка. Аббревиатура из списка, найденная в названии, уходит в заголовок и убирается из названия
+          (проверяются по порядку, длинные ставьте раньше). Нет аббревиатуры → участок раздела.
+          Название, которое не влезает в строку 70px, делится на 2 строки без заголовка (60px, иначе 50px).
+          Особые строки прошлого перечня (ОТНиЗиС, АУПТ и др.) зашиты в генератор.</span>
+      </div>
+    </details>
+  </div>
+
+  <div class="card noprint" id="tableCard" hidden>
+    <div class="sub" style="margin-bottom:8px">Проверьте таблицу. Всё можно поправить прямо здесь — SVG и PDF возьмут исправленные значения.
+      Если заполнена «Строка 2», название идёт в 2 строки и заголовок не выводится (как в примере).</div>
+    <div style="max-height:60vh;overflow:auto">
+      <table>
+        <colgroup><col><col><col class="w-hdr"><col class="w-title"><col class="w-l2"><col style="width:5%"><col class="w-sm"><col class="w-sm"><col class="w-p"><col></colgroup>
+        <thead><tr><th>№</th><th>Excel</th><th>Заголовок</th><th>Название / строка 1</th><th>Строка 2</th>
+          <th>Кегль 2 стр.</th><th>Катег.</th><th>Класс</th><th>Ответственный</th><th class="status">Проверка</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="pages"></div>
+</main>
+
+<script>
+'use strict';
+// ===== Данные шаблона (вшиты из примера скриптом make_html.py) =====
+const T = __CONFIG__;
+const STATIC = __STATIC__;
+const SVG_HEAD = __HEAD__;
+const SPECIAL = T.special;
+
+// ===== Утилиты =====
+const $ = id => document.getElementById(id);
+const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim();
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#x27;');
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const f4 = x => x.toFixed(4);
+const num = x => String(x);                  // как Python str(float) для чисел шаблона
+const upper = s => s.toUpperCase().replaceAll('ЦРПИК', 'ЦРПиК');
+const quotes = s => s.replace(/"([^"]*)"/g, '«$1»');
+function fio(s) {
+  s = norm(s);
+  if (!s) return { v: '' };
+  const m = s.match(/^((?:[А-ЯЁ]\.\s*)+)\s*([А-ЯЁ][а-яё-]+)$/);
+  if (!m) return { v: s, err: 'ФИО не разобрано: «' + s + '», проверьте вид «Фамилия И.О.»' };
+  return { v: m[2] + ' ' + m[1].replace(/ /g, '') };
+}
+function val(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number' && Number.isInteger(v)) return String(v);
+  return norm(v);
+}
+
+// ===== Чтение .xlsx (zip + XML) без библиотек =====
+async function unzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), files = {};
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--)
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('Файл не похож на .xlsx (нет zip-оглавления)');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  for (let k = 0; k < count; k++) {
+    const method = dv.getUint16(p + 10, true), csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const loc = dv.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+    files[name] = { method, csize, loc };
+    p += 46 + nlen + xlen + clen;
+  }
+  return async name => {
+    const f = files[name];
+    if (!f) return null;
+    const start = f.loc + 30 + dv.getUint16(f.loc + 26, true) + dv.getUint16(f.loc + 28, true);
+    const data = u8.subarray(start, start + f.csize);
+    if (f.method === 0) return dec.decode(data);
+    if (f.method !== 8) throw new Error('Неизвестное сжатие в .xlsx: ' + f.method);
+    const ds = new DecompressionStream('deflate-raw');
+    const out = new Response(new Blob([data]).stream().pipeThrough(ds));
+    return dec.decode(await out.arrayBuffer());
+  };
+}
+const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+const byTag = (node, tag) => Array.from(node.getElementsByTagNameNS('*', tag));
+function colIndex(ref) { let n = 0; for (const ch of ref.match(/^[A-Z]+/)[0]) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; }
+
+async function readXlsx(buf) {
+  const get = await unzip(buf);
+  const wb = xml(await get('xl/workbook.xml'));
+  const sheets = byTag(wb, 'sheet');
+  const view = byTag(wb, 'workbookView')[0];
+  const active = view ? +(view.getAttribute('activeTab') || 0) : 0;
+  const sheet = sheets[Math.min(active, sheets.length - 1)];
+  const rid = sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+  const rels = xml(await get('xl/_rels/workbook.xml.rels'));
+  let target = byTag(rels, 'Relationship').find(r => r.getAttribute('Id') === rid).getAttribute('Target');
+  target = target.startsWith('/') ? target.slice(1) : 'xl/' + target;
+  const sstText = await get('xl/sharedStrings.xml');
+  const sst = sstText ? byTag(xml(sstText), 'si').map(si =>
+    byTag(si, 't').filter(t => !byTag(si, 'rPh').some(r => r.contains(t))).map(t => t.textContent).join('')) : [];
+  const ws = xml(await get(target));
+  const rows = [];
+  for (const r of byTag(ws, 'row')) {
+    const cells = [];
+    for (const c of byTag(r, 'c')) {
+      const t = c.getAttribute('t'), v = byTag(c, 'v')[0];
+      let value = null;
+      if (t === 's') value = sst[+v.textContent];
+      else if (t === 'inlineStr') value = byTag(c, 't').map(x => x.textContent).join('');
+      else if (t === 'str' || t === 'e') value = v ? v.textContent : null;
+      else if (t === 'b') value = v ? (v.textContent === '1' ? 'TRUE' : 'FALSE') : null;
+      else if (v) value = Number(v.textContent);
+      if (value === '') value = null;
+      cells[colIndex(c.getAttribute('r'))] = value;
+    }
+    rows.push({ n: +r.getAttribute('r'), cells });
+  }
+  return rows;
+}
+
+// ===== Разбор перечня (как build.py) =====
+function readPlates(rows) {
+  const SECTIONS = new Set($('rSections').value.split(',').map(norm).filter(Boolean));
+  const ABBR = $('rAbbr').value.split(',').map(norm).filter(Boolean);
+  let section = null; const plates = [], problems = [];
+  for (const { n, cells } of rows) {
+    const a = norm(cells[0]);
+    if (!a) continue;
+    const rest = [1, 2, 3].map(i => cells[i] ?? null);
+    if (rest.every(v => v === null) && SECTIONS.has(a.split(' ').pop())) { section = a.split(' ').pop(); continue; }
+    if (a.toUpperCase() === 'НАИМЕНОВАНИЕ ПОМЕЩЕНИЯ') continue;
+    if (section === null) { problems.push('Строка ' + n + ' до первого раздела: «' + a + '» — пропущена'); continue; }
+    const person = fio(cells[3]);
+    const p = { row: n, section, excel: a, cat: val(cells[1]), cls: val(cells[2]), person: person.v,
+                lines: null, size: null, header: null, title: '', note: person.err || '' };
+    const key = a.toLowerCase();
+    const k = Object.keys(SPECIAL).find(k => key.startsWith(k));
+    if (k) {
+      const sp = SPECIAL[k];
+      p.header = sp.header;
+      if (sp.lines) { p.lines = sp.lines.slice(); p.size = sp.size; } else p.title = sp.title;
+    } else {
+      let hdr = section, title = a;
+      for (const ab of ABBR) {
+        if (new RegExp('(^|\\s)' + reEsc(ab) + '(\\s|$)').test(a)) {
+          hdr = ab;
+          title = norm(a.replace(new RegExp('(^|\\s)' + reEsc(ab) + '(?=\\s|$)', 'g'), ' '));
+          break;
+        }
+      }
+      p.header = hdr; p.title = quotes(upper(title));
+    }
+    plates.push(p);
+  }
+  return { plates, problems };
+}
+
+// ===== Ширина текста (Arial из Windows) =====
+const ctx = document.createElement('canvas').getContext('2d');
+function width(text, size) { ctx.font = size + 'px Arial'; return ctx.measureText(text).width; }
+function splitTwo(text) {           // предложение разбивки: самая ровная пара строк
+  const w = text.split(' '); let best = null;
+  for (let i = 1; i < w.length; i++) {
+    const a = w.slice(0, i).join(' '), b = w.slice(i).join(' ');
+    const m = Math.max(width(a, 60), width(b, 60));
+    if (!best || m < best.m) best = { a, b, m };
+  }
+  return best ? [best.a, best.b] : [text, ''];
+}
+function autoFix(p) {               // новое длинное название → 2 строки, отметить для проверки
+  if (!p.lines && width(p.title, T.TTL.size) > T.TITLE_MAX_W) {
+    const [a, b] = splitTwo(p.title);
+    const size = Math.max(width(a, 60), width(b, 60)) <= T.TWO['60'].inline ? 60 : 50;
+    p.lines = [a, b]; p.size = size; p.header = null;
+    p.note = (p.note ? p.note + '; ' : '') + 'не влезало в строку — разбито автоматически, проверьте';
+  }
+}
+function check(p) {
+  const out = [];
+  if (p.note) out.push(['warn', p.note]);
+  if (p.lines) {
+    const lim = T.TWO[String(p.size)].inline;
+    p.lines.forEach((ln, i) => { if (width(ln, p.size) > lim) out.push(['bad', 'строка ' + (i + 1) + ' не влезает в ' + p.size + 'px']); });
+  } else if (width(p.title, T.TTL.size) > T.TITLE_MAX_W) out.push(['bad', 'не влезает в строку: заполните «Строка 2»']);
+  if (!p.person) out.push(['warn', 'нет ответственного']);
+  return out;
+}
+
+// ===== SVG для Inkscape (байт в байт как build.py) =====
+function staticXml(suffix) { return STATIC.map(x => x.replace(/\bid="([^"]+)"/g, (m, id) => 'id="' + id + '-p' + suffix + '"')); }
+function svgPageTexts(p, n) {
+  const out = [], B = T.BLUE;
+  if (p.header) {
+    const h = T.HDR;
+    out.push(`<text x="${num(h.x)}" y="${num(h.y)}" id="hdr${n}" xml:space="preserve" ` +
+      `style="font-size:${h.size}px;white-space:pre;inline-size:${num(h.inline)};display:inline" ` +
+      `transform="translate(${num(h.tx)},${num(h.ty)})"><tspan x="${num(h.x)}" y="${num(h.y)}">` +
+      `<tspan style="font-family:Arial;text-align:center;text-anchor:middle">${esc(p.header)}` +
+      `</tspan></tspan></text>`);
+  }
+  if (p.lines) {
+    const g = T.TWO[String(p.size)], lh = (g.y2 - g.y1) / p.size, al = 'text-align:center;text-anchor:middle';
+    out.push(`<text x="${num(g.x)}" y="${num(g.y1)}" id="ttl${n}" xml:space="preserve" ` +
+      `style="font-size:${p.size}px;line-height:${f4(lh)};font-family:Arial;` +
+      `white-space:pre;inline-size:${num(g.inline)};display:inline;fill:${B};` +
+      `fill-opacity:1;stroke:${B};stroke-opacity:1" ` +
+      `transform="translate(${f4(g.tx)},${f4(g.ty)})">` +
+      `<tspan x="${num(g.x)}" y="${num(g.y1)}"><tspan style="${al}">${esc(p.lines[0])}\n` +
+      `</tspan></tspan><tspan x="${num(g.x)}" y="${num(g.y2)}"><tspan style="${al}">` +
+      `${esc(p.lines[1])}</tspan></tspan></text>`);
+  } else {
+    const t = T.TTL, st = `font-size:${t.size}px;font-family:Arial;text-align:center;text-anchor:middle;fill:${B}`;
+    out.push(`<text x="${num(t.x)}" y="${num(t.y0)}" id="ttl${n}" xml:space="preserve" ` +
+      `style="white-space:pre;inline-size:${num(t.inline)};display:inline" ` +
+      `transform="translate(${num(t.tx)},${num(t.ty)})">` +
+      `<tspan x="${num(t.x)}" y="${num(t.y0)}"><tspan style="${st}">\n</tspan></tspan>` +
+      `<tspan x="${num(t.x)}" y="${num(t.y1)}"><tspan style="${st}">${esc(' ' + p.title)}` +
+      `</tspan></tspan></text>`);
+  }
+  [p.cat, p.cls].forEach((v, i) => {
+    const pos = T.VAL[i];
+    if (v) out.push(`<text x="${num(pos.x)}" y="${num(pos.y)}" id="val${n}_${i}" style="font-size:${num(T.VAL_SIZE)}px">${esc(v)}</text>`);
+  });
+  if (p.person) T.NAME.forEach((pos, i) => {
+    const tx = T.NAME_CENTER_X - T.NAME_INLINE / 2 - pos.x;
+    out.push(`<text x="${num(pos.x)}" y="${num(pos.y)}" id="name${n}_${i}" xml:space="preserve" ` +
+      `style="font-size:${num(T.VAL_SIZE)}px;white-space:pre;inline-size:${num(T.NAME_INLINE)};display:inline" ` +
+      `transform="translate(${f4(tx)},${num(pos.ty)})"><tspan x="${num(pos.x)}" y="${num(pos.y)}">` +
+      `<tspan style="fill:${B};text-align:center;text-anchor:middle">${esc(p.person)}` +
+      `</tspan></tspan></text>`);
+  });
+  return out;
+}
+function buildSvg(plates, docName) {
+  const pages = plates.map((p, i) => `<inkscape:page x="${i * T.PAGE_STEP}" y="0" width="${T.PAGE_W}" height="${T.PAGE_H_STR}" id="page${i + 1}"/>`).join('');
+  const head = SVG_HEAD.replace('__PAGES__', pages).replace('__DOCNAME__', esc(docName));
+  const body = [];
+  plates.forEach((p, i) => {
+    const n = i + 1;
+    body.push(`<g id="plate${n}" inkscape:label="${String(n).padStart(2, '0')} ${esc(p.header || '')} ` +
+      `${esc(p.lines ? p.lines.join(' ') : p.title)}" transform="translate(${i * T.PAGE_STEP},0)">`);
+    staticXml(n).forEach(s => body.push('  ' + s));
+    svgPageTexts(p, n).forEach(s => body.push('  ' + s));
+    body.push('</g>');
+  });
+  return '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n' + head + '\n' + body.join('\n') + '\n</svg>\n';
+}
+
+// ===== Страница для экрана и печати (обычная разметка текста) =====
+function printSvg(p) {
+  const out = staticXml('x'), B = T.BLUE, NM = "font-family:'PBNames'";
+  if (p.header) {
+    const h = T.HDR;
+    out.push(`<text x="${h.x + h.tx + h.inline / 2}" y="${h.y + h.ty}" style="font-family:Arial;font-size:${h.size}px;text-anchor:middle">${esc(p.header)}</text>`);
+  }
+  if (p.lines) {
+    const g = T.TWO[String(p.size)], cx = g.x + g.tx + g.inline / 2;
+    [[p.lines[0], g.y1], [p.lines[1], g.y2]].forEach(([t, y]) =>
+      out.push(`<text x="${cx}" y="${y + g.ty}" style="font-family:Arial;font-size:${p.size}px;text-anchor:middle;fill:${B};stroke:${B}">${esc(t)}</text>`));
+  } else {
+    const t = T.TTL;
+    out.push(`<text x="${t.x + t.tx + t.inline / 2}" y="${t.y1 + t.ty}" style="font-family:Arial;font-size:${t.size}px;text-anchor:middle;white-space:pre;fill:${B}">${esc(' ' + p.title)}</text>`);
+  }
+  [p.cat, p.cls].forEach((v, i) => { const pos = T.VAL[i];
+    if (v) out.push(`<text x="${pos.x}" y="${pos.y}" style="${NM};font-size:${T.VAL_SIZE}px">${esc(v)}</text>`); });
+  if (p.person) T.NAME.forEach(pos => out.push(`<text x="${T.NAME_CENTER_X}" y="${pos.y + pos.ty}" style="${NM};font-size:${T.VAL_SIZE}px;text-anchor:middle;fill:${B}">${esc(p.person)}</text>`));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1698 1131">${out.join('')}</svg>`;
+}
+
+// ===== Интерфейс =====
+let PLATES = [];
+function cellInput(i, field, value, idx) {
+  return `<input class="t" data-i="${i}" data-f="${field}"${idx !== undefined ? ` data-k="${idx}"` : ''} value="${esc(value ?? '')}">`;
+}
+function renderTable() {
+  $('rows').innerHTML = PLATES.map((p, i) => {
+    const st = check(p), cls = st.some(s => s[0] === 'bad') ? 'bad' : st.length ? 'warn' : '';
+    const two = !!p.lines;
+    return `<tr class="${cls}"><td class="n">${i + 1}</td><td class="n">стр. ${p.row}</td>
+      <td>${two ? '<span class="sub">— (2 строки)</span>' : cellInput(i, 'header', p.header)}</td>
+      <td>${two ? cellInput(i, 'lines', p.lines[0], 0) : cellInput(i, 'title', p.title)}</td>
+      <td>${cellInput(i, 'lines', two ? p.lines[1] : '', 1)}</td>
+      <td>${two ? `<select data-i="${i}" data-f="size"><option${p.size === 60 ? ' selected' : ''}>60</option><option${p.size === 50 ? ' selected' : ''}>50</option></select>` : ''}</td>
+      <td>${cellInput(i, 'cat', p.cat)}</td><td>${cellInput(i, 'cls', p.cls)}</td><td>${cellInput(i, 'person', p.person)}</td>
+      <td class="status">${st.map(s => `<div class="${s[0] === 'bad' ? 'err' : 'warn'}">${esc(s[1])}</div>`).join('') || '<span class="ok">ок</span>'}</td></tr>`;
+  }).join('');
+}
+function renderPages() {
+  $('pages').innerHTML = PLATES.map((p, i) => `<div class="page"><span class="num">${i + 1}</span>${printSvg(p)}</div>`).join('');
+}
+let timer = null;
+$('rows').addEventListener('input', ev => {
+  const el = ev.target, i = +el.dataset.i, f = el.dataset.f, p = PLATES[i];
+  if (f === 'lines') {
+    const k = +el.dataset.k, v = el.value;
+    if (k === 1 && !p.lines && v.trim()) { p.lines = [p.title, v]; p.size = 60; p.header = null; }
+    else if (p.lines) { p.lines[k] = v; if (k === 1 && !v.trim()) { p.title = p.lines[0]; p.lines = null; p.size = null; p.header = p.section; } }
+  } else if (f === 'size') p.size = +el.value;
+  else p[f] = el.value;
+  p.note = '';
+  clearTimeout(timer);
+  timer = setTimeout(() => { const a = document.activeElement, sel = a && a.dataset ? [a.dataset.i, a.dataset.f, a.dataset.k] : null;
+    renderTable(); renderPages();
+    if (sel) { const q = `[data-i="${sel[0]}"][data-f="${sel[1]}"]` + (sel[2] !== undefined ? `[data-k="${sel[2]}"]` : '');
+      const b = document.querySelector(q); if (b) { b.focus(); if (b.setSelectionRange && b.value) b.setSelectionRange(b.value.length, b.value.length); } }
+  }, 400);
+});
+$('rows').addEventListener('change', ev => { if (ev.target.dataset.f === 'size') { PLATES[+ev.target.dataset.i].size = +ev.target.value; renderTable(); renderPages(); } });
+
+function say(html, cls) { $('msg').className = cls || 'sub'; $('msg').innerHTML = html; }
+let LAST = null;   // { rows, name } последнего прочитанного Excel
+function load() {
+  const { plates, problems } = readPlates(LAST.rows);
+  plates.forEach(autoFix);
+  PLATES = plates;
+  renderTable(); renderPages();
+  $('tableCard').hidden = false; $('btnSvg').disabled = $('btnPrint').disabled = !plates.length;
+  const bad = plates.filter(p => check(p).some(s => s[0] === 'bad')).length;
+  const warn = plates.filter(p => check(p).length).length - bad;
+  say(`Файл «${esc(LAST.name)}»: табличек <b>${plates.length}</b>. ` +
+    (bad ? `<span class="err">Ошибок: ${bad} — исправьте красные строки.</span> ` : '') +
+    (warn ? `<span class="warn">Проверить: ${warn} (жёлтые строки).</span> ` : '') +
+    (problems.length ? '<br><span class="warn">' + problems.map(esc).join('<br>') + '</span>' : '') +
+    (!bad && !warn && !problems.length ? '<span class="ok">Замечаний нет.</span>' : ''), '');
+}
+$('xlsx').addEventListener('change', async ev => {
+  const file = ev.target.files[0]; if (!file) return;
+  try {
+    if (typeof DecompressionStream === 'undefined') throw new Error('Браузер слишком старый: откройте файл в свежем Chrome или Edge');
+    await document.fonts.ready;
+    LAST = { rows: await readXlsx(await file.arrayBuffer()), name: file.name };
+    load();
+    if (!document.fonts.check('70px Arial')) say($('msg').innerHTML + '<br><span class="warn">В системе не найден шрифт Arial — ширины названий могут быть неточны.</span>', '');
+  } catch (e) { say('Не удалось прочитать файл: ' + esc(e.message), 'err'); }
+  ev.target.value = '';
+});
+['rSections', 'rAbbr'].forEach(id => $(id).addEventListener('change', () => {
+  if (!LAST) return;
+  load();
+  say($('msg').innerHTML + '<br><span class="sub">Правила изменены — перечень перечитан, правки в таблице сброшены.</span>', '');
+}));
+$('btnSvg').addEventListener('click', async () => {
+  if (PLATES.some(p => check(p).some(s => s[0] === 'bad')) && !confirm('Есть красные строки (текст не влезает). Всё равно скачать?')) return;
+  const name = norm($('outName').value) || 'Таблички';
+  const text = buildSvg(PLATES, name + '.svg');
+  // Диалог «Сохранить как» (Chrome/Edge): имя и папка выбираются сразу.
+  if (window.showSaveFilePicker && !window.__noPicker) {
+    try {
+      const h = await showSaveFilePicker({ suggestedName: name + '.svg',
+        types: [{ description: 'SVG (Inkscape)', accept: { 'image/svg+xml': ['.svg'] } }] });
+      const w = await h.createWritable(); await w.write(text); await w.close();
+      say(`Сохранено: «${esc(h.name)}». PDF: откройте его в Inkscape → Файл → Сохранить копию… → PDF.`, 'ok');
+      return;
+    } catch (e) { if (e.name === 'AbortError') return; }   // иначе — обычное скачивание
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
+  a.download = name + '.svg'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+$('btnPrint').addEventListener('click', () => window.print());
+window.__test = { readXlsx, readPlates, buildSvg, get plates() { return PLATES; } };
+</script>
+</body>
+</html>

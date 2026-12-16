@@ -53,5 +53,11 @@
   постранично. Перед ней: `cp .cache/Arial.TTF ~/.local/share/fonts/`
   и sans-serif → DejaVu Sans в `~/.config/fontconfig/fonts.conf`
   (см. KNOWLEDGE.md).
+- Генератор для рабочего ПК (без Python): `python3 scripts/generator/make_html.py`
+  собирает `инструменты/Генератор.html` (офлайн, Chrome/Edge) и архив
+  `.cache/Таблички-ПБ-рабочий-ПК.zip` (в git не кладём). Логика генератора —
+  перенос `build.py` на JS: меняешь правила в `build.py` — правь и
+  `scripts/generator/template.html`, затем пересобери. Проверка: SVG из
+  генератора на том же Excel должен совпасть с `результат/*.svg` байт в байт.
 - Новое длинное название (не влезает в строку) скрипт не угадывает:
   он остановится и попросит добавить разбивку в `SPECIAL` в `build.py`.
