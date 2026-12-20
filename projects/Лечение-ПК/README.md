@@ -52,8 +52,10 @@ Hiddify должен быть подключён. Порт смешанного 
 ```bash
 echo "HTTPProxyServer 127.0.0.1" | sudo tee -a /etc/clamav/freshclam.conf
 echo "HTTPProxyPort 12334" | sudo tee -a /etc/clamav/freshclam.conf
+grep -i proxy /etc/clamav/freshclam.conf   # ровно две строки: Server и Port
 sudo systemctl stop clamav-freshclam
-sudo freshclam
+sudo rm -f /var/lib/clamav/freshclam.dat  # сброс «штрафа» после 403 без VPN
+sudo freshclam                            # только с sudo, иначе нет прав на лог
 ```
 
 ### Шаг 4. Проверка диска Windows ClamAV (главное)

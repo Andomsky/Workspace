@@ -4,6 +4,20 @@
 найденные факты, источники, решения и причины, по которым их приняли.
 Новые записи добавляем сверху.
 
+## 2026-12-20 — freshclam: «штраф» после 403 и как его сбросить
+
+- Вывод: служба `clamav-freshclam` стартует сразу после `apt install clamav`
+  и без VPN получает 403 от CDN (в cf-ray суффикс `-DME`, московский узел Cloudflare).
+  `freshclam` запоминает это в `/var/lib/clamav/freshclam.dat` и потом до даты
+  окончания «штрафа» (около суток) даже не пытается скачать базы:
+  «You are still on cool-down until after ...».
+- Решение: `sudo systemctl stop clamav-freshclam && sudo rm -f /var/lib/clamav/freshclam.dat`,
+  затем `sudo freshclam` через прокси. Файл создаётся заново.
+- Ещё ошибки по ходу: `freshclam` без `sudo` падает на правах к
+  `/var/log/clamav/freshclam.log`. В конфиге нужны `HTTPProxyServer` и `HTTPProxyPort`,
+  а не два `HTTPProxyServer`.
+- Откуда: вывод freshclam у пользователя, 2026-12-20.
+
 ## 2026-12-20 — Ubuntu 26.04 live: факты среды
 
 - Ubuntu 26.04.1 live монтирует NTFS драйвером ntfs3 в `/run/media/ubuntu/<UUID или метка>`
