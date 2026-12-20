@@ -47,10 +47,40 @@ clamscan --version
 
 ### Шаг 3. Обновление баз ClamAV через прокси Hiddify
 
+Hiddify должен быть подключён. Порт смешанного прокси у пользователя: 12334.
+
 ```bash
-P=ПОРТ_ИЗ_HIDDIFY
-printf 'HTTPProxyServer 127.0.0.1\nHTTPProxyPort %s\n' "$P" | sudo tee -a /etc/clamav/freshclam.conf
+echo "HTTPProxyServer 127.0.0.1" | sudo tee -a /etc/clamav/freshclam.conf
+echo "HTTPProxyPort 12334" | sudo tee -a /etc/clamav/freshclam.conf
+sudo systemctl stop clamav-freshclam
 sudo freshclam
+```
+
+### Шаг 4. Проверка диска Windows ClamAV (главное)
+
+Скрипт [scripts/skan.sh](scripts/skan.sh) запускает один проход `clamscan`
+с PUA. Обычные угрозы удаляет сразу, как только найдёт (`<имя>-udaleno.txt`),
+PUA и Heuristics только пишет в отчёт (`<имя>-pua.txt`). Пропускает pagefile,
+hiberfil, swapfile и System Volume Information. Отчёты лежат в `/home/ubuntu/skan/`.
+Проверен на тестовых сигнатурах (.hdb): удаление, архивы, PUA, исключения,
+кириллица и пробелы в путях.
+
+```bash
+wget -O ~/skan.sh "https://raw.githubusercontent.com/Andomsky/Workspace/ccr-492076b9-guhiie/projects/Лечение-ПК/scripts/skan.sh"
+sudo bash ~/skan.sh /run/media/ubuntu/661E25191E24E431 windows
+```
+
+### Шаг 5. Ручной поиск следов вируса (по желанию, только чтение)
+
+Скрипт [scripts/ruchnoy-poisk.sh](scripts/ruchnoy-poisk.sh) собирает в `~/otchet1.txt`
+hosts, задачи планировщика с командами, автозапуск HKLM и HKCU, исключения
+и политики Defender, службы не из System32, папки автозагрузки, свежие папки
+в ProgramData и AppData. Можно запускать во второй вкладке терминала, пока идёт
+проверка. Проверен на тестовых данных: задачи в UTF-16, тестовые кусты реестра.
+
+```bash
+wget -O ~/poisk.sh "https://raw.githubusercontent.com/Andomsky/Workspace/ccr-492076b9-guhiie/projects/Лечение-ПК/scripts/ruchnoy-poisk.sh"
+bash ~/poisk.sh /run/media/ubuntu/661E25191E24E431
 ```
 
 ## Статус
