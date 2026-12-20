@@ -45,18 +45,20 @@ clamscan --version
    никому не показывать), подключиться в режиме прокси.
 4. В настройках Hiddify найти порт смешанного прокси (mixed port).
 
-### Шаг 3. Обновление баз ClamAV через прокси Hiddify
+### Шаг 3. Обновление баз ClamAV через VPN Hiddify
 
-Hiddify должен быть подключён. Порт смешанного прокси у пользователя: 12334.
+Сработало так: Hiddify в **режиме VPN** (TUN), прокси в `freshclam.conf` не нужен.
+В режиме VPN порт смешанного прокси (12334) не отвечал: ошибка `(7) Could not connect`.
 
 ```bash
-echo "HTTPProxyServer 127.0.0.1" | sudo tee -a /etc/clamav/freshclam.conf
-echo "HTTPProxyPort 12334" | sudo tee -a /etc/clamav/freshclam.conf
-grep -i proxy /etc/clamav/freshclam.conf   # ровно две строки: Server и Port
+wget -qO- https://ipinfo.io/country; echo                 # должно быть НЕ RU
+sudo sed -i '/^HTTPProxy/d' /etc/clamav/freshclam.conf     # убрать прокси, если добавляли
 sudo systemctl stop clamav-freshclam
-sudo rm -f /var/lib/clamav/freshclam.dat  # сброс «штрафа» после 403 без VPN
-sudo freshclam                            # только с sudo, иначе нет прав на лог
+sudo rm -f /var/lib/clamav/freshclam.dat                   # сброс «штрафа» после 403 без VPN
+sudo freshclam                                             # только с sudo
 ```
+
+Результат 2026-12-20: daily 28217, main 63, bytecode 339, всё скачалось через DE.
 
 ### Шаг 4. Проверка диска Windows ClamAV (главное)
 
