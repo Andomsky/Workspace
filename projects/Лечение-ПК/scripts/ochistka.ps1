@@ -140,10 +140,18 @@ Info '9. Defender: обновление баз и быстрая проверк�
 $ans = Read-Host 'Обновить базы Defender и запустить быструю проверку сейчас? Введите да или нет'
 if ($ans -eq 'да' -or $ans -eq 'y') {
   try { Update-MpSignature -ErrorAction Stop; Ok 'базы обновлены' } catch { Warn "базы не обновились: $($_.Exception.Message)" }
-  Start-MpScan -ScanType QuickScan
-  $thr = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -gt (Get-Date).AddHours(-1) })
-  if ($thr.Count -eq 0) { Ok 'быстрая проверка: угроз нет' }
+  $scanOk = $true
+  try { Start-MpScan -ScanType QuickScan -ErrorAction Stop }
+  catch {
+    $scanOk = $false
+    Warn "проверка Defender прервалась с ошибкой: $($_.Exception.Message)"
+    Warn 'запустите её заново: Безопасность Windows -> Защита от вирусов и угроз -> Быстрая проверка'
+  }
+  $thr = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -gt (Get-Date).AddHours(-2) })
   foreach ($d in $thr) { Warn "Defender нашёл: $($d.ThreatID) $(@($d.Resources) -join '; ')" }
+  if ($thr.Count -eq 0) {
+    if ($scanOk) { Ok 'быстрая проверка завершена: угроз нет' } else { Skip 'до обрыва проверки угроз не найдено, но проверка не завершена' }
+  }
 }
 
 Info 'Готово. Журнал: C:\Lechenie\ochistka-log.txt'
