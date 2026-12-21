@@ -4,6 +4,39 @@
 найденные факты, источники, решения и причины, по которым их приняли.
 Новые записи добавляем сверху.
 
+## 2026-12-21 — Отчёт ручного поиска №1: что ClamAV пропустил
+
+- **Дата заражения: 2026-12-11.** В этот день созданы задачи майнера,
+  политики Defender, 10 папок из 12 случайных букв в ProgramData, `Install`,
+  `temp.txt`, `D.txt`. В тот же день появились `AppData\Local\KoeiTecmo`
+  (издатель Attack on Titan) и активность qBittorrent. Источник почти наверняка
+  репак игры. Установленная игра лежит на H2A1 в `Games\Attack on Titan 3`.
+- **ClamAV пропустил** в `ProgramData\WindowsTask`: `AppHost.exe` (3.8 МБ),
+  `SRBHost.exe` (28.5 МБ), `WildHost.exe` (26 МБ), `audiodg.exe` (4.4 МБ),
+  `new.xml`, `winlogon.bat`, папки `Autotune` и `Cache`. На AppHost и audiodg
+  стоят исключения Defender, значит, это часть вируса. У части файлов
+  расширенные ACL (`+` в `ls`): вирус защищает их от удаления.
+- `ProgramData\Setup\bip39.txt` — словарь BIP39 для seed-фраз криптокошельков.
+  Признак кражи криптовалюты, вместе с Nanocore.
+- **Задачи планировщика вируса** (маскируются под папку Microsoft):
+  `\Microsoft\Windows\WindowsBackup\{OnlogonCheck, ServiceManager, SystemSupport, WinlogonCheck}`
+  (запускают ReaItekHD), `\Microsoft\Windows\Wininet\{winser, winsers}`
+  (`ProgramData\Windows Tasks Service\winserv.exe`),
+  `\Microsoft\Windows\MapInfoY\RecoveryHosts` (`ProgramData\Microsoft\DRM\BnzGEzTzeDB\MapInfoY.bat`).
+- **Автозапуск:** HKLM Run «Realtek HD Audio» → ReaItekHD\taskhostw.exe.
+- **Defender ослаблен:** исключения `C:\ProgramData` (и в Policies),
+  файлы WindowsTask и ReaItekHD, `C:\Program Files\RDP Wrapper` (признак
+  удалённого доступа по RDP). Политики: MpCloudBlockLevel=0,
+  SpynetReporting=0, SubmitSamplesConsent=2.
+- `AppData\Roaming\RMS_settings` от 2026-12-11: вероятно, следы RMS
+  (Remote Manipulator System, средство удалённого доступа). Нужно проверить.
+- hosts пустой. Папки автозагрузки чистые.
+- Легальное у пользователя, не трогать: Hiddify, zapret (WinDivert в PROGRAMM\4.NETWORK\z7),
+  Radmin VPN, Dr.Web из `D:\delete`, Moo0 SystemMonitor (WinRing0), Intel SUR
+  (задача USER_ESRV_SVC_QUEENCREEK с powershell и task.bat — штатная задача Intel).
+- Второй осмотр: `scripts/poisk2.sh` (содержимое папок, bat/xml, SAM, IFEO,
+  политики, RDP Wrapper, RMS, DemoService, поиск репака).
+
 ## 2026-12-21 — Итоги проверки диска C ClamAV и разбор находок
 
 - Статистика: 343 ГиБ, 1.38 млн файлов, 18.5 ч (около 5.3 МиБ/с, один поток
