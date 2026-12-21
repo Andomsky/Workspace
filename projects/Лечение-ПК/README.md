@@ -74,6 +74,14 @@ wget -O ~/skan.sh "https://raw.githubusercontent.com/Andomsky/Workspace/ccr-4920
 sudo bash ~/skan.sh /run/media/ubuntu/661E25191E24E431 windows
 ```
 
+### Шаг 4б. Проверка папки репака игры на диске H2A1 (только отчёт)
+
+```bash
+udisksctl mount -b /dev/disk/by-label/H2A1
+wget -O ~/skan.sh "https://raw.githubusercontent.com/Andomsky/Workspace/ccr-492076b9-guhiie/projects/Лечение-ПК/scripts/skan.sh"
+sudo bash ~/skan.sh "/run/media/ubuntu/H2A1/Attack on Titan 3 [Repack by SeleZen]" igra otchet
+```
+
 ### Шаг 5. Ручной поиск следов вируса (по желанию, только чтение)
 
 Скрипт [scripts/ruchnoy-poisk.sh](scripts/ruchnoy-poisk.sh) собирает в `~/otchet1.txt`

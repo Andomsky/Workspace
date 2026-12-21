@@ -3,17 +3,20 @@
 #  - обычные угрозы удаляются сразу, как только ClamAV их нашёл, и пишутся в отчёт;
 #  - PUA (нежелательные программы, в т.ч. майнеры) и Heuristics только в отчёт.
 # Один проход вместо двух: результат тот же, времени вдвое меньше.
-# Запуск: sudo bash skan.sh <папка> <имя-отчёта>
+# Запуск: sudo bash skan.sh <папка> <имя-отчёта> [otchet]
 # Пример: sudo bash skan.sh /run/media/ubuntu/661E25191E24E431 windows
+# Третий аргумент otchet: ничего не удалять, только отчёт (<имя>-naideno.txt).
 # Отчёты: /home/ubuntu/skan/<имя>-udaleno.txt, <имя>-pua.txt, <имя>-log.txt
 # Доп. параметры clamscan можно передать через переменную CLAM_EXTRA.
 
 set -u
 P="${1:?Укажите папку для проверки}"
 N="${2:-disk}"
+REZHIM="${3:-udalyat}"
 L="${SKAN_DIR:-/home/ubuntu/skan}"
 mkdir -p "$L"
 DEL="$L/$N-udaleno.txt"; PUA="$L/$N-pua.txt"; LOG="$L/$N-log.txt"
+[ "$REZHIM" = otchet ] && DEL="$L/$N-naideno.txt"
 
 echo "=== $P, начало $(date '+%F %T')" | tee -a "$DEL" "$PUA"
 
@@ -30,7 +33,9 @@ while IFS= read -r line; do
     PUA.*|Heuristics.*)
       echo "PUA  $s | $f" | tee -a "$PUA" ;;
     *)
-      if [ -e "$f" ] && rm -f -- "$f" && [ ! -e "$f" ]; then
+      if [ "$REZHIM" = otchet ]; then
+        echo "НАЙДЕН  $s | $f" | tee -a "$DEL"
+      elif [ -e "$f" ] && rm -f -- "$f" && [ ! -e "$f" ]; then
         echo "УДАЛЁН  $s | $f" | tee -a "$DEL"
       else
         echo "НЕ УДАЛЁН  $s | $f" | tee -a "$DEL"
@@ -40,4 +45,4 @@ done
 
 echo "=== конец $(date '+%F %T')" | tee -a "$DEL" "$PUA"
 echo "Итоги ClamAV:"; sed -n '/SCAN SUMMARY/,$p' "$LOG" | tail -12
-echo "Удалено: $(grep -c '^УДАЛЁН' "$DEL")   Не удалось удалить: $(grep -c '^НЕ УДАЛЁН' "$DEL")   PUA в отчёте: $(grep -c '^PUA' "$PUA")"
+echo "Удалено: $(grep -c '^УДАЛЁН' "$DEL")   Не удалось удалить: $(grep -c '^НЕ УДАЛЁН' "$DEL")   Найдено без удаления: $(grep -c '^НАЙДЕН' "$DEL")   PUA в отчёте: $(grep -c '^PUA' "$PUA")"
