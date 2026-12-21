@@ -4,6 +4,40 @@
 найденные факты, источники, решения и причины, по которым их приняли.
 Новые записи добавляем сверху.
 
+## 2026-12-21 — Отчёт осмотра №2: как вирус защищался и удалённый доступ
+
+- **Блокировка антивирусов, три слоя:**
+  1. `ProgramData\WindowsTask\winlogon.bat` применяет **AppLocker**:
+     `Set-AppLockerPolicy -XMLPolicy C:\ProgramData\WindowsTask\new.xml`.
+     Правила хранятся в реестре (`HKLM\SOFTWARE\Policies\Microsoft\Windows\SrpV2`)
+     и в `C:\Windows\System32\AppLocker`, поэтому удаления new.xml мало:
+     политику нужно сбросить в Windows.
+  2. `HKCU\...\Policies\Explorer\DisallowRun` — 27 имён установщиков
+     антивирусов (ESET, Avast, HitmanPro, CureIt, Dr.Web, MBSetup, TDSSKiller…),
+     создано 2026-12-11 12:42.
+  3. Исключения и политики Defender (см. отчёт №1).
+- **Удалённый доступ:** `ProgramData\Windows Tasks Service\winserv.exe`
+  (10.6 МБ, 2021) + `settings.dat` + журнал `AppData\Roaming\RMS_settings\Logs\rms_log_2026-12.html`.
+  Похоже на переименованный хост RMS (Remote Manipulator System). Запускается
+  задачами `Wininet\winser/winsers`. RDP Wrapper не установлен, TermService
+  штатный (termsrv.dll).
+- **Скрытый пользователь:** `Winlogon\SpecialAccounts\UserList\John=0`
+  (2026-12-11 12:43), но учётной записи John в SAM нет. Пользователи
+  в SAM штатные: Администратор, Гость, DefaultAccount, WDAGUtilityAccount,
+  WsiAccount и две учётки владельца.
+- Прочий мусор вируса от 2026-12-11: 15 пустых папок из 12 случайных букв
+  в ProgramData, `ProgramData\Install\del.bat, Del3.bat`, пустой
+  `ProgramData\Google\Chrome\updater.exe` (0 байт), пустая `DRM\BnzGEzTzeDB`.
+- `DemoService` (`Program Files (x86)\DemoService` с AuraInstallLog*.txt
+  и `Common Files\InstallShield\DemoService`) датирован 2025-04-17, днём
+  установки Windows. Вероятно, это компонент ASUS Aura, к вирусу не относится
+  (не подтверждено).
+- Установленная игра (`H2A1\Games\Attack on Titan 3`) по ClamAV чистая:
+  1690 файлов, 11 минут. Репак пользователь уже переместил в корзину Ubuntu
+  (`H2A1/.Trash-1000`), поэтому проверка по старому пути нашла 0 файлов.
+- Скрипты: `poisk3.sh` (правила AppLocker, скрипты Install, журнал RMS),
+  `udalenie.sh` (удаление утверждённого списка с подтверждением «да»).
+
 ## 2026-12-21 — Отчёт ручного поиска №1: что ClamAV пропустил
 
 - **Дата заражения: 2026-12-11.** В этот день созданы задачи майнера,
