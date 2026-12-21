@@ -85,7 +85,11 @@ Info '5. Defender: политики и исключения вируса'
 $pol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender'
 if (Test-Path $pol) {
   Remove-Item $pol -Recurse -Force -ErrorAction SilentlyContinue
-  if (Test-Path $pol) { Warn 'политики Defender не удалились' } else { Ok 'политики вируса для Defender удалены' }
+  # Служебный пустой подраздел Policy Manager Windows не даёт удалить: это нормально.
+  $left = @(Get-ChildItem $pol -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -ne 'Policy Manager' })
+  $vals = @((Get-Item $pol -ErrorAction SilentlyContinue).Property)
+  if ($left.Count -eq 0 -and $vals.Count -eq 0) { Ok 'политики вируса для Defender удалены (служебный Policy Manager остался, это нормально)' }
+  else { Warn "в политиках Defender осталось: $(@($left | ForEach-Object { $_.PSChildName }) + $vals -join ', ')" }
 } else { Skip 'политик нет' }
 $badEx = @('C:\ProgramData', 'C:\Program Files\RDP Wrapper')
 foreach ($x in @((Get-MpPreference).ExclusionPath)) {
