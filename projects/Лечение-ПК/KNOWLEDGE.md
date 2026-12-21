@@ -4,6 +4,46 @@
 найденные факты, источники, решения и причины, по которым их приняли.
 Новые записи добавляем сверху.
 
+## 2026-12-21 — Итоги проверки диска C ClamAV и разбор находок
+
+- Статистика: 343 ГиБ, 1.38 млн файлов, 18.5 ч (около 5.3 МиБ/с, один поток
+  `clamscan` с PUA по ntfs3). Найдено 189: удалено 36, PUA 153.
+  **Вывод для других дисков:** полная проверка 4 ТБ при такой скорости заняла бы
+  больше недели. Нужен выборочный скан (исполняемые файлы, скрипты, архивы)
+  и/или несколько процессов параллельно (ОЗУ 31 ГБ позволяет).
+- **Настоящий вирус** (все удалены):
+  - `ProgramData\ReaItekHD\taskhost.exe`, `taskhostw.exe` (Win.Packed.Cerbu).
+    В имени заглавная I вместо l: подделка под RealtekHD. Это известный майнер
+    Monero на AutoIt. По описаниям закрепляется значениями Run «Realtek HD Audio»
+    и «WindowsUpdateChecker» (`%LocalAppData%\Microsoft\WindowsUpdate\updatechecker.exe`).
+    Источники: https://www.bleepingcomputer.com/virus-removal/remove-taskhostw.exe-and-windows-update-checker-miner ,
+    https://blog.gridinsoft.com/realtekhd-taskhostw-exe-autoit-error/ , https://tria.ge/220823-zp8h3acfa6/behavioral1
+  - `ProgramData\WindowsTask\AMD.exe`, `AppModule.exe` (Win.Coinminer.Generic),
+    `MicrosoftHost.exe` (Win.Malware.Ursu). MicrosoftHost.exe в WindowsTask
+    антивирусы называют майнером (Kaspersky HEUR:Trojan.Win32.Miner.gen,
+    Microsoft Trojan:Win32/Tiggre). Источник: https://www.file.net/process/microsofthost.exe.html
+  - `ProgramData\Setup\Packs.exe` (Win.Dropper.Nanocore). Nanocore — троян
+    удалённого доступа (RAT). Считаем, что пароли могли утечь.
+- **Почти наверняка ложные срабатывания** (удалены из-за `--remove`):
+  - `Win.Trojan.APT_Trojan_Win_REDFLARE_1`: 24 файла `qemu-system-*.exe`
+    эмулятора Android SDK (три копии папки emulator). Лечится переустановкой
+    «Android Emulator» в SDK Manager.
+  - `Win.Trojan.Generic-10060476-0`: Clipchamp.exe и FeedbackHub.exe
+    (приложения Microsoft Store). Переустанавливаются из Store.
+  - `Win.Malware.Alien-10037054-0`: `AacSetup_DRAM_AIO_CTI_1.0.8.3.exe`
+    и его MSI-копии в `ProgramData\Package Cache` и `Windows\Installer`.
+    По имени похоже на компонент подсветки фирменного ПО материнской платы.
+  - `Win.Malware.Onlinegames`: NGEN-образ `FSharp.Compiler.Service.ni.dll`
+    (Visual Studio), пересоздаётся сам.
+- **PUA — все ложные или безвредные:** упаковщики (Pequake, Pseudosigner,
+  Nspack на `mpengine.dll` самого Defender), `PUA.Win.File.Pemalform` на системных
+  `mswsock.dll` и `sechost.dll`, `BorlandDelphiKo` на `win32u.dll`, `Xored` на JS
+  и кэшах браузеров, `Outbrowse` на GPU-Z и Download Master, `Opencandy` на
+  деинсталляторе VulkanRT. Майнеров среди PUA нет (нет Coinminer или Tool).
+  **Системные DLL из PUA удалять нельзя: Windows сломается.**
+- Почему важно: показывает, что `--remove` без разбора удаляет и легальные
+  программы. Для других дисков, возможно, стоит взять другой режим.
+
 ## 2026-12-20 — Базы ClamAV из РФ: рабочий способ
 
 - Вывод: Hiddify на Ubuntu 26.04 live в **режиме VPN** заворачивает весь трафик

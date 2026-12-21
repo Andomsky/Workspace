@@ -62,6 +62,15 @@ for d in "$W"/Users/*/AppData/Roaming "$W"/Users/*/AppData/Local; do
   echo "== ${d#"$W"/Users/}"
   ls -lt --time-style=+%F "$d" | head -15
 done
+echo; echo "### Известные следы майнера RealtekHD/WindowsTask (найден ClamAV 2026-12-21)"
+ls -la "$W/ProgramData/ReaItekHD" "$W/ProgramData/RealtekHD" "$W/ProgramData/WindowsTask" \
+       "$W/ProgramData/Setup" "$W"/Users/*/AppData/Local/Microsoft/WindowsUpdate
+
+echo; echo "### Файлы с именами майнера вне System32, SysWOW64 и WinSxS"
+find "$W" \( -path "$W/Windows/WinSxS" -o -path "$W/Windows/System32" -o -path "$W/Windows/SysWOW64" \
+  -o -path "$W/Windows/servicing" \) -prune -o -type f \( -iname 'taskhost*.exe' -o -iname 'AppModule.exe' \
+  -o -iname 'MicrosoftHost.exe' -o -iname 'AMD.exe' -o -iname 'updatechecker.exe' -o -iname 'Packs.exe' \
+  -o -iname 'WinRing0*' \) -print
 } > "$OUT" 2>&1
 
 echo "Готово: $OUT, строк: $(wc -l < "$OUT")"
