@@ -4,6 +4,35 @@
 найденные факты, источники, решения и причины, по которым их приняли.
 Новые записи добавляем сверху.
 
+## 2026-12-21 — Отчёт №3 и удаление из Ubuntu
+
+- **AppLocker:** `new.xml` содержит Deny-правила (Exe) против примерно 45 издателей
+  антивирусов (Kaspersky, Dr.Web, ESET, Malwarebytes, Bitdefender, Avast, Zemana,
+  GridinSoft, BleepingComputer, Cezurity, Nano…) и против файлов по имени
+  (AVbr, ComboFix, AutoLogger, avz, MBSetup…). Все коллекции NotConfigured,
+  а это значит «правила есть — они применяются». **Но в реестре нет SrpV2**,
+  скомпилированных `*.AppLocker` нет, AppIDSvc Start=3: политика не активна
+  (не применилась или её сняли раньше).
+- `Install\del.bat, Del3.bat` чистят за дроппером `ProgramData\Setup\`:
+  update.exe, smss.exe, Desktop.exe, install.exe, **KMS.exe, KMSUpdate.exe,
+  Crack.exe**, IP.exe. Это типичная цепочка «кряк/KMS-активатор → дроппер».
+- **RMS:** журнал TektonIT RMS 6.7.0.2. С 11.12 19:43 хост зарегистрирован
+  на ID-сервере `92.63.224.47:5655` (Internet-ID), с 12.12 04:13 сервер
+  не отвечает. Записей о подключении оператора в журнале нет (это не гарантия).
+  В `settings.dat` строка `TROMServerOptions` — настройки хоста RMS.
+- **Удалено из Ubuntu 2026-12-21 12:21** (`udalenie.sh`, ответ «да»):
+  WindowsTask, Windows Tasks Service, ReaItekHD, Setup, Install, DRM\BnzGEzTzeDB,
+  15 пустых случайных папок, temp.txt, D.txt, пустой Google\Chrome\updater.exe,
+  RMS_settings, репак из корзины H2A1. `UltimateFix.bat` по указанному пути
+  уже не было.
+- **Дальше в Windows:** `scripts/ochistka.ps1` (PowerShell от администратора)
+  удаляет задачи, ссылающиеся на пути вируса, автозапуск, DisallowRun, запись
+  John, политики и исключения Defender от вируса, Deny-правила AppLocker,
+  правила брандмауэра на файлы вируса. Ещё он проверяет процессы, hosts и не
+  появились ли папки заново, а по желанию запускает быструю проверку Defender.
+  Синтаксис проверен в pwsh 7 (парсер), регулярка проверена на путях вируса
+  и на легальных задачах. Сохранён в UTF-8 с BOM для PowerShell 5.1.
+
 ## 2026-12-21 — Отчёт осмотра №2: как вирус защищался и удалённый доступ
 
 - **Блокировка антивирусов, три слоя:**
