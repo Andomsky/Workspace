@@ -1,0 +1,72 @@
+//! Снимки персонажей в PNG, чтобы проверять вид без окна.
+//!
+//! cargo run --example snapshot -- лист.json снимок.png
+//! лист.json: {"columns": 4, "size": [300, 380], "shots": [{"person": {...}, "view": "face", "yaw": 20}]}
+
+use genofond_core::Person;
+use genofond_engine::{Backdrop, Eyes, Frame, Framing, Model, Motion, Renderer};
+use serde::Deserialize;
+use std::sync::Arc;
+
+#[derive(Deserialize)]
+struct Sheet {
+    columns: u32,
+    size: (u32, u32),
+    shots: Vec<Shot>,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct Shot {
+    person: Person,
+    view: String,
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    closed: f32,
+}
+
+impl Default for Shot {
+    fn default() -> Self {
+        Shot { person: Person::default(), view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, closed: 0.0 }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let sheet: Sheet = serde_json::from_slice(&std::fs::read(&args[1]).unwrap()).unwrap();
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("нет видеодрайвера");
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let mut renderer = Renderer::new(&device, &queue, Arc::new(Model::load()));
+    let (w, h) = sheet.size;
+    let rows = (sheet.shots.len() as u32).div_ceil(sheet.columns);
+    let mut out = image::RgbaImage::new(w * sheet.columns, h * rows);
+    for (i, shot) in sheet.shots.iter().enumerate() {
+        renderer.set_person(&shot.person);
+        let framing = match shot.view.as_str() { "body" => Framing::Body, "bust" => Framing::Bust, _ => Framing::Face };
+        let mut camera = renderer.camera(framing, w as f32 / h as f32);
+        camera.yaw = shot.yaw.to_radians();
+        camera.pitch = shot.pitch.to_radians();
+        camera.distance /= shot.zoom;
+        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion::default(), eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default() };
+        let big = read(&device, &queue, renderer.draw(&frame));
+        let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);
+        image::imageops::replace(&mut out, &small, (i as u32 % sheet.columns * w) as i64, (i as u32 / sheet.columns * h) as i64);
+    }
+    out.save(&args[2]).unwrap();
+}
+
+fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> image::RgbaImage {
+    let (w, h) = (texture.width(), texture.height());
+    let stride = (w * 4).next_multiple_of(256);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (stride * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride), rows_per_image: None } }, texture.size());
+    queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buffer.slice(..).get_mapped_range().unwrap();
+    let pixels = data.chunks(stride as usize).flat_map(|row| row[..(w * 4) as usize].to_vec()).collect();
+    image::RgbaImage::from_raw(w, h, pixels).unwrap()
+}

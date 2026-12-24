@@ -1,0 +1,150 @@
+//! Внешний вид без формы: цвета из пигментов, брови, веснушки, морщины.
+
+use crate::camera::Camera;
+use crate::shape::Shape;
+use bytemuck::{Pod, Zeroable};
+use genofond_core::{Person, Sex, Slider};
+use glam::{Mat4, Vec3};
+
+/// То же, что struct Scene в shader.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct Scene {
+    view_proj: Mat4,
+    sun_proj: Mat4,
+    eye: [f32; 4],
+    skin: [f32; 4],
+    lips: [f32; 4],
+    hair: [f32; 4],
+    iris: [f32; 4],
+    shirt: [f32; 4],
+    trousers: [f32; 4],
+    boots: [f32; 4],
+    trim: [f32; 4],
+    brow: [f32; 4],
+    brow_more: [f32; 4],
+    marks: [f32; 4],
+    age: [f32; 4],
+    gaze: [f32; 4],
+    sky_top: [f32; 4],
+    sky_bottom: [f32; 4],
+}
+
+/// Фон сцены, обычные sRGB-цвета.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Backdrop {
+    pub top: [u8; 3],
+    pub bottom: [u8; 3],
+}
+
+impl Default for Backdrop {
+    fn default() -> Self {
+        Backdrop { top: [92, 112, 122], bottom: [52, 62, 72] }
+    }
+}
+
+fn linear(c: [u8; 3]) -> Vec3 {
+    Vec3::from(c.map(|v| (v as f32 / 255.0).powf(2.2)))
+}
+
+fn with(c: Vec3, w: f32) -> [f32; 4] {
+    c.extend(w).to_array()
+}
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn along(points: &[(f32, [u8; 3])], x: f32) -> Vec3 {
+    let next = points.iter().position(|p| p.0 >= x).unwrap_or(points.len() - 1).max(1);
+    let (a, b) = (points[next - 1], points[next]);
+    linear(a.1).lerp(linear(b.1), ((x - a.0) / (b.0 - a.0)).clamp(0.0, 1.0))
+}
+
+pub fn skin_color(p: &Person) -> Vec3 {
+    let tone = along(&[(0.0, [58, 36, 27]), (17.0, [88, 56, 40]), (35.0, [128, 84, 59]), (50.0, [166, 114, 82]),
+                       (65.0, [203, 151, 116]), (80.0, [229, 183, 151]), (100.0, [246, 214, 193])], p.get(Slider::SkinTone));
+    let warm = p.signed(Slider::SkinWarmth);
+    tone * Vec3::ONE.lerp(if warm > 0.0 { Vec3::new(1.0, 1.02, 0.76) } else { Vec3::new(1.05, 0.93, 1.02) }, warm.abs())
+}
+
+/// Сколько седины: 0..1.
+pub fn gray(p: &Person) -> f32 {
+    let start = 62.0 - 0.34 * p.get(Slider::Graying);
+    smooth(start, start + 32.0, p.age)
+}
+
+/// Цвет волос по двум пигментам. Тёмный (эумеланин) ведёт от платины к чёрному,
+/// рыжий (феомеланин) от холодных оттенков к медным.
+pub fn hair_color(p: &Person) -> Vec3 {
+    let dark = p.get(Slider::HairDark);
+    let cold = along(&[(0.0, [224, 206, 168]), (25.0, [184, 152, 106]), (50.0, [118, 84, 57]), (75.0, [61, 42, 32]), (100.0, [23, 19, 19])], dark);
+    let red = along(&[(0.0, [226, 142, 78]), (25.0, [196, 92, 38]), (50.0, [134, 54, 26]), (75.0, [74, 31, 20]), (100.0, [27, 18, 17])], dark);
+    let color = cold.lerp(red, smooth(0.05, 0.95, p.get(Slider::HairRed) / 100.0));
+    color.lerp(Vec3::new(0.60, 0.60, 0.61), gray(p) * 0.95)
+}
+
+pub fn iris_color(p: &Person) -> Vec3 {
+    let light = linear([102, 142, 172]).lerp(linear([108, 134, 86]), p.get(Slider::EyeGreen) / 100.0);
+    let points = [(0.0, light), (0.30, light * Vec3::new(1.05, 0.95, 0.85)), (0.52, linear([146, 110, 62])), (0.76, linear([104, 62, 34])), (1.0, linear([58, 34, 22]))];
+    let x = p.get(Slider::EyeDark) / 100.0;
+    let next = points.iter().position(|q| q.0 >= x).unwrap_or(4).max(1);
+    let (a, b) = (points[next - 1], points[next]);
+    a.1.lerp(b.1, (x - a.0) / (b.0 - a.0))
+}
+
+/// Движение глаз: взгляд и веки.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Eyes {
+    /// Куда смотрит: вправо-влево и вверх-вниз, в радианах относительно головы.
+    pub gaze: [f32; 2],
+    /// 0 открыты, 1 закрыты.
+    pub closed: f32,
+}
+
+pub const SUN: Vec3 = Vec3::new(0.46, 0.62, 0.64);
+
+pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop) -> Scene {
+    let skin = skin_color(p);
+    let hair = hair_color(p);
+    let child = 1.0 - smooth(4.0, 17.0, p.age);
+    let male = if p.sex == Sex::Male { 1.0 } else { 0.0 };
+    let part = |s: Slider| p.get(s) / 100.0;
+
+    // Солнце светит на весь рост, но чем ближе камера, тем плотнее карта теней.
+    let radius = (camera.distance * 0.32).clamp(1.6, shape.height_cm * 0.062);
+    let centre = camera.target;
+    let sun = Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.1, 60.0)
+        * Mat4::look_at_rh(centre + SUN.normalize() * 30.0, centre, Vec3::Y);
+
+    let lips = skin * Vec3::new(0.86, 0.46, 0.45) + Vec3::new(0.035, 0.0, 0.004);
+    let brows = (0.013 + 0.040 * part(Slider::BrowThickness)) * (0.90 + 0.18 * male) * (1.0 - 0.30 * child);
+    let gaze = Vec3::new(eyes.gaze[0].sin(), eyes.gaze[1].sin(), 1.0).normalize();
+    let [shirt, trousers, boots] = p.clothes.map(linear);
+    Scene {
+        view_proj: camera.matrix(aspect),
+        sun_proj: sun,
+        eye: with(camera.eye(), time),
+        skin: with(skin, (0.15 + 0.95 * part(Slider::Blush)) * (1.0 + 0.25 * child)),
+        lips: with(lips, 0.25 + 0.75 * part(Slider::LipColor)),
+        hair: with(hair, eyes.closed),
+        iris: with(iris_color(p), shape.head_scale),
+        shirt: with(shirt, 0.0),
+        trousers: with(trousers, 0.0),
+        boots: with(boots, 0.0),
+        trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), 0.0),
+        brow: [brows, 0.085 * p.signed(Slider::BrowCurve), 0.09 * p.signed(Slider::BrowAngle), 1.0 + 0.18 * p.signed(Slider::BrowLength)],
+        brow_more: [
+            0.045 + 0.045 * p.signed(Slider::BrowSpacing),
+            if p.hairstyle == "bald" { 0.0 } else { 0.55 + 0.45 * part(Slider::HairVolume) },
+            smooth(0.15, 0.9, part(Slider::HairCurl)),
+            if ["buzz", "afro", "curly"].contains(&p.hairstyle.as_str()) { 1.0 } else { 0.0 },
+        ],
+        marks: [part(Slider::Freckles), part(Slider::Moles), part(Slider::MolePlace), if p.beard == "none" { 0.0 } else { 0.35 + 0.65 * part(Slider::BeardDensity) }],
+        age: [smooth(34.0, 84.0, p.age), gray(p), 0.0, 0.0],
+        gaze: with(gaze, 0.0),
+        sky_top: with(linear(backdrop.top), 0.0),
+        sky_bottom: with(linear(backdrop.bottom), 0.0),
+    }
+}

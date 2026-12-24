@@ -1,0 +1,264 @@
+//! Форма человека: где лежит каждая точка с учётом всех ползунков, возраста и роста.
+
+use crate::model::{Hair, Model};
+use genofond_core::{Group, Person, Sex, Slider, units};
+use glam::Vec3;
+
+/// Точки MakeHuman измеряются в десятках сантиметров.
+pub const CM: f32 = 0.1;
+/// Плотность тела, кг на литр.
+const DENSITY: f32 = 0.985;
+const SEXES: [&str; 2] = ["female", "male"];
+const AGES: [(&str, f32); 4] = [("baby", 1.0), ("child", 12.0), ("young", 25.0), ("old", 90.0)];
+
+pub struct Shape {
+    /// Точки в позе А, ступни на высоте 0, рост правильный. Одежда уже отодвинута от тела.
+    pub points: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub height_cm: f32,
+    pub weight_kg: f32,
+    /// Во сколько раз голова крупнее нейтральной: для причёсок и ползунков лица.
+    pub head_scale: f32,
+}
+
+/// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
+fn mix(p: &Person) -> [(usize, usize, f32); 8] {
+    let look = p.signed(Slider::SexLook);
+    let male = if p.sex == Sex::Male { 1.0 + look * 0.4 } else { -0.1 - look.min(0.0) * -0.15 + look.max(0.0) * 0.45 };
+    let next = AGES.iter().position(|a| a.1 >= p.age).unwrap_or(3).max(1);
+    let t = ((p.age - AGES[next - 1].1) / (AGES[next].1 - AGES[next - 1].1)).clamp(0.0, 1.0);
+    let mut out = [(0, 0, 0.0); 8];
+    for sex in 0..2 {
+        for age in 0..4 {
+            let by_age = if age == next { t } else if age + 1 == next { 1.0 - t } else { 0.0 };
+            let by_sex = if sex == 1 { male } else { 1.0 - male };
+            out[sex * 4 + age] = (sex, age, by_age * by_sex);
+        }
+    }
+    out
+}
+
+/// Линейно между значениями в 0, 50 и 100.
+fn three(v: f32, at: [f32; 3]) -> f32 {
+    if v < 50.0 { at[0] + (at[1] - at[0]) * v / 50.0 } else { at[1] + (at[2] - at[1]) * (v - 50.0) / 50.0 }
+}
+
+/// Доля формы «полный» (минус: «худой») и доля формы «сильный».
+fn figure(model: &Model, p: &Person) -> (f32, f32) {
+    let f = &model.figure[if p.sex == Sex::Male { "male" } else { "female" }];
+    let m = &model.figure["muscle"];
+    (three(p.weight, [f[0], f[1], f[2]]), three(p.muscle, [m[0], 0.0, m[1]]))
+}
+
+/// Насколько сильно работают ползунки лица: у детей черты меньше и мягче.
+fn face_strength(age: f32) -> f32 {
+    let table = [(1.0, 0.45), (6.0, 0.62), (12.0, 0.8), (18.0, 1.0), (90.0, 1.0)];
+    let next = table.iter().position(|a| a.0 >= age).unwrap_or(4).max(1);
+    let (a, b) = (table[next - 1], table[next]);
+    a.1 + (b.1 - a.1) * ((age - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
+}
+
+/// Насколько обвисла кожа: 0 в молодости, около 1 к девяноста. Ген сдвигает начало на 15 лет.
+pub fn sagging(p: &Person) -> f32 {
+    let early = p.signed(Slider::SkinAging);
+    let t = ((p.age - (47.0 - 15.0 * early)) / 45.0).clamp(0.0, 1.0);
+    // Полная кожа растянута и висит сильнее.
+    t.powf(1.25) * (1.0 + 0.25 * early) * (0.85 + 0.30 * p.weight / 100.0)
+}
+
+impl Shape {
+    pub fn new(model: &Model, p: &Person) -> Shape {
+        let mut points = model.rest.clone();
+        let mut add = |name: String, k: f32| {
+            if k.abs() > 1e-4 {
+                points.iter_mut().zip(&model.shapes[&name]).for_each(|(p, d)| *p += *d * k);
+            }
+        };
+        let (fat, strong) = figure(model, p);
+        let [african, asian, european] = p.ancestry;
+        for (sex, age, k) in mix(p) {
+            let who = format!("{}-{}", SEXES[sex], AGES[age].0);
+            add(format!("base-{who}"), k);
+            // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
+            add(format!("african-{who}"), k * (african - european));
+            add(format!("asian-{who}"), k * (asian - european));
+            add(format!("fat-{who}"), k * fat.max(0.0));
+            add(format!("thin-{who}"), k * (-fat).max(0.0));
+            if age >= 2 {
+                add(format!("muscle-{who}"), k * strong);
+            }
+        }
+        let face = face_strength(p.age);
+        for s in Slider::ALL {
+            let v = p.signed(s);
+            let [low, high] = &model.sliders[s as usize];
+            // У ползунков «нет ... много» нижней половины нет: 50 это ещё «нет».
+            let (side, k) = match s {
+                Slider::SkinAging => (high, sagging(p)),
+                _ if s.info().group == Group::Body => (if v < 0.0 { low } else { high }, v.abs()),
+                _ => (if v < 0.0 { low } else { high }, v.abs() * face),
+            };
+            for (i, d) in side {
+                points[*i as usize] += *d * k;
+            }
+        }
+
+        // Рост: масштабируем тело целиком, голова меняется слабее туловища.
+        let height_cm = units::height_cm(p);
+        let skin = &model.triangles[model.part("skin").start as usize..model.part("skin").end as usize];
+        let shoes = &model.triangles[model.part("trousers").start as usize..model.part("trousers").end as usize];
+        let head_bone = model.bone_index("head");
+        let neck = points[model.joints + 2 * head_bone];
+        let is_head: Vec<f32> = (0..points.len()).map(|i| head_share(model, i, head_bone)).collect();
+        let top = skin.iter().map(|i| points[*i as usize].y).fold(f32::MIN, f32::max);
+        let floor = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
+        let want = height_cm * CM;
+        // want = scale * ((top - neck) * scale^-k + (neck - floor)); несколько шагов сходятся.
+        const KEEP: f32 = 0.55;
+        const BIG_HEAD: f32 = 1.07; // чуть крупнее настоящей: лицо лучше читается
+        let mut scale = want / (top - floor);
+        for _ in 0..6 {
+            scale = want / ((top - neck.y) * BIG_HEAD * scale.powf(-KEEP) + neck.y - floor);
+        }
+        let head = BIG_HEAD * scale.powf(-KEEP);
+        for (p, share) in points.iter_mut().zip(&is_head) {
+            let k = 1.0 + (head - 1.0) * share;
+            *p = (neck + (*p - neck) * k - Vec3::Y * floor) * scale;
+        }
+
+        // На ребёнке та же ткань выглядела бы слишком толстой.
+        let thickness = 0.55 + 0.45 * (p.age / 16.0).min(1.0);
+        let mut normals = normals(&points, &model.triangles);
+        for i in 0..points.len() {
+            points[i] += normals[i] * model.offset[i] * scale * thickness;
+        }
+        normals = self::normals(&points, &model.triangles);
+        let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
+        points.iter_mut().for_each(|p| p.y -= sole);
+
+        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale }
+    }
+}
+
+impl Shape {
+    /// Причёска или борода на этом человеке: точки и нормали.
+    pub fn hair(&self, model: &Model, hair: &Hair, volume: f32) -> (Vec<Vec3>, Vec<Vec3>) {
+        let (scale, shift) = self.head_fit(model);
+        let general = |p: Vec3| p * scale + shift;
+        let volume = if volume > 0.0 { volume * 0.55 } else { volume * 0.45 };
+        let points: Vec<Vec3> = hair.points.iter().map(|h| {
+            // Сначала двигаемся вместе с головой целиком, потом повторяем кожу рядом.
+            let local: Vec3 = (0..4).map(|k| {
+                let i = h.near[k] as usize;
+                (self.points[i] - general(model.rest[i])) * h.pull[k]
+            }).sum();
+            general(h.rest) + local * h.follow + h.out * scale * volume
+        }).collect();
+        let normals = normals(&points, &hair.triangles);
+        (points, normals)
+    }
+
+    /// Масштаб и сдвиг, которые лучше всего переводят нейтральную голову в эту.
+    fn head_fit(&self, model: &Model) -> (Vec3, Vec3) {
+        let head = model.bone_index("head");
+        let ids: Vec<usize> = (0..model.joints).filter(|&i| model.rest[i].y > 6.4 && head_share(model, i, head) > 0.9).collect();
+        let n = ids.len() as f32;
+        let (a, b) = ids.iter().fold((Vec3::ZERO, Vec3::ZERO), |(a, b), &i| (a + model.rest[i] / n, b + self.points[i] / n));
+        let (ab, aa) = ids.iter().fold((Vec3::ZERO, Vec3::ZERO), |(ab, aa), &i| {
+            let d = model.rest[i] - a;
+            (ab + d * (self.points[i] - b), aa + d * d)
+        });
+        let scale = ab / aa;
+        (scale, b - a * scale)
+    }
+}
+
+fn head_share(model: &Model, point: usize, head: usize) -> f32 {
+    (0..4).filter(|&k| model.bone[point][k] as usize == head).map(|k| model.weight[point][k] as f32 / 255.0).sum()
+}
+
+/// Гладкие нормали: сумма нормалей соседних граней с весом по площади.
+pub fn normals(points: &[Vec3], triangles: &[u16]) -> Vec<Vec3> {
+    let mut out = vec![Vec3::ZERO; points.len()];
+    for t in triangles.chunks_exact(3) {
+        let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+        let n = (points[b] - points[a]).cross(points[c] - points[a]);
+        out[a] += n;
+        out[b] += n;
+        out[c] += n;
+    }
+    out.iter_mut().for_each(|n| *n = n.normalize_or(Vec3::Y));
+    out
+}
+
+/// Вес по объёму тела при данном росте.
+pub fn weight_kg(model: &Model, p: &Person, height_cm: f32) -> f32 {
+    let (row, tr) = ((p.weight / 25.0).clamp(0.0, 3.999), (p.muscle / 50.0).clamp(0.0, 1.999));
+    let mut kg = 0.0;
+    for (sex, age, k) in mix(p) {
+        let (own, volumes) = &model.body[sex * 4 + age];
+        let at = |i: usize, j: usize| volumes[i * 3 + j];
+        let (i, j, a, b) = (row as usize, tr as usize, row.fract(), tr.fract());
+        let litres = (at(i, j) * (1.0 - b) + at(i, j + 1) * b) * (1.0 - a) + (at(i + 1, j) * (1.0 - b) + at(i + 1, j + 1) * b) * a;
+        kg += k * litres * (height_cm * CM / own).powi(3) * DENSITY;
+    }
+    kg
+}
+
+/// Подбирает полноту под вес в килограммах. Возвращает получившийся вес.
+pub fn set_weight_kg(model: &Model, p: &mut Person, kg: f32) -> f32 {
+    let height = units::height_cm(p);
+    let (mut low, mut high) = (0.0f32, 100.0f32);
+    for _ in 0..24 {
+        p.weight = (low + high) / 2.0;
+        if weight_kg(model, p, height) < kg { low = p.weight } else { high = p.weight }
+    }
+    weight_kg(model, p, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use genofond_core::random::Random;
+
+    #[test]
+    fn everyone_has_the_asked_height_and_a_sane_weight() {
+        let model = Model::load();
+        let mut random = Random::new(2);
+        for i in 0..40 {
+            let mut p = random.person();
+            p.age = 1.0 + (i * 7 % 89) as f32;
+            let s = Shape::new(&model, &p);
+            let skin = model.part("skin");
+            let top = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| s.points[*i as usize].y).fold(0.0, f32::max);
+            // Макушка выше роста на толщину подошвы.
+            assert!((0.0..2.5).contains(&(top / CM - s.height_cm)), "рост {} вместо {}", top / CM, s.height_cm);
+            let bmi = s.weight_kg / (s.height_cm / 100.0).powi(2);
+            assert!((9.0..60.0).contains(&bmi), "ИМТ {bmi} в {} лет", p.age);
+            assert!(s.points.iter().chain(&s.normals).all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn weight_in_kilograms_round_trips() {
+        let model = Model::load();
+        for kg in [55.0, 74.0, 100.0] {
+            let mut p = Person { sex: Sex::Male, ..Default::default() };
+            assert!((set_weight_kg(&model, &mut p, kg) - kg).abs() < 0.2, "{kg}");
+        }
+    }
+
+    #[test]
+    fn every_shape_slider_moves_points() {
+        use genofond_core::Slider::*;
+        // Эти ползунки рисует шейдер или причёска, точек тела они не двигают.
+        let painted = [BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
+            Blush, Freckles, Moles, MolePlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook];
+        let model = Model::load();
+        for s in Slider::ALL {
+            let [low, high] = &model.sliders[s as usize];
+            assert_eq!(high.is_empty(), painted.contains(&s), "{}", s.info().id);
+            assert!(low.is_empty() || !high.is_empty());
+        }
+    }
+}

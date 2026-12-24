@@ -1,0 +1,22 @@
+[package]
+name = "genofond-engine"
+description = "Свой движок: модель человека, скелет и рисование в гладком low poly."
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+brotli-decompressor = "5"
+bytemuck = { version = "1", features = ["derive"] }
+genofond-core.workspace = true
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Та же версия, что внутри eframe, иначе редактор не сможет передать движку видеокарту.
+wgpu = { version = "30.0", default-features = false, features = ["std", "wgsl"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+pollster = "0.4"
+wgpu = { version = "30.0", features = ["vulkan"] }

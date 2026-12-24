@@ -1,0 +1,233 @@
+//! Чтение данные/человек.bin. Формат описан в инструменты/модель/build.py.
+
+use genofond_core::Slider;
+use glam::Vec3;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::ops::Range;
+
+/// Данные вшиты в программу, отдельный файл рядом не нужен.
+const DATA: &[u8] = include_bytes!("../../данные/человек.bin");
+
+#[derive(Deserialize)]
+struct Head {
+    arrays: HashMap<String, (String, Vec<usize>, usize)>,
+    bones: Vec<(String, i32)>,
+    joints: usize,
+    step: f32,
+    parts: Vec<(String, usize, usize)>,
+    shapes: Vec<String>,
+    sliders: Vec<(String, usize, usize)>,
+    figure: HashMap<String, Vec<f32>>,
+    body: Vec<(f32, Vec<f32>)>,
+    hair: Vec<(String, String, usize, usize, usize, usize)>,
+    hair_bones: [u8; 2],
+}
+
+/// Точка причёски: где она у нейтрального человека и за какие точки тела держится.
+pub struct HairPoint {
+    pub rest: Vec3,
+    pub near: [u16; 4],
+    pub pull: [f32; 4],
+    /// Насколько точно повторяет кожу: 1 у корней, 0 на концах длинных прядей.
+    pub follow: f32,
+    /// Вектор от кожи, для густоты.
+    pub out: Vec3,
+    pub tangent: Vec3,
+    /// Доля от корня, оттенок пряди, тень в складках, доля движения вместе с головой.
+    pub look: [u8; 4],
+}
+
+pub struct Hair {
+    pub points: Vec<HairPoint>,
+    pub triangles: Vec<u16>,
+}
+
+/// Регулировка: какие точки и куда сдвигает.
+pub type Morph = Vec<(u16, Vec3)>;
+
+pub struct Bone {
+    pub name: String,
+    pub parent: Option<usize>,
+}
+
+pub struct Model {
+    /// Точки нейтрального человека. После `joints` идут пары точек «начало, конец» каждой кости.
+    pub rest: Vec<Vec3>,
+    pub joints: usize,
+    pub bones: Vec<Bone>,
+    pub bone: Vec<[u8; 4]>,
+    pub weight: Vec<[u8; 4]>,
+    /// Насколько одежда отстоит от тела.
+    pub offset: Vec<f32>,
+    /// Расстояние до края одежды, для каймы.
+    pub edge: Vec<f32>,
+    /// Губы, веки, уши и сколько света доходит до точки.
+    pub masks: Vec<[u8; 4]>,
+    pub triangles: Vec<u16>,
+    pub parts: Vec<(String, Range<u32>)>,
+    /// Формы целиком: пол и возраст, тип внешности, полнота, мускулы.
+    pub shapes: HashMap<String, Vec<Vec3>>,
+    /// Смещения ползунка ниже и выше середины. Пусто, если форма от него не зависит.
+    pub sliders: Vec<[Morph; 2]>,
+    pub blink: Vec<Vec3>,
+    pub figure: HashMap<String, Vec<f32>>,
+    /// По полу и возрасту: собственный рост формы и объём тела в литрах.
+    pub body: Vec<(f32, Vec<f32>)>,
+    pub hair: HashMap<String, Hair>,
+    pub beards: HashMap<String, Hair>,
+    /// Кости, за которые держатся волосы: голова и верх спины.
+    pub hair_bones: [u8; 2],
+}
+
+struct Reader {
+    head: Head,
+    data: Vec<u8>,
+}
+
+impl Reader {
+    fn bytes(&self, name: &str) -> &[u8] {
+        let (kind, shape, start) = &self.head.arrays[name];
+        let size = shape.iter().product::<usize>() * kind[2..].parse::<usize>().expect("размер числа");
+        &self.data[*start..start + size]
+    }
+
+    /// Двухбайтовые числа лежат двумя полосами: сначала младшие байты, потом старшие.
+    fn u16s(&self, name: &str) -> Vec<u16> {
+        let (low, high) = self.bytes(name).split_at(self.bytes(name).len() / 2);
+        low.iter().zip(high).map(|(l, h)| u16::from_le_bytes([*l, *h])).collect()
+    }
+
+    fn i16s(&self, name: &str) -> Vec<i16> {
+        self.u16s(name).into_iter().map(|v| v as i16).collect()
+    }
+
+    fn vectors(&self, name: &str) -> Vec<Vec3> {
+        let f: Vec<f32> = self.bytes(name).chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        f.chunks_exact(3).map(Vec3::from_slice).collect()
+    }
+
+    fn quads(&self, name: &str) -> Vec<[u8; 4]> {
+        self.bytes(name).chunks_exact(4).map(|b| b.try_into().unwrap()).collect()
+    }
+}
+
+fn read_hair(r: &Reader) -> (HashMap<String, Hair>, HashMap<String, Hair>) {
+    let (rest, near, out) = (r.u16s("hair_rest"), r.u16s("hair_near"), r.i16s("hair_out"));
+    let (pull, tangent, look) = (r.bytes("hair_pull"), r.bytes("hair_tangent"), r.quads("hair_look"));
+    let triangles = r.u16s("hair_triangles");
+    let (mut hair, mut beards) = (HashMap::new(), HashMap::new());
+    for (kind, name, point, points, corner, corners) in &r.head.hair {
+        let points = (*point..point + points).map(|i| HairPoint {
+            rest: Vec3::from([0, 1, 2].map(|k| rest[i * 3 + k] as f32 / 2000.0)) - Vec3::new(4.0, 0.0, 4.0),
+            near: [0, 1, 2, 3].map(|k| near[i * 4 + k]),
+            pull: [0, 1, 2, 3].map(|k| pull[i * 5 + k] as f32 / 255.0),
+            follow: pull[i * 5 + 4] as f32 / 255.0,
+            out: Vec3::from([0, 1, 2].map(|k| out[i * 3 + k] as f32 / 5000.0)),
+            tangent: Vec3::from([0, 1, 2].map(|k| tangent[i * 3 + k] as i8 as f32 / 127.0)),
+            look: look[i],
+        }).collect();
+        let piece = Hair { points, triangles: triangles[*corner..corner + corners].to_vec() };
+        if kind == "hair" { hair.insert(name.clone(), piece) } else { beards.insert(name.clone(), piece) };
+    }
+    (hair, beards)
+}
+
+impl Model {
+    pub fn load() -> Model {
+        let mut raw = Vec::new();
+        brotli_decompressor::BrotliDecompress(&mut &DATA[..], &mut raw).expect("данные модели повреждены");
+        assert_eq!(&raw[..4], b"GNFD", "это не файл модели");
+        let size = u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
+        let head: Head = serde_json::from_slice(&raw[12..12 + size]).expect("заголовок модели");
+        let r = Reader { head, data: raw.split_off(12 + size) };
+        let step = r.head.step;
+
+        // Формы: разности между соседними точками, по каждой оси отдельно.
+        let count = r.head.arrays["rest"].1[0];
+        let dense = r.i16s("shapes");
+        let mut shapes = HashMap::new();
+        for (name, block) in r.head.shapes.iter().zip(dense.chunks_exact(count * 3)) {
+            let mut points = vec![Vec3::ZERO; count];
+            for axis in 0..3 {
+                let mut sum = 0i32;
+                for (p, d) in points.iter_mut().zip(&block[axis * count..]) {
+                    sum += *d as i32;
+                    p[axis] = sum as f32 * step;
+                }
+            }
+            shapes.insert(name.clone(), points);
+        }
+
+        let (index, delta) = (r.u16s("slider_index"), r.i16s("slider_delta"));
+        let (total, mut at) = (index.len(), 0);
+        let mut sliders: Vec<[Morph; 2]> = (0..genofond_core::COUNT).map(|_| [vec![], vec![]]).collect();
+        for (id, low, high) in &r.head.sliders {
+            let slider = Slider::from_id(id).unwrap_or_else(|| panic!("в каталоге нет ползунка {id}"));
+            for (side, n) in [low, high].into_iter().enumerate() {
+                let mut point = 0u16;
+                sliders[slider as usize][side] = (at..at + n)
+                    .map(|i| {
+                        point += index[i];
+                        (point, Vec3::new(delta[i] as f32, delta[total + i] as f32, delta[2 * total + i] as f32) * step)
+                    })
+                    .collect();
+                at += n;
+            }
+        }
+
+        let blink = r.i16s("blink");
+        let (hair, beards) = read_hair(&r);
+        Model {
+            hair,
+            beards,
+            hair_bones: r.head.hair_bones,
+            joints: r.head.joints,
+            bones: r.head.bones.iter().map(|(n, p)| Bone { name: n.clone(), parent: usize::try_from(*p).ok() }).collect(),
+            rest: r.vectors("rest"),
+            bone: r.quads("bone"),
+            weight: r.quads("weight"),
+            offset: r.u16s("offset").iter().map(|v| *v as f32 / 1000.0).collect(),
+            edge: r.u16s("edge").iter().map(|v| *v as f32 / 100.0).collect(),
+            masks: r.quads("masks"),
+            triangles: r.u16s("triangles"),
+            parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
+            shapes,
+            sliders,
+            blink: (0..count).map(|i| Vec3::new(blink[i] as f32, blink[count + i] as f32, blink[2 * count + i] as f32) * step).collect(),
+            figure: r.head.figure.clone(),
+            body: r.head.body.clone(),
+        }
+    }
+
+    pub fn bone_index(&self, name: &str) -> usize {
+        self.bones.iter().position(|b| b.name == name).unwrap_or_else(|| panic!("в скелете нет кости {name}"))
+    }
+
+    pub fn part(&self, name: &str) -> Range<u32> {
+        self.parts.iter().find(|p| p.0 == name).unwrap_or_else(|| panic!("в модели нет части {name}")).1.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use genofond_core::person::{BEARDS, HAIRSTYLES};
+
+    #[test]
+    fn hairstyles_match_the_catalogue() {
+        let m = Model::load();
+        // «Без волос», «без бороды» и щетина формы не имеют.
+        for (id, _) in &HAIRSTYLES[1..] {
+            assert!(m.hair.contains_key(*id), "{id}");
+        }
+        for (id, _) in &BEARDS[2..] {
+            assert!(m.beards.contains_key(*id), "{id}");
+        }
+        assert_eq!((m.hair.len(), m.beards.len()), (HAIRSTYLES.len() - 1, BEARDS.len() - 2));
+        for h in m.hair.values().chain(m.beards.values()) {
+            assert!(h.triangles.iter().all(|i| (*i as usize) < h.points.len()));
+            assert!(h.points.iter().flat_map(|p| p.near).all(|i| (i as usize) < m.joints));
+        }
+    }
+}

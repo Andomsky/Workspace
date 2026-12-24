@@ -1,0 +1,503 @@
+"""Собирает данные/человек.bin: сетку, регулировки, скелет, одежду и причёски.
+
+Запуск из этой папки:
+    pip install numpy scipy pillow pyyaml meshoptimizer moderngl scikit-image brotli
+    python3 build.py
+
+Точка готовой модели это взвешенная сумма точек MakeHuman (строка матрицы M). Поэтому
+любая регулировка переносится на неё тем же умножением, в том числе на сглаженную
+одежду и на суставы скелета.
+"""
+import ctypes
+import json
+import struct
+from collections import Counter, defaultdict, deque
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from pathlib import Path
+
+import brotli
+import meshoptimizer
+import numpy as np
+from scipy import sparse
+from scipy.spatial import cKDTree
+
+import hair
+import makehuman as mh
+from sliders import SAG, SLIDERS, STYLE, sides
+
+OUT = Path(__file__).resolve().parents[2] / "данные" / "человек.bin"
+SEXES, AGES, TYPES = ("female", "male"), ("baby", "child", "young", "old"), ("african", "asian", "caucasian")
+IDEAL = 0.80                                            # доля «идеальных» пропорций в фигуре
+
+# Обёртка meshoptimizer забыла описать аргументы этой функции.
+_floats, _uints = ctypes.POINTER(ctypes.c_float), ctypes.POINTER(ctypes.c_uint)
+_simplify = meshoptimizer.simplifier.lib.meshopt_simplifyWithAttributes
+_simplify.argtypes = [_uints, _uints, ctypes.c_size_t, _floats, ctypes.c_size_t, ctypes.c_size_t, _floats,
+                      ctypes.c_size_t, _floats, ctypes.c_size_t, ctypes.POINTER(ctypes.c_ubyte), ctypes.c_size_t,
+                      ctypes.c_float, ctypes.c_uint, _floats]
+_simplify.restype = ctypes.c_size_t
+
+
+def combine(spec):
+    total = np.zeros_like(mh.BASE)
+    for name, strength in sides(spec):
+        total += strength * mh.target(name)
+    return total
+
+
+def dents(neutral, spec):
+    """Мягкие сдвиги вокруг заданных центров, симметрично слева и справа."""
+    total = np.zeros_like(neutral)
+    for centre, radius, shift in spec:
+        for side in (1, -1) if centre[0] else (1,):
+            mirror = np.array([side, 1, 1])
+            d = (neutral - np.array(centre) * mirror) / np.array(radius)
+            total += np.exp(-(d ** 2).sum(1))[:, None] * np.array(shift) * mirror
+    total[np.abs(neutral[:, 0]) > 1.75] = 0                # руки не трогаем
+    return total
+
+
+# --- Формы целиком: пол, возраст, тип внешности, полнота, мускулы -----------------------
+
+def universal(sex, age, muscle, weight):
+    delta = mh.target(f"macrodetails/universal-{sex}-{age}-{muscle}muscle-{weight}weight").copy()
+    if age != "baby":
+        delta += IDEAL * mh.target(f"macrodetails/proportions/{sex}-{age}-{muscle}muscle-{weight}weight-idealproportions")
+    return delta
+
+
+def body_table(neutral, shapes):
+    """Объём тела в литрах при собственном росте формы: по полноте 0..100 и мускулам 0..100."""
+    tris, body, table = triangles(mh.quads("body")), np.unique(mh.quads("body")), []
+    for sex in SEXES:
+        for age in AGES:
+            volumes = []
+            for weight in (0, 25, 50, 75, 100):
+                for muscle in (0, 50, 100):
+                    thin, fat, strong = figure(weight, muscle, sex)
+                    v = neutral + shapes[f"base-{sex}-{age}"] + thin * shapes[f"thin-{sex}-{age}"] \
+                        + fat * shapes[f"fat-{sex}-{age}"] + strong * shapes.get(f"muscle-{sex}-{age}", 0)
+                    a, b, c = (v[tris[:, k]] for k in range(3))
+                    volumes.append(round(abs(np.einsum("ij,ij->", a, np.cross(b, c))) / 6, 2))
+            y = (neutral + shapes[f"base-{sex}-{age}"])[body, 1]
+            table.append([round(float(y.max() - y.min()), 4), volumes])
+    return table
+
+
+# Полнота 0, 50 и 100 в долях формы «полный» (минус: форма «худой»), мускулы 0 и 100.
+FIGURE = {"female": [-0.72, 0.16, 1.3], "male": [-0.72, 0.05, 1.15], "muscle": [-0.35, 1.0]}
+
+
+def figure(weight, muscle, sex):
+    """Ползунки полноты и мускулов -> силы форм «худой», «полный», «сильный». То же в engine/src/shape.rs."""
+    fat = np.interp(weight, [0, 50, 100], FIGURE[sex])
+    return max(-fat, 0), max(fat, 0), np.interp(muscle, [0, 50, 100], [FIGURE["muscle"][0], 0, FIGURE["muscle"][1]])
+
+
+def whole_shapes():
+    """Словарь: имя -> смещения всех точек. Формы хранятся как разница с нейтральной."""
+    style = combine(STYLE)
+    shapes, full = {}, {}
+    for sex in SEXES:
+        for age in AGES:
+            average = universal(sex, age, "average", "average")
+            kinds = {k: mh.target(f"macrodetails/{k}-{sex}-{age}") for k in TYPES}
+            middle = sum(kinds.values()) / 3
+            softness = {"baby": 0.5, "child": 0.8, "young": 1.0, "old": 0.7}[age]
+            narrow = 0.45 * mh.target("torso/measure-shoulder-dist-decr") if sex == "female" and age != "baby" else 0
+            full[sex, age] = average + middle + softness * style + narrow
+            for kind in TYPES[:2]:                      # третий тип: минус сумма первых двух
+                shapes[f"{kind}-{sex}-{age}"] = kinds[kind] - middle
+            shapes[f"thin-{sex}-{age}"] = universal(sex, age, "min", "min") - average
+            shapes[f"fat-{sex}-{age}"] = universal(sex, age, "min", "max") - average
+            if age in ("young", "old"):
+                shapes[f"muscle-{sex}-{age}"] = 0.35 * universal(sex, age, "max", "average") \
+                    + 0.65 * universal(sex, age, "max", "max") - average
+    neutral = (full["female", "young"] + full["male", "young"]) / 2
+    for (sex, age), delta in full.items():
+        shapes[f"base-{sex}-{age}"] = delta - neutral
+    return mh.BASE + neutral, shapes
+
+
+# --- Геометрия -------------------------------------------------------------------------
+
+def neighbours(faces):
+    near = defaultdict(set)
+    for f in faces:
+        for a, b in zip(f, np.roll(f, -1)):
+            near[a].add(b)
+            near[b].add(a)
+    return near
+
+
+def rings(near, seeds):
+    """Сколько рёбер от каждой точки до ближайшей из seeds."""
+    dist = {v: 0 for v in seeds}
+    queue = deque(seeds)
+    while queue:
+        a = queue.popleft()
+        for b in near[a]:
+            if b not in dist:
+                dist[b] = dist[a] + 1
+                queue.append(b)
+    return dist
+
+
+def border(faces):
+    edges = Counter(tuple(sorted(e)) for f in faces for e in zip(f, np.roll(f, -1)))
+    return sorted({v for edge, n in edges.items() if n == 1 for v in edge})
+
+
+def triangles(q):
+    return np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+
+
+def reduce(tris, shapes, ratio):
+    """Упрощает сетку, оставляя точки на своих местах. shapes: формы, которые важно сохранить."""
+    used, local = np.unique(tris, return_inverse=True)
+    local = local.reshape(-1).astype(np.uint32)
+    extra = np.hstack([s[used] - shapes[0][used] for s in shapes[1:]]).astype(np.float32)
+    out = np.zeros(len(local), np.uint32)
+    n = meshoptimizer.simplify_with_attributes(
+        out, local, shapes[0][used].astype(np.float32), extra, np.full(extra.shape[1], 0.5, np.float32),
+        target_index_count=int(len(local) * ratio) // 3 * 3, target_error=1.0,
+        options=meshoptimizer.SIMPLIFY_LOCK_BORDER)
+    return used[out[:n].reshape(-1, 3)]
+
+
+class Mesh:
+    """Набор точек модели (строки матрицы M) и части с треугольниками."""
+
+    def __init__(self, neutral):
+        self.neutral, self.rows, self.parts = neutral, [], []
+        self.attr = defaultdict(list)
+        self.count = 0
+
+    def add(self, name, matrix, tris, **attr):
+        """matrix: строки по точкам части; tris: номера внутри части."""
+        n = matrix.shape[0]
+        self.rows.append(sparse.csr_matrix(matrix))
+        if tris is not None:
+            self.parts.append((name, np.asarray(tris) + self.count))
+        for key in ("offset", "edge", "lips", "lids", "ears", "ao"):
+            self.attr[key].append(np.broadcast_to(np.asarray(attr.get(key, float(key == "ao")), float), (n,)))
+        self.count += n
+
+    def pick(self, name, tris, **attr):
+        """Часть из исходных точек MakeHuman без изменений."""
+        used, local = np.unique(tris, return_inverse=True)
+        m = sparse.csr_matrix((np.ones(len(used)), (np.arange(len(used)), used)), (len(used), len(mh.BASE)))
+        self.add(name, m, local.reshape(-1, 3), **{k: v[used] if np.ndim(v) else v for k, v in attr.items()})
+
+
+def smoothing(faces, strength, steps):
+    """Матрица сглаживания без усадки (Таубин): шаг к соседям, затем чуть больший шаг обратно."""
+    near, size = neighbours(faces), len(mh.BASE)
+    rows, cols, vals = [], [], []
+    for v, around in near.items():
+        rows += [v] * (len(around) + 1)
+        cols += [v, *around]
+        vals += [-strength[v]] + [strength[v] / len(around)] * len(around)
+    pull = sparse.csr_matrix((vals, (rows, cols)), (size, size))
+    same = sparse.identity(size, format="csr")
+    out = same
+    for _ in range(steps):
+        out = (same - 0.86 * pull) @ ((same + 0.82 * pull) @ out)
+    return out
+
+
+def build_mesh(neutral, shapes):
+    mesh, N = Mesh(neutral), neutral
+    body, kind = mh.quads("body"), mh.face_classes()
+    lips, lids, ears = mh.uv_mask("lips"), mh.uv_mask("eyelids"), mh.uv_mask("ears")
+    masks = dict(lips=lips, lids=lids, ears=ears)
+
+    # Голова, шея и немного кожи под воротом. Изнанку век берём только у самого края,
+    # рот целиком: он тёмный внутри, иначе между губами виден фон.
+    head = kind == "head"
+    head_points = set(np.unique(body[head]))
+    keep = head.copy()
+    centre = N[body].mean(1)
+    keep |= (kind == "body") & (centre[:, 1] > 4.5) & inside_collar(centre, N[collar(N)[1]])
+    for inner in ("eye_cavity.L", "eye_cavity.R"):
+        faces = body[kind == inner]
+        dist = rings(neighbours(faces), [v for v in np.unique(faces) if v in head_points])
+        keep[kind == inner] = [min(dist[v] for v in f) < 2 for f in faces]
+    mouth = body[kind == "mouth_cavity"]
+    dist = rings(neighbours(mouth), [v for v in np.unique(mouth) if v in head_points])
+    keep |= kind == "mouth_cavity"
+    masks["ao"] = np.array([np.interp(dist.get(v, 0), [0, 1, 2], [1.0, 0.35, 0.0]) for v in range(len(mh.BASE))])
+    # Глубину рта собираем к его середине: иначе у стариков она прорывает впалые щёки.
+    used, local = np.unique(triangles(body[keep]), return_inverse=True)
+    same = sparse.identity(len(mh.BASE), format="lil")
+    rim = [v for v in dist if dist[v] == 1]
+    for v, d in dist.items():
+        if d >= 2:
+            same[v, v] = 0.35
+            same[v, rim] = 0.65 / len(rim)
+    mesh.add("skin", same.tocsr()[used], local.reshape(-1, 3), **{k: v[used] for k, v in masks.items()})
+
+    # Кисти: упрощаем левую и отражаем на правую.
+    flip = mh.mirror()
+    left = body[kind == "hand.L"]
+    arm = body[(kind == "body") & (centre[:, 0] > 3)]
+    dist = rings(neighbours(arm), [v for v in np.unique(arm) if v in set(np.unique(left))])
+    cuff = arm[[min(dist.get(v, 99) for v in f) < 2 for f in arm]]
+    fist = [N, N + shapes["fat-male-young"], N + shapes["base-male-old"], N + shapes["base-female-child"]]
+    small = reduce(triangles(np.vstack([left, cuff])), fist, 0.30)
+    mesh.pick("skin", small)
+    mesh.pick("skin", flip[small][:, ::-1])
+
+    for side in "lr":
+        mesh.pick(f"eye_{side}", triangles(mh.quads(f"helper-{side}-eye")))
+        mesh.pick("lashes", triangles(mh.quads(f"helper-{side}-eyelashes-2")))
+
+    clothes(mesh, N)
+    return mesh
+
+
+def collar(N):
+    """«Трико» с вырезом у основания шеи и точки самого выреза."""
+    suit = mh.quads("helper-tights")
+    neck = rings(neighbours(suit), [v for v in border(suit) if N[v, 1] > 5.5])
+    return suit[[min(neck[v] for v in f) >= 5 for f in suit]], [v for v, d in neck.items() if d == 5]
+
+
+def inside_collar(points, ring):
+    """Точки внутри выреза и чуть под его краем."""
+    centre = ring.mean(0)
+    angle = lambda p: np.arctan2(p[:, 0] - centre[0], p[:, 2] - centre[2])
+    away = lambda p: np.hypot(p[:, 0] - centre[0], p[:, 2] - centre[2])
+    order = np.argsort(angle(ring))
+    at = lambda values, p: np.interp(angle(p), angle(ring)[order], values[order], period=2 * np.pi)
+    return (points[:, 1] > at(ring[:, 1], points) - 0.24) & (away(points) < at(away(ring), points) + 0.13)
+
+
+def clothes(mesh, N):
+    """Туника, пояс, штаны и сапоги из сетки «трико» и вспомогательной юбки."""
+    suit, _ = collar(N)
+    near, edge = neighbours(suit), border(suit)
+    size = len(mh.BASE)
+    from_edge = np.zeros(size)
+    for v, d in rings(near, edge).items():
+        from_edge[v] = d
+    y = N[:, 1]
+    arms = (y > 1.3) & (np.abs(N[:, 0]) > np.interp(y, [2.0, 4.0, 5.2], [2.0, 1.75, 1.9]))
+    torso = (y > 0.7) | arms
+    strength = np.where(torso, 0.75, 0.65) * np.clip(from_edge / 2, 0, 1)
+    strength[y < -7.2] *= 0.6                                        # ступня держит форму
+    smooth = smoothing(suit, strength, 16)
+    offset = np.where(torso, np.where(arms, 0.030, 0.070), np.where(y > -2.8, 0.0, 0.040))
+    offset = np.where((y < -5.55) & ~arms, 0.105, offset)            # сапоги толще штанов
+    offset = np.where(np.abs(N[:, 0]) > 4.3, 0.085, offset)          # манжеты
+    centre = N[suit].mean(1)
+    shirt = np.array([arms[f].any() or c[1] > 0.75 for f, c in zip(suit, centre)])
+    # Между поясом и бёдрами всё закрыто подолом, эту часть не берём вовсе.
+    legs = ~shirt & (centre[:, 1] < -0.95)
+    for name, faces in (("shirt", suit[shirt]), ("trousers", suit[legs])):
+        used, local = np.unique(triangles(faces), return_inverse=True)
+        border_dist = arc_distance(faces, N, [v for v in edge if v in set(used)]) if name == "shirt" else np.full(size, 9.0)
+        mesh.add(name, smooth[used], local.reshape(-1, 3), offset=offset[used], edge=border_dist[used])
+
+    # Подол туники: от пояса до середины бедра. Ряды юбки считаем от её верхнего края.
+    skirt = mh.quads("helper-skirt")
+    waist = [v for v in border(skirt) if N[v, 1] > 0]
+    row = np.full(size, 99)
+    for v, d in rings(neighbours(skirt), waist).items():
+        row[v] = d
+    hem = skirt[(row[skirt].min(1) >= 1) & (row[skirt].max(1) <= 8)]
+    waistband, smooth = smooth, smoothing(hem, np.where(np.isin(np.arange(size), border(hem)), 0.0, 0.5), 3)
+    used, local = np.unique(triangles(hem), return_inverse=True)
+    fall = arc_distance(hem, N, [v for v in np.unique(hem) if row[v] == 8])
+    body = triangles(suit)
+    corners = np.stack([(waistband @ N)[body[:, k]] for k in range(3)], 1)
+    stick = lambda points: sparse.vstack([on_surface(p, corners, body, size) for p in points]) @ waistband
+    grip = sparse.diags(np.interp(row[used], [1, 2, 3], [1.0, 0.6, 0.0]))     # верх подола прижат поясом
+    smooth = (sparse.identity(len(used)) - grip) @ smooth[used] + grip @ stick(N[used])
+    mesh.add("shirt", smooth, local.reshape(-1, 3), offset=0.080 + 0.008 * (row[used] - 1), edge=fall[used])
+
+    # Пояс лежит на тунике: каждая его точка это точка её поверхности, поэтому живот его не прорвёт.
+    band = skirt[(row[skirt].min(1) == 0) & (row[skirt].max(1) == 1)]
+    used, local = np.unique(triangles(band), return_inverse=True)
+    mesh.add("belt", stick(N[used]), local.reshape(-1, 3), offset=0.150)
+
+
+def on_surface(p, corners, faces, size):
+    """Ближайшая к p точка поверхности как взвешенная сумма вершин."""
+    a, b, c = corners[:, 0], corners[:, 1], corners[:, 2]
+    n = np.cross(b - a, c - a)
+    area = (n ** 2).sum(1) + 1e-12
+    u = np.einsum("ij,ij->i", np.cross(c - b, p - b), n) / area
+    v = np.einsum("ij,ij->i", np.cross(a - c, p - c), n) / area
+    w = np.clip(np.stack([u, v, 1 - u - v], 1), 0, 1)
+    w /= w.sum(1, keepdims=True)
+    q = (corners * w[..., None]).sum(1)
+    i = ((q - p) ** 2).sum(1).argmin()
+    return sparse.csr_matrix((w[i], (np.zeros(3, int), faces[i])), (1, size))
+
+
+def arc_distance(faces, N, seeds):
+    """Расстояние по поверхности до края одежды (для каймы), в единицах MakeHuman."""
+    import heapq
+    near, dist = neighbours(faces), np.full(len(N), 9.0)
+    heap = []
+    for v in seeds:
+        dist[v] = 0.0
+        heap.append((0.0, v))
+    heapq.heapify(heap)
+    while heap:
+        d, a = heapq.heappop(heap)
+        if d > dist[a]:
+            continue
+        for b in near[a]:
+            nd = d + np.linalg.norm(N[a] - N[b])
+            if nd < dist[b]:
+                dist[b] = nd
+                heapq.heappush(heap, (nd, b))
+    return dist
+
+
+# --- Причёски --------------------------------------------------------------------------
+
+def hairstyles(mesh, rest, bones):
+    """Лепит причёски и бороды и привязывает каждую их точку к коже и плечам."""
+    part = lambda name: np.vstack([t for n, t in mesh.parts if n == name])
+    skin, shirt = part("skin"), part("shirt")
+    faces = np.vstack([skin, shirt])
+    normals = np.zeros_like(rest)
+    face = np.cross(rest[faces[:, 1]] - rest[faces[:, 0]], rest[faces[:, 2]] - rest[faces[:, 0]])
+    for k in range(3):
+        np.add.at(normals, faces[:, k], face)
+    normals = hair.unit(normals)
+    used, local = np.unique(faces, return_inverse=True)
+    head = hair.Head(rest[used], normals[used], local.reshape(-1, 3))
+    roots = np.vstack([rest[np.unique(skin)], rest[skin].mean(1)])
+    root_normals = np.vstack([normals[np.unique(skin)], hair.unit(normals[skin].sum(1))])
+    near = cKDTree(rest[used])
+    order = [b[0] for b in bones]
+    names, columns, start = [], defaultdict(list), [0, 0]
+    jobs = [("hair", key) for key in hair.styles()] + [("beard", key) for key in hair.beards()]
+    with ProcessPoolExecutor() as pool:
+        made = list(pool.map(partial(hair.build_named, head=head, points=roots, normals=root_normals), jobs))
+    for (kind, key), h in zip(jobs, made):
+        v, f = h["points"], h["triangles"]
+        d, i = near.query(v, k=4)
+        weight = 1 / (d + 0.02) ** 2
+        weight /= weight.sum(1, keepdims=True)
+        q, _, _ = head.nearest(v)
+        hold = np.clip((v[:, 1] - 5.5) / 1.1, 0, 1)           # ниже шеи волосы держатся за спину
+        columns["hair_rest"].append(v)
+        columns["hair_triangles"].append(f)
+        columns["hair_near"].append(used[i])
+        columns["hair_pull"].append(np.hstack([weight, np.clip(1.15 - d[:, :1] / 0.9, 0, 1)]) * 255)
+        columns["hair_out"].append(hair.unit(v - q) * np.minimum(np.linalg.norm(v - q, axis=1), 0.35)[:, None])
+        columns["hair_tangent"].append(h["tangent"] * 127)
+        columns["hair_look"].append(np.stack([h["along"], h["shade"], h["ao"], hold], 1) * 255)
+        names.append([kind, key, start[0], len(v), start[1] * 3, len(f) * 3])
+        start[0] += len(v)
+        start[1] += len(f)
+    return names, {k: np.vstack(v) for k, v in columns.items()}, [order.index("head"), order.index("spine_03")]
+
+
+# --- Запись ----------------------------------------------------------------------------
+
+class Writer:
+    """Заголовок JSON и массивы подряд, всё вместе сжато brotli."""
+
+    def __init__(self):
+        self.head, self.blobs, self.size = {"arrays": {}}, [], 0
+
+    def array(self, name, data, dtype):
+        data = np.ascontiguousarray(data, dtype)
+        raw = data.tobytes()
+        if data.itemsize == 2:                           # младшие и старшие байты отдельно: лучше жмутся
+            raw = np.frombuffer(raw, np.uint8).reshape(-1, 2).T.tobytes()
+        self.head["arrays"][name] = [dtype, list(data.shape), self.size]
+        self.blobs.append(raw)
+        self.size += len(raw)
+
+    def save(self, path):
+        head = json.dumps(self.head, ensure_ascii=False, separators=(",", ":")).encode()
+        raw = struct.pack("<4sII", b"GNFD", 1, len(head)) + head + b"".join(self.blobs)
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(brotli.compress(raw, quality=11, lgwin=24))
+        return len(raw), path.stat().st_size
+
+
+STEP = 0.0015                                           # точность смещений: 0,15 мм
+
+
+def main():
+    neutral, shapes = whole_shapes()
+    mesh = build_mesh(neutral, shapes)
+    bones, table = mh.rig()
+    for _, _, head, tail in bones:                      # суставы: такие же точки, но без граней
+        for ids in (head, tail):
+            row = sparse.csr_matrix((np.full(len(ids), 1 / len(ids)), (np.zeros(len(ids), int), ids)), (1, len(mh.BASE)))
+            mesh.add("joint", row, None)
+    M = sparse.vstack(mesh.rows).tocsr()
+    rest = M @ neutral
+    skin = np.asarray(M @ table)
+    top = np.argsort(-skin, 1)[:, :4]
+    weight = np.take_along_axis(skin, top, 1)
+    weight = np.rint(weight / weight.sum(1, keepdims=True) * 255)
+
+    out = Writer()
+    out.head["bones"] = [[name, [b[0] for b in bones].index(parent) if parent else -1] for name, parent, _, _ in bones]
+    out.head["joints"] = mesh.count - 2 * len(bones)
+    out.head["step"] = STEP
+    parts = {}
+    for name, tris in mesh.parts:
+        parts.setdefault(name, []).append(tris)
+    out.head["parts"], tris_all, start = [], [], 0
+    for name, chunks in parts.items():
+        tris = np.vstack(chunks)
+        out.head["parts"].append([name, start, len(tris) * 3])
+        tris_all.append(tris)
+        start += len(tris) * 3
+    out.array("triangles", np.vstack(tris_all), "<u2")
+    out.array("rest", rest, "<f4")
+    out.array("bone", top, "|u1")
+    out.array("weight", weight, "|u1")
+    for key, scale in (("offset", 1000), ("edge", 100)):
+        out.array(key, np.clip(np.concatenate(mesh.attr[key]) * scale, 0, 65535), "<u2")
+    out.array("masks", np.clip(np.stack([np.concatenate(mesh.attr[k]) for k in ("lips", "lids", "ears", "ao")], 1) * 255, 0, 255), "|u1")
+
+    out.head["figure"] = FIGURE
+    out.head["body"] = body_table(neutral, shapes)
+    blink = sum(mh.target(f"expression/units/{kind}/eye-{side}-closure") for kind in TYPES for side in ("left", "right")) / 3
+    out.array("blink", np.rint((M @ blink) / STEP).T, "<i2")
+
+    names = sorted(shapes)
+    dense = np.stack([np.rint((M @ shapes[n]) / STEP) for n in names]).astype(np.int64)
+    residual = np.diff(dense, axis=1, prepend=0)        # соседние точки двигаются похоже
+    out.head["shapes"] = names
+    out.array("shapes", np.clip(residual, -32768, 32767).transpose(0, 2, 1), "<i2")
+    assert np.abs(residual).max() < 32768
+
+    index, delta, table_rows = [], [], []
+    for key, (low, high) in SLIDERS.items():
+        for spec in (low, high):
+            whole = combine(spec) + (dents(neutral, SAG) if key == "skin_aging" and spec else 0)
+            d = np.rint((M @ whole) / STEP).astype(np.int64)
+            ids = np.flatnonzero(np.abs(d).max(1) > 0)
+            table_rows.append([len(ids)])
+            index.append(np.diff(ids, prepend=0))
+            delta.append(d[ids])
+    out.head["sliders"] = [[k, table_rows[2 * i][0], table_rows[2 * i + 1][0]] for i, k in enumerate(SLIDERS)]
+    out.array("slider_index", np.concatenate(index), "<u2")
+    out.array("slider_delta", np.concatenate(delta).T, "<i2")
+    out.head["hair"], columns, out.head["hair_bones"] = hairstyles(mesh, rest, bones)
+    for name, scale, dtype in (("hair_rest", 2000, "<u2"), ("hair_triangles", 1, "<u2"), ("hair_near", 1, "<u2"), ("hair_pull", 1, "|u1"),
+                               ("hair_out", 5000, "<i2"), ("hair_tangent", 1, "|i1"), ("hair_look", 1, "|u1")):
+        value = columns[name] + ([4, 0, 4] if name == "hair_rest" else 0)      # сдвиг, чтобы не было минусов
+        out.array(name, np.rint(value * scale), dtype)
+    raw, packed = out.save(OUT)
+    print("точек", mesh.count, "| треугольников", start // 3, "|", {n: c // 3 for n, _, c in out.head["parts"]})
+    print("причёски:", ", ".join(f"{k} {n // 3}" for _, k, _, _, _, n in out.head["hair"]))
+    print(f"форм {len(names)}, ползунков {len(SLIDERS)}, файл {packed / 1e6:.2f} МБ (без сжатия {raw / 1e6:.1f} МБ)")
+
+
+if __name__ == "__main__":
+    main()

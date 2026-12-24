@@ -1,0 +1,171 @@
+//! Персонаж: значения всех ползунков и то, что меняется при жизни.
+
+use crate::sliders::{COUNT, Role, Slider};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sex {
+    Female,
+    Male,
+}
+
+/// Причёски: имя для файлов и название. Формы лежат в данных модели под теми же именами.
+pub const HAIRSTYLES: [(&str, &str); 15] = [
+    ("bald", "Без волос"), ("buzz", "Ёжик"), ("crop", "Короткая"), ("side", "Набок"), ("back", "Назад"),
+    ("fringe", "С чёлкой"), ("bob", "Каре"), ("wavy", "Волны"), ("long", "Длинные"), ("ponytail", "Хвост"),
+    ("bun", "Пучок"), ("braid", "Коса"), ("curly", "Кудри"), ("afro", "Афро"), ("locs", "Дреды"),
+];
+/// Бороды и усы.
+pub const BEARDS: [(&str, &str); 6] = [
+    ("none", "Нет"), ("stubble", "Щетина"), ("short", "Короткая"), ("full", "Полная"), ("goatee", "Эспаньолка"), ("moustache", "Усы"),
+];
+
+/// Насколько тон, форма или другой признак должны разойтись, чтобы это было заметно.
+pub const NOTICEABLE: f32 = 20.0;
+/// Сколько заметных отличий нужно, чтобы люди не были двойниками.
+pub const DIFFERENCES: usize = 3;
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Person {
+    pub name: String,
+    pub sex: Sex,
+    /// Возраст в годах, 1..=90.
+    pub age: f32,
+    /// Полнота: 0 истощён, 50 обычный, 100 очень полный. В килограммы переводит движок.
+    pub weight: f32,
+    pub muscle: f32,
+    /// Доли типов внешности: african, east_asian, european. В сумме 1.
+    pub ancestry: [f32; 3],
+    pub hairstyle: String,
+    pub beard: String,
+    /// Цвета одежды: туника, штаны, сапоги.
+    pub clothes: [[u8; 3]; 3],
+    #[serde(serialize_with = "save_values", deserialize_with = "load_values")]
+    pub values: [f32; COUNT],
+}
+
+impl Default for Person {
+    fn default() -> Self {
+        Person {
+            name: String::new(),
+            sex: Sex::Female,
+            age: 25.0,
+            weight: 50.0,
+            muscle: 50.0,
+            ancestry: [0.0, 0.0, 1.0],
+            hairstyle: "bob".into(),
+            beard: "none".into(),
+            clothes: [[74, 104, 140], [92, 78, 66], [70, 50, 38]],
+            values: Slider::ALL.map(|s| s.info().default),
+        }
+    }
+}
+
+impl Person {
+    pub fn get(&self, slider: Slider) -> f32 {
+        self.values[slider as usize]
+    }
+
+    pub fn set(&mut self, slider: Slider, value: f32) {
+        self.values[slider as usize] = value.clamp(0.0, 100.0);
+    }
+
+    /// Отклонение ползунка от середины: -1..=1.
+    pub fn signed(&self, slider: Slider) -> f32 {
+        (self.get(slider) - 50.0) / 50.0
+    }
+
+    /// Меняет одну долю внешности, остальные делят остаток в прежней пропорции.
+    pub fn set_ancestry(&mut self, index: usize, share: f32) {
+        let share = share.clamp(0.0, 1.0);
+        let rest: f32 = (0..3).filter(|&i| i != index).map(|i| self.ancestry[i]).sum();
+        for i in (0..3).filter(|&i| i != index) {
+            self.ancestry[i] = if rest > 1e-4 { self.ancestry[i] / rest * (1.0 - share) } else { (1.0 - share) / 2.0 };
+        }
+        self.ancestry[index] = share;
+    }
+
+    /// Врождённые черты, которые заметно отличаются у двух людей.
+    pub fn differences(&self, other: &Person) -> Vec<Slider> {
+        Slider::ALL.into_iter().filter(|s| s.compares() && (self.get(*s) - other.get(*s)).abs() >= NOTICEABLE).collect()
+    }
+
+    /// Двойники: заметно отличаются меньше трёх врождённых черт.
+    pub fn is_double(&self, other: &Person) -> bool {
+        self.differences(other).len() < DIFFERENCES
+    }
+
+    /// Возвращает черты раздела или всего человека к средним значениям.
+    pub fn reset(&mut self, which: impl Fn(Slider) -> bool) {
+        for s in Slider::ALL.into_iter().filter(|s| which(*s)) {
+            self.set(s, s.info().default);
+        }
+    }
+}
+
+/// В файл попадают только ползунки, которые сдвинуты с обычного значения.
+/// Имена вместо номеров: новые ползунки не испортят старые файлы.
+fn save_values<S: Serializer>(values: &[f32; COUNT], out: S) -> Result<S::Ok, S::Error> {
+    Slider::ALL
+        .into_iter()
+        .filter(|s| (values[*s as usize] - s.info().default).abs() > 0.05)
+        .map(|s| (s.info().id, (values[s as usize] * 10.0).round() / 10.0))
+        .collect::<BTreeMap<_, _>>()
+        .serialize(out)
+}
+
+fn load_values<'de, D: Deserializer<'de>>(input: D) -> Result<[f32; COUNT], D::Error> {
+    let saved = BTreeMap::<String, f32>::deserialize(input)?;
+    let mut values = Slider::ALL.map(|s| s.info().default);
+    for (id, value) in saved {
+        if let Some(s) = Slider::from_id(&id).filter(|_| value.is_finite()) {
+            values[s as usize] = value.clamp(0.0, 100.0);
+        }
+    }
+    Ok(values)
+}
+
+/// Число основных врождённых черт.
+pub fn main_traits() -> usize {
+    Slider::ALL.iter().filter(|s| s.info().role == Role::Main).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_or_few_changes_make_a_double() {
+        let a = Person::default();
+        let mut b = a.clone();
+        b.set(Slider::NoseLength, 90.0);
+        b.set(Slider::JawWidth, 10.0);
+        b.set(Slider::EyeSize, 60.0); // меньше ступени, не считается
+        b.set(Slider::HairDark, 5.0); // цвет волос не считается
+        b.weight = 95.0;
+        assert_eq!(a.differences(&b).len(), 2);
+        assert!(a.is_double(&b));
+        b.set(Slider::SkinTone, a.get(Slider::SkinTone) - 20.0);
+        assert!(!a.is_double(&b), "тон кожи от 20 единиц считается отличием");
+    }
+
+    #[test]
+    fn ancestry_shares_always_sum_to_one() {
+        let mut p = Person::default();
+        for (i, share) in [(0, 0.5), (1, 0.7), (2, 0.0), (0, 1.0), (1, 0.25)] {
+            p.set_ancestry(i, share);
+            assert!((p.ancestry.iter().sum::<f32>() - 1.0).abs() < 1e-5, "{:?}", p.ancestry);
+            assert!((p.ancestry[i] - share).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn unknown_and_broken_values_do_not_break_loading() {
+        let p: Person = serde_json::from_str(r#"{"values":{"nose_length":140,"removed_slider":3},"new_field":1}"#).unwrap();
+        assert_eq!(p.get(Slider::NoseLength), 100.0);
+        assert_eq!(p.age, 25.0);
+    }
+}
