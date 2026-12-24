@@ -107,7 +107,7 @@ impl Renderer {
         let moving = buffer("moving", (count * size_of::<Moving>()) as u64, wgpu::BufferUsages::VERTEX);
         let fixed: Vec<Fixed> = (0..count).map(|i| Fixed {
             rest: model.rest[i].into(), bone: model.bone[i], weight: model.weight[i], masks: model.masks[i],
-            edge: model.edge[i], tangent: [0.0; 3], cover: [model.cover[i][0], model.cover[i][1], 0, 0],
+            edge: model.edge[i], tangent: [0.0; 3], cover: [model.cover[i][0], model.cover[i][1], model.fat_places[i][0], 0],
         }).collect();
         let fixed = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fixed"), contents: bytemuck::cast_slice(&fixed), usage: wgpu::BufferUsages::VERTEX,
@@ -442,9 +442,7 @@ impl Renderer {
 /// Сначала спина чуть сутулится, у глубоких стариков скрючивается.
 fn stoop(person: &Person) -> f32 {
     let a = Aging::of(person);
-    // Большой живот не даёт согнуться сильно.
-    let belly = 1.0 - 0.45 * ((person.weight - 50.0) / 40.0).clamp(0.0, 1.0);
-    (a.sag.min(1.2) * 0.35 + a.bone * 1.25) * belly
+    a.sag.min(1.2) * 0.35 + a.bone * 1.25
 }
 
 impl Piece {

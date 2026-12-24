@@ -25,6 +25,7 @@ struct Head {
     figure: HashMap<String, Vec<f32>>,
     /// Доля жира в каждом месте у обычных полных: по полу.
     fat: HashMap<String, [f32; 7]>,
+    loose: Vec<(usize, usize, usize)>,
     body: Vec<(f32, Vec<f32>)>,
     hair: Vec<(String, String, usize, usize, usize, usize)>,
     hair_bones: [u8; 2],
@@ -87,6 +88,8 @@ pub struct Model {
     /// Сколько точка принадлежит каждому месту, где лежит жир, см. `genofond_core::fat`.
     pub fat_places: Vec<[u8; 7]>,
     pub fat_volume: HashMap<String, [f32; 7]>,
+    /// Что сползает под большой живот: первая точка части, первая точка её второго положения, сколько их.
+    pub loose: Vec<(usize, usize, usize)>,
     pub triangles: Vec<u16>,
     pub parts: Vec<(String, Range<u32>)>,
     /// Формы целиком: пол и возраст, тип внешности, полнота, мускулы.
@@ -256,6 +259,7 @@ impl Model {
             masks,
             fat_places: r.bytes("fat_places").chunks_exact(7).map(|c| c.try_into().unwrap()).collect(),
             fat_volume: r.head.fat.clone(),
+            loose: r.head.loose.clone(),
             cover: r.bytes("cover").chunks_exact(2).map(|c| [c[0], c[1]]).collect(),
             triangles,
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),

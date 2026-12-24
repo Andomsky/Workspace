@@ -154,7 +154,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         iris: with(iris_color(p), shape.head_scale),
         shirt: with(shirt, (outfit == Outfit::Dressed) as u8 as f32),
         trousers: with(trousers, (outfit == Outfit::Linen) as u8 as f32),
-        boots: with(boots, 0.0),
+        boots: with(boots, shape.slipped),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), 0.0),
         brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle), 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [

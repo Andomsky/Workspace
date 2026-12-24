@@ -30,6 +30,10 @@ pub struct Shape {
     /// Куда сдвинуть точки, чтобы закрыть глаза, и какими станут нормали.
     pub closing: Vec<Vec3>,
     pub closed_normals: Vec<Vec3>,
+    /// На сколько живот выдаётся вперёд, в десятках сантиметров: от него зависит осанка.
+    pub belly: f32,
+    /// Насколько пояс сполз под живот: 0 на талии, 1 внизу.
+    pub slipped: f32,
 }
 
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
@@ -124,6 +128,7 @@ impl Shape {
         }
         model.seams.close_lips(&mut points);
         model.seams.part_lids(&mut points);
+        let (belly, slipped) = hang_belly(model, p, &mut points);
 
         // Рост: масштабируем тело целиком, голова меняется слабее туловища.
         let height_cm = units::height_cm(p);
@@ -154,6 +159,11 @@ impl Shape {
         for i in 0..points.len() {
             points[i] += normals[i] * model.offset[i] * scale * thickness;
         }
+        for &(first, second, count) in &model.loose {
+            for k in 0..count {
+                points[first + k] += normals[first + k] * (model.offset[second + k] - model.offset[first + k]) * slipped * scale * thickness;
+            }
+        }
         normals = self::normals(&points, &model.triangles);
         let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
         points.iter_mut().for_each(|p| p.y -= sole);
@@ -163,7 +173,7 @@ impl Shape {
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        Shape { weight_kg: weight_kg(model, p, height_cm), closing, closed_normals, points, normals, height_cm, head_scale: head * scale, kept, barefoot,
+        Shape { weight_kg: weight_kg(model, p, height_cm), belly, slipped, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).collect() }
     }
 }
@@ -281,6 +291,33 @@ fn place_fat(model: &Model, p: &Person, points: &mut [Vec3]) {
             points[i] += shapes.iter().map(|(shape, part)| shape[i] * *part).sum::<Vec3>() * k;
         }
     }
+}
+
+/// Живот провисает под своим весом: чем дальше точка выдалась вперёд, тем ниже она опускается,
+/// поэтому большой живот сам складывается фартуком. Пояс и край белья сползают под него.
+/// Возвращает, на сколько живот выдавался вперёд и насколько сполз пояс.
+fn hang_belly(model: &Model, p: &Person, points: &mut [Vec3]) -> (f32, f32) {
+    let out = |i: usize, points: &[Vec3]| ((points[i].z - model.rest[i].z) * model.fat_places[i][0] as f32 / 255.0).max(0.0);
+    let skin = model.part("skin");
+    let belly = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| out(*i as usize, points)).fold(0.0, f32::max);
+    let hang = fat::hang(p) * 0.85;
+    if hang > 0.0 {
+        for i in 0..points.len() {
+            // Верх живота держится под рёбрами и остаётся круглым, тяжесть собирается внизу.
+            let y = model.rest[i].y;
+            let low = if y < 2.0 { 1.25 - 0.40 * ((y - 0.9) / 1.1).max(0.0) } else { (0.85 - 0.45 * (y - 2.0) / 0.8).max(0.10) };
+            let drop = out(i, points) * hang * low;
+            points[i] -= Vec3::new(0.0, drop, drop * 0.15);
+        }
+    }
+    let t = ((belly - 0.75) / 0.50).clamp(0.0, 1.0);
+    let slipped = t * t * (3.0 - 2.0 * t);
+    for &(first, second, count) in &model.loose {
+        for k in 0..count {
+            points[first + k] = points[first + k].lerp(points[second + k], slipped);
+        }
+    }
+    (belly, slipped)
 }
 
 /// Центр и радиус глазного яблока вместе с роговицей.

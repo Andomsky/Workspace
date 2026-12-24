@@ -184,6 +184,7 @@ class Mesh:
         self.neutral, self.rows, self.parts = neutral, [], []
         self.attr = defaultdict(list)
         self.count = 0
+        self.loose = []
 
     def add(self, name, matrix, tris, **attr):
         """matrix: строки по точкам части; tris: номера внутри части."""
@@ -194,6 +195,11 @@ class Mesh:
         for key in ("offset", "edge", "lips", "lids", "ears", "ao"):
             self.attr[key].append(np.broadcast_to(np.asarray(attr.get(key, float(key == "ao")), float), (n,)))
         self.count += n
+
+    def slip(self, matrix, offset):
+        """Второе положение последней добавленной части: куда она сползает под большим животом."""
+        self.loose.append([self.count - matrix.shape[0], self.count, matrix.shape[0]])
+        self.add("loose", matrix, None, offset=offset)
 
     def pick(self, name, tris, **attr):
         """Часть из исходных точек MakeHuman без изменений."""
@@ -225,7 +231,8 @@ def build_mesh(neutral, shapes):
     masks = dict(lips=lips, lids=lids, ears=ears)
     # Формы, на которых упрощённая сетка обязана остаться похожей.
     bodies = [N] + [N + shapes[k] for k in ("fat-male-young", "base-male-old", "base-female-child", "base-female-young", "fat-female-young")]
-    bodies.append(N + 0.9 * shapes["fat-male-old"] + 0.7 * list(slider_shapes(N, "belly"))[1])
+    heavy = N + 0.9 * shapes["fat-male-old"] + 0.7 * list(slider_shapes(N, "belly"))[1]
+    bodies += [heavy, hung(N, heavy, 0.6)]
 
     # Голова целиком. Изнанку век берём только у самого края, рот полностью: он тёмный внутри,
     # иначе между губами виден фон.
@@ -402,8 +409,15 @@ def clothes(mesh, N, bodies):
     corners = np.stack([(waistband @ N)[body[:, k]] for k in range(3)], 1)
     stick = lambda points: sparse.vstack([on_surface(p, corners, body, size) for p in points]) @ waistband
     grip = sparse.diags(np.interp(row[used], [1, 2, 3], [1.0, 0.6, 0.0]))     # верх подола прижат поясом
-    smooth = (sparse.identity(len(used)) - grip) @ smooth[used] + grip @ stick(N[used])
-    mesh.add("shirt", smooth, local.reshape(-1, 3), offset=0.062 + 0.008 * (row[used] - 1), edge=fall[used])
+    held = lambda grip: (sparse.identity(len(used)) - grip) @ smooth[used] + grip @ stick(N[used])
+    mesh.add("shirt", held(grip), local.reshape(-1, 3), offset=0.062 + 0.008 * (row[used] - 1), edge=fall[used])
+    # Большой живот сталкивает пояс под себя: спереди он ниже, сзади остаётся на талии.
+    # Ткань над поясом тогда прижата к животу снизу.
+    front = lambda p: np.clip(0.5 + 0.5 * np.cos(np.arctan2(np.abs(p[:, 0]), p[:, 2] - 0.30)), 0, 1) ** 1.4
+    waist_y = float(np.median(N[waist, 1]))
+    above = N[used, 1] - (waist_y - 1.30 * front(N[used]))
+    tight = np.interp(above, [-1.0, -0.55, 0.0], [0, 0.75, 1]) * np.clip(front(N[used]) * 3, 0, 1)
+    mesh.slip(held(sparse.diags(np.maximum(grip.diagonal(), tight))), 0.062 + 0.008 * (row[used] - 1) * (1 - tight))
 
     # Бельё: короткие штаны и короткая рубаха без рукавов. Лежит прямо на коже.
     side, back = np.abs(N[:, 0]), N[:, 2] < 0.35
@@ -417,11 +431,18 @@ def clothes(mesh, N, bodies):
         rows, tris, rim = cut(snug, triangles(suit), inside)
         spots = rows @ N
         mesh.add(name, rows, tris, offset=0.030, edge=cKDTree(spots[rim]).query(spots)[0])
+        if name == "shorts":                                         # и бельё сползает под живот
+            top = 1.32 - 1.25 * front(spots)
+            low = spots.copy()
+            low[:, 1] = np.where(spots[:, 1] > top, top + (spots[:, 1] - top) * 0.12, spots[:, 1])
+            on_snug = np.stack([(snug @ N)[body[:, k]] for k in range(3)], 1)
+            mesh.slip(sparse.vstack([on_surface(p, on_snug, body, size) for p in low]) @ snug, 0.030)
 
     # Пояс лежит на тунике: каждая его точка это точка её поверхности, поэтому живот его не прорвёт.
     band = skirt[(row[skirt].min(1) == 0) & (row[skirt].max(1) == 1)]
     used, local = np.unique(triangles(band), return_inverse=True)
-    mesh.add("belt", stick(N[used]), local.reshape(-1, 3), offset=0.110)
+    mesh.add("belt", stick(N[used]), local.reshape(-1, 3), offset=0.125)
+    mesh.slip(stick(N[used] - np.outer(1.30 * front(N[used]), [0, 1, 0])), 0.170)
 
 
 def covered(mesh, rest, names, fade):
@@ -567,6 +588,13 @@ def seams(neutral, place, blink):
             if w > 0.01 and v in place:
                 points.append([place[v], hole * 2 + side, r + 16, u * 65535, w * 65535])
     return arcs, np.array(points)
+
+
+def hung(N, shape, amount):
+    """Тот же человек с обвисшим животом. То же правило в engine/src/shape.rs, hang_belly."""
+    out = np.clip(shape[:, 2] - N[:, 2], 0, None) * fat_places(N)[:, 0]
+    drop = out * amount * np.interp(N[:, 1], [0.9, 2.0, 2.8, 3.6], [1.25, 0.85, 0.40, 0.10])
+    return shape - np.stack([0 * drop, drop, 0.15 * drop], 1)
 
 
 def fat_places(points):
@@ -748,6 +776,7 @@ def main():
     out.head["figure"] = FIGURE
     out.head["body"] = body_table(neutral, shapes)
     blink = sum(mh.target(f"expression/units/{kind}/eye-{side}-closure") for kind in TYPES for side in ("left", "right")) / 3
+    out.head["loose"] = mesh.loose
     out.head["fat"] = fat_volumes(neutral, shapes)
     out.array("fat_places", np.rint(fat_places(rest) * 255), "|u1")
     out.head["seams"], points = seams(neutral, mesh.skin_place, blink)

@@ -23,6 +23,10 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     let mut turn = vec![Quat::IDENTITY; model.bones.len()];
     let mut place = vec![Vec3::ZERO; model.bones.len()];
     let sides = Sides::new(model, shape);
+    // Большой живот тянет вперёд: таз наклоняется, поясница прогибается, плечи уходят назад,
+    // ноги встают шире. Сутулость при этом остаётся наверху спины.
+    let sway_back = ((shape.belly - 0.50) / 1.6).clamp(0.0, 1.25);
+    let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
     let mut open = 0.0;
 
     for (i, bone) in model.bones.iter().enumerate() {
@@ -41,14 +45,15 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
             }
             "lowerarm" => toward(open * 0.85 - 0.035, -1.0, 0.24 + 0.22 * motion.stoop),
             "hand" => parent * Quat::from_rotation_z(-0.06 * left),
-            "thigh" => toward(0.040 + 0.02 * motion.stoop, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop),
+            "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop),
             "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop),
-            "foot" | "ball" => Quat::from_rotation_y(0.12 * left),
+            "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left),
             "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.13) * left),
             _ => match name {
-                "spine_02" => Quat::from_rotation_x(0.008 * breath + 0.12 * motion.stoop + 0.06 * motion.stoop * motion.stoop),
-                "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop),
-                "spine_01" => Quat::from_rotation_x(0.05 * motion.stoop * motion.stoop),
+                "pelvis" => Quat::from_rotation_x(0.19 * sway_back),
+                "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back),
+                "spine_02" => Quat::from_rotation_x(0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back),
+                "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back),
                 "neck_01" => Quat::from_rotation_x((0.32 * motion.stoop + 0.04 * motion.stoop * motion.stoop).min(1.05)) * Quat::from_rotation_y(motion.head[0] * 0.35 + sway * 0.012) * Quat::from_rotation_x(-motion.head[1] * 0.35),
                 "head" => Quat::from_rotation_y(motion.head[0] + sway * 0.02) * Quat::from_rotation_x(-motion.head[1] + breath * 0.004),
                 _ if is_finger(name) => {

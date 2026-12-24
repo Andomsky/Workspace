@@ -11,7 +11,7 @@ struct Scene {
     iris: vec4f,       // w: размер точек модели относительно обычного
     shirt: vec4f,      // w: одет
     trousers: vec4f,   // w: в белье
-    boots: vec4f,
+    boots: vec4f,      // w: насколько пояс сполз под живот
     trim: vec4f,
     brow: vec4f,       // половина толщины, изгиб, наклон, длина
     brow_more: vec4f,  // промежуток, закраска кожи под волосами, завиток, пушистость
@@ -44,7 +44,7 @@ struct Vertex {
     @location(5) masks: vec4f,
     @location(6) edge: f32,
     @location(7) tangent: vec3f,
-    @location(8) cover: vec2f,
+    @location(8) cover: vec3f,      // закрыто одеждой, закрыто бельём, живот
     @location(9) closing: vec3f,
     @location(10) closed_normal: vec4f,
 };
@@ -66,13 +66,14 @@ fn pose(v: Vertex) -> mat4x4f {
 /// «Ткань невидимости». Тело под одеждой целое, но закрытую кожу отодвигаем вдоль луча зрения
 /// на 3 см. На экране она остаётся на том же месте, а если вылезет сквозь ткань, ткань окажется
 /// ближе и закроет её. На контуре фигуры ткани за кожей нет, поэтому там кожу ещё и поджимаем
-/// внутрь на 4 мм. Где ткань разошлась, кожа видна как обычно.
+/// внутрь на 4 мм, а большой живот на 2 см: на крутом изгибе ткань срезает угол сильнее.
+/// Где ткань разошлась, кожа видна как обычно.
 fn hidden(v: Vertex) -> f32 {
     return max(v.cover.x * scene.shirt.w, v.cover.y * scene.trousers.w) * scene.iris.w;
 }
 
 fn tucked(v: Vertex) -> vec3f {
-    return v.position - v.normal * hidden(v) * 0.04;
+    return v.position - v.normal * hidden(v) * (0.04 + 0.16 * v.cover.z * scene.boots.w);
 }
 
 @vertex

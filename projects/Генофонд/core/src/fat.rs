@@ -76,6 +76,16 @@ pub fn shift(p: &Person, volume: [f32; 7]) -> [f32; 7] {
     pull.map(|w| (w / total - 1.0) * visible(p.weight) * grown)
 }
 
+/// Насколько живот свисает: 0 держится, 1 лежит фартуком на бёдрах, больше 1 ниже. Тянет сам вес,
+/// а с возрастом кожа его уже не держит. Твёрдый «пивной» живот смолоду висит меньше.
+pub fn hang(p: &Person) -> f32 {
+    let size = ((p.weight - 50.0) / 50.0).clamp(0.0, 1.0);
+    let loose = ramp(30.0, 85.0, p.age);
+    let firm = 1.0 - 0.35 * p.signed(Slider::Belly).max(0.0) * (1.0 - loose);
+    let skin = 1.0 + 0.30 * p.signed(Slider::AgeSag);
+    (size.powf(0.9) * (0.40 + 0.60 * loose) * firm + 1.1 * (size - 0.6).max(0.0)) * skin
+}
+
 /// Сколько от ползунка груди видно на теле. Только у взрослых женщин.
 pub fn breast(p: &Person) -> f32 {
     if p.sex != Sex::Female || p.age < ADULT {
@@ -116,6 +126,13 @@ mod tests {
     fn after_fifty_a_womans_fat_moves_to_the_belly() {
         let at = |age| shift(&Person { sex: Sex::Female, age, weight: 70.0, ..Default::default() }, EVEN);
         assert!(at(65.0)[0] > at(35.0)[0] + 0.1 && at(65.0)[2] < at(35.0)[2] - 0.08);
+    }
+
+    #[test]
+    fn a_belly_hangs_lower_with_weight_and_age() {
+        let at = |weight, age| hang(&Person { weight, age, ..Default::default() });
+        assert_eq!(at(45.0, 60.0), 0.0);
+        assert!(at(80.0, 70.0) > 2.0 * at(80.0, 25.0) && at(100.0, 70.0) > at(80.0, 70.0) + 0.5);
     }
 
     #[test]
