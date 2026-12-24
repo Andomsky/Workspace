@@ -21,8 +21,8 @@ pub struct Shape {
     pub weight_kg: f32,
     /// Во сколько раз голова крупнее нейтральной: для причёсок и ползунков лица.
     pub head_scale: f32,
-    /// Насколько подействовал каждый ползунок: меньше запрошенного, если лицо упёрлось в предел анатомии.
-    pub effect: [f32; COUNT],
+    /// Какая доля хода осталась у каждого ползунка: меньше 1, если вместе с другими он упёрся в предел анатомии.
+    pub kept: [f32; COUNT],
     /// На какой высоте над полом босые ступни: толщина подошвы сапог.
     pub barefoot: f32,
     /// Родовые родинки, посаженные на кожу: место на нейтральном теле и радиус.
@@ -47,7 +47,7 @@ fn mix(p: &Person) -> [(usize, usize, f32); 8] {
 }
 
 /// Формы, которые включает возраст, а не положение ползунка.
-const AGING: [Slider; 3] = [Slider::SkinAging, Slider::AgeSag, Slider::AgeDroop];
+pub(crate) const AGING: [Slider; 3] = [Slider::SkinAging, Slider::AgeSag, Slider::AgeDroop];
 
 /// Линейно между значениями в 0, 50 и 100.
 fn three(v: f32, at: [f32; 3]) -> f32 {
@@ -96,7 +96,7 @@ impl Shape {
                 model.blend.add(&mut points, &model.rest, &name, &model.shapes[&name], &shares, k);
             }
         }
-        let effect = model.ruler.effective(p, &points);
+        let (effect, kept) = model.ruler.effective(p, &points);
         let face = face_strength(p.age);
         for s in Slider::ALL {
             let v = effect[s as usize];
@@ -148,7 +148,7 @@ impl Shape {
         points.iter_mut().for_each(|p| p.y -= sole);
         let barefoot = skin.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
 
-        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale, effect, barefoot,
+        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).collect() }
     }
 }

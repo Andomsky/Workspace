@@ -373,8 +373,9 @@ def clothes(mesh, N, bodies):
     offset = np.where(np.abs(N[:, 0]) > 4.3, 0.050, offset)          # манжеты
     centre = N[suit].mean(1)
     shirt = np.array([arms[f].any() or c[1] > 0.75 for f, c in zip(suit, centre)])
-    # Между поясом и бёдрами всё закрыто подолом, эту часть не берём вовсе.
-    legs = ~shirt & (centre[:, 1] < -0.95)
+    # Между поясом и бёдрами всё закрыто подолом, эту часть не берём вовсе. Но верх штанов
+    # заходит под подол с запасом: у согнутых и полных он задирается.
+    legs = ~shirt & (centre[:, 1] < -0.35)
     for name, faces in (("shirt", suit[shirt]), ("trousers", suit[legs])):
         used, local = np.unique(triangles(faces), return_inverse=True)
         border_dist = arc_distance(faces, N, [v for v in edge if v in set(used)]) if name == "shirt" else np.full(size, 9.0)
@@ -407,11 +408,10 @@ def clothes(mesh, N, bodies):
              "top": np.minimum.reduce([y - 2.62, neckline - y, armhole - side])}
     snug = drape(suit, skin, 0.5 * np.clip(from_edge / 2, 0, 1), 4, bodies)
     for name, inside in linen.items():
+        # Бельё не упрощаем: от этого край становится рваным, а рисуют его редко.
         rows, tris, rim = cut(snug, triangles(suit), inside)
-        some, small = fewer(tris, rows, bodies, 0.60)
         spots = rows @ N
-        hem = cKDTree(spots[rim]).query(spots[some])[0]
-        mesh.add(name, rows[some], small, offset=0.030, edge=hem)
+        mesh.add(name, rows, tris, offset=0.030, edge=cKDTree(spots[rim]).query(spots)[0])
 
     # Пояс лежит на тунике: каждая его точка это точка её поверхности, поэтому живот его не прорвёт.
     band = skirt[(row[skirt].min(1) == 0) & (row[skirt].max(1) == 1)]

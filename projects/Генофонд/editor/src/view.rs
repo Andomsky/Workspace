@@ -70,9 +70,7 @@ impl View {
 
     /// Подействовал ли ползунок полностью. Ложь: лицо упёрлось в предел анатомии.
     pub fn full_effect(&self, person: &Person, s: genofond_core::Slider) -> bool {
-        let asked = person.signed(s);
-        let got = self.now.renderer.shape().effect[s as usize];
-        asked.abs() < 0.05 || got.abs() > asked.abs() * 0.93
+        person.signed(s).abs() < 0.05 || self.now.renderer.shape().kept[s as usize] > 0.93
     }
 
     /// Пересчитывает форму до показа, чтобы числа рядом были свежими.

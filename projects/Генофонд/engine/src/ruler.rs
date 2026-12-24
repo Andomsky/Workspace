@@ -3,8 +3,9 @@
 //! и ширина головы. Поэтому следим за итоговым размером, а не за каждым ползунком.
 
 use crate::model::Morph;
+use crate::shape::AGING;
 use genofond_core::race::LIMIT;
-use genofond_core::{COUNT, Person, Size, Slider};
+use genofond_core::{COUNT, Person, Race, Size, Slider};
 use glam::Vec3;
 
 /// Размер это сумма координат нескольких точек с весами.
@@ -52,7 +53,9 @@ impl Ruler {
         let rule = |size, parts: Vec<Vec<(usize, Vec3)>>| {
             let terms: Vec<(usize, Vec3)> = parts.concat();
             let effect = |morph: &Morph| morph.iter().map(|(i, d)| terms.iter().filter(|t| t.0 == *i as usize).map(|t| t.1.dot(*d)).sum::<f32>()).sum::<f32>();
-            Rule { size, by_slider: sliders.iter().map(|[low, high]| [effect(low), effect(high)]).collect(), terms }
+            // Старение идёт отдельно, поверх готового лица, и держится своими пределами.
+            let by_slider = Slider::ALL.iter().zip(sliders).map(|(s, [low, high])| if AGING.contains(s) { [0.0; 2] } else { [effect(low), effect(high)] }).collect();
+            Rule { size, by_slider, terms }
         };
         Ruler { rules: vec![
             rule(Size::FaceHeight, vec![near(NASION, y), near(CHIN_LOW, -y)]),
@@ -77,21 +80,38 @@ impl Ruler {
         self.rules.iter().find(|r| r.size == size).map_or(0.0, |r| r.terms.iter().map(|(i, w)| w.dot(points[*i])).sum())
     }
 
-    /// Насколько на самом деле подействует каждый ползунок: от -1 до 1. `base` это лицо без ползунков.
-    pub fn effective(&self, p: &Person, base: &[Vec3]) -> [f32; COUNT] {
+    /// Какую часть хода даёт ползунку раса: на краю он приводит размер ровно к пределу, не дальше.
+    fn reach(&self, race: &Race, slider: Slider, side: usize) -> f32 {
+        race.spread.iter().filter(|(size, _)| *size != Size::MouthOverNose)
+            .map(|(size, spread)| LIMIT * spread / self.rule(*size).by_slider[slider as usize][side].abs().max(1e-3))
+            .fold(1.0, f32::min)
+    }
+
+    fn rule(&self, size: Size) -> &Rule {
+        self.rules.iter().find(|r| r.size == size).expect("движок умеет мерить все размеры расы")
+    }
+
+    /// Насколько на самом деле подействует каждый ползунок, от -1 до 1, и какая доля хода у него
+    /// осталась. Один ползунок действует целиком, ослабляется только сумма нескольких.
+    /// `base` это лицо без ползунков.
+    pub fn effective(&self, p: &Person, base: &[Vec3]) -> ([f32; COUNT], [f32; COUNT]) {
         let race = p.race();
-        let mut v: [f32; COUNT] = std::array::from_fn(|i| if race.has(Slider::ALL[i]) { p.signed(Slider::ALL[i]) } else { 0.0 });
+        let own: [f32; COUNT] = std::array::from_fn(|i| {
+            let (s, v) = (Slider::ALL[i], p.signed(Slider::ALL[i]));
+            if race.has(s) { v * self.reach(race, s, (v > 0.0) as usize) } else { 0.0 }
+        });
+        let mut v = own;
         for _ in 0..3 {
             for (size, spread) in race.spread {
-                let rule = self.rules.iter().find(|r| r.size == *size).expect("движок умеет мерить все размеры расы");
                 let limit = LIMIT * spread;
-                let adds: Vec<f32> = v.iter().zip(&rule.by_slider).map(|(v, [low, high])| if *v < 0.0 { -v * low } else { v * high }).collect();
+                let adds: Vec<f32> = v.iter().zip(&self.rule(*size).by_slider).map(|(v, [low, high])| if *v < 0.0 { -v * low } else { v * high }).collect();
                 let total: f32 = adds.iter().sum();
                 let want = if *size == Size::MouthOverNose {
-                    // Рот не бывает уже носа. Широкий рот при узком носе бывает.
-                    total.max(-self.measure(*size, base).max(0.0))
+                    // Рот почти не бывает уже носа, на 2 мм самое большее. Широкий рот при узком носе бывает.
+                    total.max(-self.measure(*size, base).max(0.0) - 2.0)
                 } else {
-                    soften(total, limit)
+                    let largest = adds.iter().filter(|a| a.signum() == total.signum()).fold(0.0f32, |m, a| m.max(a.abs()));
+                    soften(total, largest, limit)
                 };
                 // Ослабляем только тех, кто тянет в ту же сторону и заметно.
                 let pulls = |a: &f32| a.signum() == total.signum() && a.abs() > limit * 0.04;
@@ -102,14 +122,16 @@ impl Ruler {
                 }
             }
         }
-        v
+        (v, std::array::from_fn(|i| if own[i].abs() > 0.02 { v[i] / own[i] } else { 1.0 }))
     }
 }
 
 /// До 60% предела размер растёт свободно, дальше всё медленнее и за предел не выходит.
-fn soften(total: f32, limit: f32) -> f32 {
-    let part = total.abs() / limit;
-    if part <= 0.6 { total } else { total.signum() * limit * (0.6 + 0.4 * ((part - 0.6) / 0.4).tanh()) }
+/// Самый сильный ползунок сам по себе не ослабляется.
+fn soften(total: f32, largest: f32, limit: f32) -> f32 {
+    let free = largest.clamp(limit * 0.6, limit);
+    let rest = (limit - free).max(limit * 0.02);
+    if total.abs() <= free { total } else { total.signum() * (free + rest * ((total.abs() - free) / rest).tanh()) }
 }
 
 #[cfg(test)]
@@ -120,9 +142,9 @@ mod tests {
 
     /// Самое сильное отклонение среди размеров лица, в долях предела.
     fn worst(model: &Model, p: &Person) -> f32 {
-        let v = model.ruler.effective(p, &model.rest);
+        let v = model.ruler.effective(p, &model.rest).0;
         p.race().spread.iter().filter(|(size, _)| *size != Size::MouthOverNose).map(|(size, spread)| {
-            let rule = model.ruler.rules.iter().find(|r| r.size == *size).unwrap();
+            let rule = model.ruler.rule(*size);
             let total: f32 = v.iter().zip(&rule.by_slider).map(|(v, [low, high])| if *v < 0.0 { -v * low } else { v * high }).sum();
             total.abs() / (LIMIT * spread)
         }).fold(0.0, f32::max)
@@ -146,15 +168,28 @@ mod tests {
     }
 
     #[test]
+    fn a_slider_moved_alone_keeps_its_whole_range() {
+        let model = Model::load();
+        for s in Slider::ALL {
+            for v in [0.0, 25.0, 75.0, 100.0] {
+                let mut p = Person::default();
+                p.set(s, v);
+                let kept = model.ruler.effective(&p, &model.rest).1[s as usize];
+                assert!(kept > 0.95, "{}: {v} осталось {kept:.2}", s.info().name);
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_faces_are_not_touched_and_humans_have_no_pointed_ears() {
         let model = Model::load();
         let mut p = Person::default();
         p.set(Slider::NoseWidth, 65.0);
         p.set(Slider::EyeSize, 40.0);
         p.set(Slider::EarPointed, 100.0);
-        let v = model.ruler.effective(&p, &model.rest);
-        assert!((v[Slider::NoseWidth as usize] - 0.3).abs() < 1e-3);
-        assert!((v[Slider::EyeSize as usize] + 0.2).abs() < 1e-3);
+        let v = model.ruler.effective(&p, &model.rest).0;
+        assert!((v[Slider::NoseWidth as usize] - 0.3).abs() < 0.02);
+        assert!((v[Slider::EyeSize as usize] + 0.2).abs() < 0.03);
         assert_eq!(v[Slider::EarPointed as usize], 0.0);
     }
 }

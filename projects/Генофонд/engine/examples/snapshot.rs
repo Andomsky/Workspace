@@ -30,11 +30,13 @@ struct Shot {
     closed: f32,
     /// Показать в белье. Младше 18 лет не сработает.
     linen: bool,
+    /// Согнуть спину: 0 прямо, 2 очень сильно. Так проверяем одежду в движении.
+    stoop: f32,
 }
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), random: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0, linen: false }
+        Shot { person: Person::default(), random: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0, linen: false, stoop: 0.0 }
     }
 }
 
@@ -56,7 +58,7 @@ fn main() {
         camera.pitch = shot.pitch.to_radians();
         camera.distance /= shot.zoom;
         camera.target.y += shot.lift * 0.1;
-        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion::default(), eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
+        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion { stoop: shot.stoop, ..Default::default() }, eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
             outfit: if shot.linen { Outfit::Linen } else { Outfit::Dressed } };
         let big = read(&device, &queue, renderer.draw(&frame));
         let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);
