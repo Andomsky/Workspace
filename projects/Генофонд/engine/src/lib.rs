@@ -7,6 +7,7 @@ pub mod model;
 pub mod pose;
 pub mod render;
 mod ruler;
+mod seam;
 pub mod shape;
 pub mod tissue;
 

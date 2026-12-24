@@ -17,7 +17,7 @@ struct Scene {
     brow_more: vec4f,  // промежуток, закраска кожи под волосами, завиток, пушистость
     marks: vec4f,      // веснушки, родинки, рисунок родинок, щетина
     age: vec4f,        // крупные морщины, мелкие морщины, 0, пигментные пятна
-    gaze: vec4f,       // взгляд в координатах головы
+    gaze: vec4f,       // взгляд в координатах головы; w: вид ресниц
     sky_top: vec4f,
     sky_bottom: vec4f,
     moles: array<vec4f, 10>, // родовые родинки: место на нейтральном теле, радиус
@@ -29,6 +29,7 @@ struct Scene {
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var wrinkle_map: texture_2d<f32>;
 @group(1) @binding(3) var wrinkle_sampler: sampler;
+@group(1) @binding(4) var lash_art: texture_2d<f32>;
 
 const SUN = vec3f(0.46, 0.62, 0.64);
 const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
@@ -42,8 +43,10 @@ struct Vertex {
     @location(4) weight: vec4f,
     @location(5) masks: vec4f,
     @location(6) edge: f32,
-    @location(7) blink: vec3f,
+    @location(7) tangent: vec3f,
     @location(8) cover: vec2f,
+    @location(9) closing: vec3f,
+    @location(10) closed_normal: vec4f,
 };
 
 struct Pixel {
@@ -75,11 +78,11 @@ fn tucked(v: Vertex) -> vec3f {
 @vertex
 fn vs_body(v: Vertex) -> Pixel {
     let m = pose(v);
-    let world = m * vec4f(tucked(v) + v.blink * scene.hair.w * scene.iris.w, 1.0);
+    let world = m * vec4f(tucked(v) + v.closing * scene.hair.w, 1.0);
     var out: Pixel;
     out.clip = scene.view_proj * vec4f(world.xyz + normalize(world.xyz - scene.eye.xyz) * hidden(v) * 0.30, 1.0);
     out.world = world.xyz;
-    out.normal = (m * vec4f(v.normal, 0.0)).xyz;
+    out.normal = (m * vec4f(mix(v.normal, v.closed_normal.xyz, scene.hair.w), 0.0)).xyz;
     out.rest = v.rest;
     out.masks = v.masks;
     out.edge = v.edge;
@@ -99,8 +102,10 @@ fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
 /// Сколько пикселей текстуры в 10 сантиметрах: 2 мм на коже, 4 мм на ткани и волосах.
 const SKIN_PIXELS = 50.0;
 const CLOTH_PIXELS = 25.0;
-/// Глаз мелкий, но на нём держится взгляд: пиксель 0,8 мм.
-const EYE_PIXELS = 125.0;
+/// Глаз мелкий, но на нём держится взгляд: пиксель 1 мм. Ресницы под стать глазу.
+const EYE_PIXELS = 100.0;
+/// Один вид ресниц в данные/ресницы.png, в точках.
+const LASH = vec2f(32.0, 16.0);
 
 /// На сколько точек экрана сдвинуться, чтобы попасть в центр пикселя текстуры.
 /// at: место на развёртке, в пикселях текстуры.
@@ -131,7 +136,11 @@ fn around_head(p: vec3f) -> vec2f {
 }
 
 /// Та же точка, но в центре пикселя текстуры.
-fn snapped(raw: Pixel, o: vec2f) -> Pixel {
+fn snapped(raw: Pixel, at: vec2f) -> Pixel {
+    // На крутом месте (ноздря, край века) центр пикселя может оказаться далеко за изгибом.
+    // Дальше полутора пикселей кожи не уходим, иначе он возьмёт чужой свет.
+    let step = length(dpdx(raw.rest) * at.x + dpdy(raw.rest) * at.y);
+    let o = at * min(1.0, 0.032 / max(step, 1e-5));
     var p = raw;
     p.world += dpdx(raw.world) * o.x + dpdy(raw.world) * o.y;
     p.normal += dpdx(raw.normal) * o.x + dpdy(raw.normal) * o.y;
@@ -197,7 +206,9 @@ fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let facing = max(dot(n, v), 0.0);
     let front = max(dot(n, normalize(v + vec3f(0.0, 0.25, 0.0))), 0.0);
     let sky = mix(vec3f(0.205, 0.185, 0.175), vec3f(0.40, 0.425, 0.46), n.y * (1.0 - s.soft) * 0.5 + 0.5);
-    let body = s.color * (key * SUN_COLOR * 0.95 + (sky + front * FILL_COLOR) * s.ao);
+    // У живой ткани и тень тёплая: красный свет рассеивается под поверхностью дальше синего.
+    let warm = 1.0 + (s.wrap - dot(s.wrap, vec3f(1.0 / 3.0))) * 1.3;
+    let body = s.color * (key * SUN_COLOR * 0.95 * mix(0.45, 1.0, s.ao) + (sky + front * FILL_COLOR) * s.ao * warm);
     // Блик солнца: чем шершавее, тем он шире и слабее.
     let h = normalize(sun + v);
     let close = max(dot(n, h), 0.0);
@@ -400,7 +411,8 @@ fn age_spots(p: vec3f) -> f32 {
 fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
     let side_uv = side_view(raw.rest);
-    let in = snapped(raw, to_texel(select(side_uv, around_head(raw.rest), head) * SKIN_PIXELS));
+    let head_uv = around_head(raw.rest);
+    let in = snapped(raw, to_texel(select(side_uv, head_uv, head) * SKIN_PIXELS));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     var color = scene.skin.rgb;
@@ -418,7 +430,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let oily = spot(p.xy, vec2f(0.0, 7.08), vec2f(0.11, 0.24)) + 0.7 * spot(p.xy, vec2f(0.0, 7.80), vec2f(0.34, 0.16)) + 0.5 * spot(side, vec2f(0.40, 7.14), vec2f(0.13, 0.09));
         rough -= 0.10 * min(oily, 1.0);
         // Соседние пиксели кожи чуть разного тона, иначе она выглядит литой.
-        let tone_ = hash(floor(around_head(p) * SKIN_PIXELS) + 0.5);
+        let tone_ = hash(floor(head_uv * SKIN_PIXELS) + 0.5);
         color *= 1.0 + 0.045 * (tone_ - 0.5) + 0.05 * (noise3(p * 6.0) - 0.5);
         let warm = scene.skin.w * (spot(side, vec2f(0.40, 7.00), vec2f(0.20, 0.16)) * 0.75 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.12, 0.10)) * 0.65
                  + in.masks.z * 0.55 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.25);
@@ -477,40 +489,59 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
 
 // --- Глаза --------------------------------------------------------------------------
 
+/// Глаз рисуем по клеткам: зрачок всегда ровный и сдвигается за взглядом целыми клетками.
+/// Размеры в миллиметрах: радужка 17, зрачок 7, она чуть крупнее настоящей, чтобы читался взгляд.
 @fragment
 fn fs_eye(raw: Pixel) -> @location(0) vec4f {
-    let in = snapped(raw, to_texel(raw.rest.xy * EYE_PIXELS));
-    let centre = vec3f(sign(in.rest.x) * 0.289, 7.383, 1.18);
-    let d = normalize(in.rest - centre);
-    let gaze = normalize(scene.gaze.xyz);
-    let a = acos(clamp(dot(d, gaze), -1.0, 1.0));
-    let across = d - gaze * dot(d, gaze);
-    let angle = atan2(across.y, across.x);
-    let white = vec3f(0.86, 0.83, 0.80);
-    let rays = 0.82 + 0.36 * noise(vec2f(angle * 9.0, a * 4.0));
-    let depth = smoothstep(0.14, 0.60, a);
-    var iris = scene.iris.rgb * mix(1.55, 0.62, depth) * rays;
-    iris *= 1.0 + 0.55 * smoothstep(0.2, -0.9, sin(angle)) * (1.0 - depth);   // снизу светлее
-    iris = mix(iris, vec3f(0.012, 0.010, 0.012), 1.0 - smoothstep(0.215, 0.255, a));
-    iris = mix(iris, iris * 0.30, smoothstep(0.50, 0.60, a));
-    let color = mix(iris, white, smoothstep(0.585, 0.635, a));
+    let q = (raw.rest.xy - vec2f(sign(raw.rest.x) * 0.289, 7.392)) * EYE_PIXELS;
+    let wide = max(fwidth(q.x), fwidth(q.y));
+    let in = snapped(raw, to_texel(q + 0.5));
+    let mm = 100.0 / EYE_PIXELS;
+    let cell = mix(floor(q + 0.5), q, smoothstep(0.45, 0.9, wide));
+    let gaze = floor(normalize(scene.gaze.xyz).xy * 15.5 / mm + 0.5);         // радиус глаза 15,5 мм
+    let at = (cell - gaze) * mm;
+    let r = length(at);
+    // У каждой клетки радужки свой оттенок: лучики. Край темнее, низ светлее, верх в тени века.
+    let ray = floor(atan2(at.y, at.x) * 3.2) + floor(r / 2.6) * 31.0;
+    let rays = 0.82 + 0.22 * hash(vec2f(ray, 5.0)) + 0.14 * hash(cell - gaze + vec2f(17.0, 5.0));
+    var iris = scene.iris.rgb * rays * mix(1.45, 0.95, smoothstep(3.0, 6.4, r)) * (1.0 - 0.05 * at.y);
+    iris *= 1.0 - 0.52 * smoothstep(6.9, 7.7, r);
+    iris = mix(vec3f(0.012, 0.010, 0.012), iris, smoothstep(3.3, 3.7, r));
+    let white = vec3f(0.86, 0.83, 0.80) * (0.97 + 0.05 * hash(cell)) * mix(vec3f(1.0), vec3f(1.0, 0.86, 0.83), smoothstep(9.0, 15.0, abs(cell.x) * mm));
+    let color = mix(iris, white, smoothstep(8.6, 9.0, r));
     // Верхнее веко бросает тень на глаз.
-    let lid = 1.0 - 0.62 * smoothstep(7.375, 7.445, in.rest.y) - 0.18 * smoothstep(0.10, 0.15, abs(in.rest.x - centre.x));
+    let lid = 1.0 - 0.58 * smoothstep(7.375, 7.445, in.rest.y) - 0.18 * smoothstep(0.10, 0.15, abs(in.rest.x) - 0.289);
     let s = Surface(color * lid, vec3f(0.35), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
     let n = normalize(in.normal);
     var out = lit(s, n, in.world);
     let v = normalize(scene.eye.xyz - in.world);
-    let up = normalize(vec3f(0.30, 0.42, 0.0) + v);
-    let glint = smoothstep(0.9925, 0.9965, dot(n, up)) * step(a, 0.72);
-    let soft = smoothstep(0.985, 0.998, dot(n, normalize(vec3f(-0.22, -0.22, 0.0) + v))) * 0.16;
-    out = mix(out, vec3f(0.96), glint * 0.92) + soft * lid;
+    // Блик размером около 2 мм.
+    let glint = step(0.9958, dot(n, normalize(vec3f(0.30, 0.36, 0.0) + v))) * step(r, 8.6);
+    out = mix(out, vec3f(0.96), glint * 0.92);
     return vec4f(screen(out), 1.0);
 }
 
+fn lash_dot(kind: f32, at: vec2f) -> f32 {
+    if (any(at < vec2f(0.0)) || any(at >= LASH)) { return 0.0; }
+    return textureLoad(lash_art, vec2i(vec2f(kind * LASH.x, 0.0) + at), 0).r;
+}
+
+/// Ресницы: рисунок из данные/ресницы.png на полоске вдоль края века.
 @fragment
 fn fs_lash(in: Pixel) -> @location(0) vec4f {
+    let at = in.masks.xy * LASH;
+    let wide = max(fwidth(at), vec2f(1e-4));
+    // Пиксели рисунка чёткие, но граница между ними сглажена на одну точку экрана.
+    let corner = floor(at - 0.5);
+    let f = clamp((at - corner - 1.0) / wide + 0.5, vec2f(0.0), vec2f(1.0));
+    let kind = scene.gaze.w;
+    let near = mix(mix(lash_dot(kind, corner), lash_dot(kind, corner + vec2f(1.0, 0.0)), f.x),
+                   mix(lash_dot(kind, corner + vec2f(0.0, 1.0)), lash_dot(kind, corner + vec2f(1.0, 1.0)), f.x), f.y);
+    // Издалека отдельных ресниц не видно: остаётся мягкая тёмная линия по краю века.
+    let far = 0.75 * clamp(1.0 - abs(in.masks.y - 0.60) * 5.0, 0.0, 1.0) * min(0.4 + kind * 0.12, 1.0);
+    let alpha = mix(near, far, smoothstep(0.7, 1.3, max(wide.x, wide.y)));
     let s = Surface(mix(scene.hair.rgb * 0.22, vec3f(0.018, 0.014, 0.013), 0.65), vec3f(0.2), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
-    return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
+    return vec4f(screen(lit(s, in.normal, in.world)), alpha);
 }
 
 // --- Волосы --------------------------------------------------------------------------
@@ -535,8 +566,8 @@ fn vs_hair(v: Vertex) -> HairPixel {
     out.normal = (m * vec4f(v.normal, 0.0)).xyz;
     out.rest = v.rest;
     out.look = v.masks;
-    out.tangent = (m * vec4f(v.blink, 0.0)).xyz;
-    out.strand = v.blink;
+    out.tangent = (m * vec4f(v.tangent, 0.0)).xyz;
+    out.strand = v.tangent;
     return out;
 }
 

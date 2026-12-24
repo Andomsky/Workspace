@@ -743,6 +743,7 @@ dependencies = [
  "genofond-core",
  "glam",
  "image",
+ "png",
  "pollster 0.4.0",
  "serde",
  "serde_json",

@@ -2,7 +2,7 @@
 
 use crate::camera::{Camera, Framing};
 use crate::look::{self, Backdrop, Eyes, Outfit, Scene};
-use crate::model::{Hair, Model, Wrinkles};
+use crate::model::{Hair, LASH, Model, Wrinkles};
 use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
@@ -23,6 +23,9 @@ const BONES: usize = 64;
 struct Moving {
     position: [f32; 3],
     normal: [f32; 3],
+    /// Сдвиг, который закрывает глаза, и нормаль при закрытых глазах.
+    closing: [f32; 3],
+    closed_normal: [i8; 4],
 }
 
 /// Не меняется никогда.
@@ -34,7 +37,8 @@ struct Fixed {
     weight: [u8; 4],
     masks: [u8; 4],
     edge: f32,
-    blink: [f32; 3],
+    /// Направление пряди, у кожи и одежды пусто.
+    tangent: [f32; 3],
     cover: [u8; 4],
 }
 
@@ -103,7 +107,7 @@ impl Renderer {
         let moving = buffer("moving", (count * size_of::<Moving>()) as u64, wgpu::BufferUsages::VERTEX);
         let fixed: Vec<Fixed> = (0..count).map(|i| Fixed {
             rest: model.rest[i].into(), bone: model.bone[i], weight: model.weight[i], masks: model.masks[i],
-            edge: model.edge[i], blink: model.blink[i].into(), cover: [model.cover[i][0], model.cover[i][1], 0, 0],
+            edge: model.edge[i], tangent: [0.0; 3], cover: [model.cover[i][0], model.cover[i][1], 0, 0],
         }).collect();
         let fixed = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fixed"), contents: bytemuck::cast_slice(&fixed), usage: wgpu::BufferUsages::VERTEX,
@@ -148,6 +152,12 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
             ],
         });
         let common = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -172,6 +182,17 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
+        let (size, art) = &model.lash_art;
+        let lash_art = device.create_texture_with_data(queue, &wgpu::TextureDescriptor {
+            label: Some("lashes"),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        }, wgpu::util::TextureDataOrder::LayerMajor, art).create_view(&Default::default());
         let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shadow"),
             layout: &shadow_layout,
@@ -180,6 +201,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&wrinkles) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&wrinkle_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&lash_art) },
             ],
         });
 
@@ -187,7 +209,7 @@ impl Renderer {
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
         let light = layout(&[Some(&common_layout), Some(&shadow_layout)]);
         let dark = layout(&[Some(&common_layout)]);
-        let moving_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let moving_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 9 => Float32x3, 10 => Snorm8x4];
         let fixed_attributes = wgpu::vertex_attr_array![2 => Float32x3, 3 => Uint8x4, 4 => Unorm8x4, 5 => Unorm8x4, 6 => Float32, 7 => Float32x3, 8 => Unorm8x4];
         let body = [
             Some(wgpu::VertexBufferLayout { array_stride: size_of::<Moving>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &moving_attributes }),
@@ -223,7 +245,7 @@ impl Renderer {
         Renderer {
             shadow: pipeline("vs_shadow", None, &body, None, true),
             hair_pipeline: pipeline("vs_hair", Some("fs_hair"), &body, None, true),
-            lash_pipeline: pipeline("vs_body", Some("fs_lash"), &body, None, true),
+            lash_pipeline: pipeline("vs_body", Some("fs_lash"), &body, Some(wgpu::BlendState::ALPHA_BLENDING), false),
             lashes: Piece::new(device, "lash", &model.lashes, &model),
             pieces: [None, None],
             floor: pipeline("vs_floor", Some("fs_floor"), &[], Some(wgpu::BlendState::ALPHA_BLENDING), false),
@@ -259,13 +281,14 @@ impl Renderer {
             return;
         }
         self.shape = Shape::new(&self.model, person);
-        self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&moving(&self.shape.points, &self.shape.normals)));
+        self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&moving(&self.shape.points, &self.shape.normals, Some((&self.shape.closing, &self.shape.closed_normals)))));
         let model = self.model.clone();
         let show = |piece: &Piece, hair: &Hair, spread: f32| {
             let (points, normals) = self.shape.hair(&model, hair, spread);
-            self.queue.write_buffer(&piece.moving, 0, bytemuck::cast_slice(&moving(&points, &normals)));
+            self.queue.write_buffer(&piece.moving, 0, bytemuck::cast_slice(&moving(&points, &normals, None)));
         };
-        show(&self.lashes, &model.lashes, Shape::lash_length(person));
+        let (points, normals, closing) = self.shape.lashes(&model);
+        self.queue.write_buffer(&self.lashes.moving, 0, bytemuck::cast_slice(&moving(&points, &normals, Some((&closing, &normals)))));
         let thick = person.signed(Slider::HairVolume) - 0.35 * Aging::of(person).bone;
         for (slot, name, set, spread) in [
             (0, &person.hairstyle, &model.hair, if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }),
@@ -299,7 +322,8 @@ impl Renderer {
         let person = self.person.clone().unwrap_or_default();
         let aspect = size.0 as f32 / size.1 as f32;
         let outfit = frame.outfit.allowed(&person);
-        let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop, outfit);
+        let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop, outfit,
+            Shape::lash_kind(&person, (self.model.lash_art.0.0 / LASH.0) as usize));
         self.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         let motion = Motion { stoop: frame.motion.stoop.max(stoop(&person)), ..frame.motion };
         let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
@@ -342,12 +366,13 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.draw_indexed(range.clone(), 0, 0..1);
             }
-            pass.set_pipeline(&self.lash_pipeline);
-            self.lashes.draw(&mut pass);
             pass.set_pipeline(&self.hair_pipeline);
             self.pieces.iter().flatten().for_each(|p| p.draw(&mut pass));
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
+            // Ресницы полупрозрачные, поэтому после всего, что может быть за ними.
+            pass.set_pipeline(&self.lash_pipeline);
+            self.lashes.draw(&mut pass);
             pass.set_pipeline(&self.floor);
             pass.draw(0..6, 0..1);
         }
@@ -422,13 +447,12 @@ fn stoop(person: &Person) -> f32 {
 
 impl Piece {
     fn new(device: &wgpu::Device, name: &str, hair: &Hair, model: &Model) -> Piece {
-        let (lash, bones) = (name == "lash", model.hair_bones);
+        let bones = model.hair_bones;
         let fixed: Vec<Fixed> = hair.points.iter().map(|p| {
             let [along, shade, ao, hold] = p.look;
             // Ресницы моргают вместе с веком, у волос на этом месте лежит направление пряди.
-            let blink = if lash { (0..4).map(|k| model.blink[p.near[k] as usize] * p.pull[k]).sum() } else { p.tangent };
             Fixed { rest: p.rest.into(), bone: [bones[0], bones[1], 0, 0], weight: [hold, 255 - hold, 0, 0],
-                    masks: [along, shade, ao, 0], edge: 0.0, blink: blink.into(), cover: [0; 4] }
+                    masks: [along, shade, ao, 0], edge: 0.0, tangent: p.tangent.into(), cover: [0; 4] }
         }).collect();
         let mut triangles = hair.triangles.clone();
         triangles.resize(triangles.len().next_multiple_of(2), 0);
@@ -483,8 +507,13 @@ fn wrinkle_texture(device: &wgpu::Device, queue: &wgpu::Queue, map: &Wrinkles) -
     texture
 }
 
-fn moving(points: &[glam::Vec3], normals: &[glam::Vec3]) -> Vec<Moving> {
-    points.iter().zip(normals).map(|(p, n)| Moving { position: (*p).into(), normal: (*n).into() }).collect()
+/// `closed`: сдвиги и нормали для закрытых глаз, у волос их нет.
+fn moving(points: &[Vec3], normals: &[Vec3], closed: Option<(&[Vec3], &[Vec3])>) -> Vec<Moving> {
+    points.iter().zip(normals).enumerate().map(|(i, (p, n))| {
+        let (closing, m) = closed.map_or((Vec3::ZERO, *n), |(c, m)| (c[i], m[i]));
+        let byte = |v: f32| (v * 127.0).round() as i8;
+        Moving { position: (*p).into(), normal: (*n).into(), closing: closing.into(), closed_normal: [byte(m.x), byte(m.y), byte(m.z), 0] }
+    }).collect()
 }
 
 fn texture(device: &wgpu::Device, label: &str, size: (u32, u32), samples: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages) -> wgpu::Texture {

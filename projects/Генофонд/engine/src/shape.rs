@@ -27,6 +27,9 @@ pub struct Shape {
     pub barefoot: f32,
     /// Родовые родинки, посаженные на кожу: место на нейтральном теле и радиус.
     pub moles: Vec<Vec4>,
+    /// Куда сдвинуть точки, чтобы закрыть глаза, и какими станут нормали.
+    pub closing: Vec<Vec3>,
+    pub closed_normals: Vec<Vec3>,
 }
 
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
@@ -113,6 +116,8 @@ impl Shape {
         if p.age > 30.0 {
             grow_old(model, p, &mut points);
         }
+        model.seams.close_lips(&mut points);
+        model.seams.part_lids(&mut points);
 
         // Рост: масштабируем тело целиком, голова меняется слабее туловища.
         let height_cm = units::height_cm(p);
@@ -148,7 +153,11 @@ impl Shape {
         points.iter_mut().for_each(|p| p.y -= sole);
         let barefoot = skin.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
 
-        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale, kept, barefoot,
+        let closing = model.seams.close_eyes(&points, ["eye_l", "eye_r"].map(|eye| ball(model, eye, &points)));
+        let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
+        let closed_normals = self::normals(&closed, &model.triangles);
+
+        Shape { weight_kg: weight_kg(model, p, height_cm), closing, closed_normals, points, normals, height_cm, head_scale: head * scale, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).collect() }
     }
 }
@@ -178,12 +187,31 @@ impl Shape {
         (points, normals)
     }
 
-    /// Насколько длинны ресницы: с возрастом редеют, а нависшее веко их прячет.
-    pub fn lash_length(p: &Person) -> f32 {
+    /// Ресницы: корни лежат точно на краю века, поэтому, в отличие от волос, от кожи их не отодвигаем.
+    /// Третьим идёт сдвиг для закрытых глаз: кончики опускаются ниже корней.
+    pub fn lashes(&self, model: &Model) -> (Vec<Vec3>, Vec<Vec3>, Vec<Vec3>) {
+        let (scale, shift) = self.head_fit(model);
+        let points: Vec<Vec3> = model.lashes.points.iter().map(|h| {
+            let on_lid: Vec3 = (0..4).map(|k| {
+                let i = h.near[k] as usize;
+                (self.points[i] - model.rest[i] * scale - shift) * h.pull[k]
+            }).sum();
+            h.rest * scale + shift + on_lid + h.out * scale
+        }).collect();
+        let normals = normals(&points, &model.lashes.triangles);
+        let closing = model.lashes.points.iter().map(|h| {
+            (0..4).map(|k| self.closing[h.near[k] as usize] * h.pull[k]).sum::<Vec3>() - Vec3::Y * h.out.y.max(0.0) * scale.y * 1.35
+        }).collect();
+        (points, normals, closing)
+    }
+
+    /// Какой из `kinds` видов ресниц у человека: 0 едва заметные, последний самый пышный.
+    /// С возрастом они редеют, у мужчин и малышей выглядят скромнее.
+    pub fn lash_kind(p: &Person, kinds: usize) -> usize {
         let aging = Aging::of(p);
-        let grown = 0.55 + 0.45 * (p.age / 18.0).min(1.0);
-        let female = if p.sex == Sex::Female { 1.0 } else { 0.72 };
-        (grown * female * (1.0 - 0.30 * aging.droop.min(1.0) - 0.45 * aging.bone)).max(0.12)
+        let own = p.get(Slider::Lashes) / 100.0 * (kinds - 1) as f32;
+        let less = if p.sex == Sex::Male { 1.6 } else { 0.0 } + (1.0 - p.age / 12.0).max(0.0) * 1.5 + 1.2 * aging.droop.min(1.0) + 3.0 * aging.bone;
+        (own - less).round().clamp(0.0, (kinds - 1) as f32) as usize
     }
 
     /// Масштаб и сдвиг, которые лучше всего переводят нейтральную голову в эту.
@@ -234,6 +262,15 @@ fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
         points[i] -= normals[i] * depth.min(0.16) * aging.shrink * 0.75 * tissue::dries(model.rest[i]);
     }
     model.skin.settle(&young, &normals, &thinned(model, p, &normals), points);
+}
+
+/// Центр и радиус глазного яблока вместе с роговицей.
+fn ball(model: &Model, eye: &str, points: &[Vec3]) -> (Vec3, f32) {
+    let range = model.part(eye);
+    let own: Vec<Vec3> = model.triangles[range.start as usize..range.end as usize].iter().map(|i| points[*i as usize]).collect();
+    let (low, high) = own.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+    let centre = (low + high) / 2.0;
+    (centre, own.iter().map(|p| p.distance(centre)).fold(0.0, f32::max))
 }
 
 /// На сколько кожа худого человека уже ближе к кости, чем у обычного: столько ткани он потерял до старости.
@@ -360,7 +397,7 @@ mod tests {
     fn every_shape_slider_moves_points() {
         use genofond_core::Slider::*;
         // Эти ползунки рисует шейдер или причёска, точек тела они не двигают.
-        let painted = [BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
+        let painted = [Lashes, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
             Blush, Freckles, Moles, MolePlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
         let model = Model::load();
         for s in Slider::ALL {

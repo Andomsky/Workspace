@@ -123,7 +123,7 @@ pub struct Eyes {
 pub const SUN: Vec3 = Vec3::new(0.46, 0.62, 0.64);
 
 #[allow(clippy::too_many_arguments)]
-pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop, outfit: Outfit) -> Scene {
+pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop, outfit: Outfit, lash_kind: usize) -> Scene {
     let aging = Aging::of(p);
     let skin = skin_color(p);
     let hair = hair_color(p);
@@ -165,7 +165,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         ],
         marks: [part(Slider::Freckles), part(Slider::Moles), part(Slider::MolePlace), if p.beard == "none" { 0.0 } else { 0.35 + 0.65 * part(Slider::BeardDensity) }],
         age: [aging.coarse, aging.fine, 0.0, aging.spots],
-        gaze: with(gaze, 0.0),
+        gaze: with(gaze, lash_kind as f32),
         sky_top: with(linear(backdrop.top), 0.0),
         sky_bottom: with(linear(backdrop.bottom), 0.0),
         moles: std::array::from_fn(|i| shape.moles.get(i).map_or([0.0, -99.0, 0.0, 0.0], |m| m.to_array())),

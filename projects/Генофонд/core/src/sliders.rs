@@ -142,6 +142,7 @@ sliders! {
     EyeOuterCorner "eye_outer_corner" Eyes Detail false 50 "Внешний уголок" "ниже" "выше";
     LidAngle "lid_angle" Eyes Detail false 50 "Наклон складки века" "вниз" "вверх";
     Epicanthus "epicanthus" Eyes Detail false 50 "Складка у носа" "нет" "выражена";
+    Lashes "lashes" Eyes Detail true 40 "Ресницы" "редкие" "пышные";
     EyeBags "eye_bags" Eyes Detail false 50 "Мешки под глазами" "нет" "заметные";
     EyeDark "eye_dark" Eyes Color true 62 "Пигмент глаз" "светлые" "карие";
     EyeGreen "eye_green" Eyes Color true 30 "Оттенок светлых глаз" "голубой" "зелёный";

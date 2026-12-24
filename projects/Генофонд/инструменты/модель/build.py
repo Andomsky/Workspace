@@ -237,7 +237,10 @@ def build_mesh(neutral, shapes):
         keep[kind == inner] = [min(dist[v] for v in f) < 2 for f in faces]
     mouth = body[kind == "mouth_cavity"]
     dist = rings(neighbours(mouth), [v for v in np.unique(mouth) if v in head_points])
-    masks["ao"] = np.array([np.interp(dist.get(v, 0), [0, 1, 2], [1.0, 0.35, 0.0]) for v in range(len(mh.BASE))])
+    # Где губы сомкнуты, света нет: стык тёмный, дальше внутрь ещё темнее.
+    out = rings(neighbours(body[head]), [v for v in np.unique(mouth) if v in head_points])
+    masks["ao"] = np.array([np.interp(dist[v], [0, 1, 2], [0.12, 0.06, 0.0]) if v in dist
+                            else np.interp(out.get(v, 9), [0, 1, 2, 3], [0.12, 0.30, 0.80, 1.0]) for v in range(len(mh.BASE))])
     # Глубину рта собираем к его середине: иначе у стариков она прорывает впалые щёки.
     same = sparse.identity(len(mh.BASE), format="lil")
     rim = [v for v in dist if dist[v] == 1]
@@ -256,6 +259,7 @@ def build_mesh(neutral, shapes):
         half = reduce(triangles(body[(kind == name) & left]), bodies, ratio)
         parts += [half, flip[half][:, ::-1]]
     used, local = np.unique(np.vstack(parts), return_inverse=True)
+    mesh.skin_place = {int(v): mesh.count + k for k, v in enumerate(used)}
     mesh.add("skin", same.tocsr()[used], local.reshape(-1, 3), **{k: v[used] for k, v in masks.items()})
 
     for side in "lr":
@@ -471,22 +475,97 @@ def arc_distance(faces, N, seeds):
 # --- Причёски --------------------------------------------------------------------------
 
 def eyelashes(neutral, rest, skin):
-    """Верхние ресницы. Каждая точка помнит своё место на краю века и движется вместе с ним."""
+    """Полоски под картинку ресниц вдоль края верхнего и нижнего века (данные/ресницы.png).
+
+    Край века это третье кольцо точек от глазницы: первые два утоплены в глаз. Полоска стоит прямо
+    на этих точках и движется вместе с ними. u идёт от внутреннего угла к внешнему, v сверху вниз по картинке: корни верхних
+    и нижних ресниц на строке 5 из 8."""
     tree = cKDTree(rest[skin])
-    base, out, near, pull, faces, start = [], [], [], [], [], 0
-    for side in "lr":
-        q = mh.quads(f"helper-{side}-eyelashes-2")
-        used, local = np.unique(triangles(q), return_inverse=True)
-        v = neutral[used]
-        height, _ = tree.query(v)
-        root = v[height < np.quantile(height, 0.45)]                      # точки, которые лежат на веке
-        b = root[cKDTree(root).query(v)[1]]
-        d, i = tree.query(b, k=4)
-        w = 1 / (d + 0.004) ** 2
-        base.append(b), out.append(v - b), near.append(skin[i]), pull.append(w / w.sum(1, keepdims=True))
-        faces.append(local.reshape(-1, 3) + start)
-        start += len(used)
-    return [np.vstack(x) for x in (base, out, near, pull, faces)]
+    body, kind = mh.quads("body"), mh.face_classes()
+    head, near_points = np.unique(body[kind == "head"]), neighbours(body)
+    base, out, near, pull, look, faces, start = [], [], [], [], [], [], 0
+    for side, sign in (("L", 1), ("R", -1)):
+        hole = np.intersect1d(np.unique(body[kind == f"eye_cavity.{side}"]), head)
+        ring = rings(near_points, hole)
+        rim = neutral[[v for v in head if ring.get(v) == 3 and neutral[v, 0] * sign > 0]]
+        x = np.abs(rim[:, 0])
+        inner, outer = rim[x.argmin()], rim[x.argmax()]
+        line = inner[1] + (outer[1] - inner[1]) * (x - x.min()) / np.ptp(x)
+        for upper, rows, up, ahead in ((True, [0, 0.55, 1.0], 0.80, 0.60), (False, [0, 1.0], -0.70, 0.70)):
+            corner = (x == x.min()) | (x == x.max())
+            root = rim[corner | ((rim[:, 1] > line) == upper)]
+            root = root[np.abs(root[:, 0]).argsort()]
+            length = 0.100 if upper else 0.060                            # 5 и 3 пикселя по 2 мм
+            u = np.r_[0, np.linalg.norm(np.diff(root, axis=0), axis=1).cumsum()]
+            u /= u[-1]
+            way = np.stack([(u - 0.30) * 0.75 * sign, np.full(len(u), up), np.full(len(u), ahead)], 1)
+            way /= np.linalg.norm(way, axis=1, keepdims=True)
+            d, i = tree.query(root, k=4)
+            w = 1 / (d + 0.004) ** 2
+            for r in rows:
+                # Ресница сначала идёт вперёд, потом загибается вверх.
+                bend = np.array([0, 0.35 * r * r if upper else 0, 0.25 * r * (1 - r)]) * length
+                base.append(root + [0, 0, 0.004]), out.append(way * length * r + bend)
+                near.append(skin[i]), pull.append(w / w.sum(1, keepdims=True))
+                v = 5 / 8 * (1 - r) if upper else 5 / 8 + 3 / 8 * r
+                look.append(np.stack([u, np.full(len(u), v), np.ones(len(u)), np.ones(len(u))], 1))
+            grid = np.arange(len(rows) * len(u)).reshape(len(rows), len(u))
+            quads = np.stack([grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]], -1).reshape(-1, 4)
+            faces.append(triangles(quads) + start)
+            start += grid.size
+    return [np.vstack(x) for x in (base, out, near, pull, look, faces)]
+
+
+def seams(neutral, place, blink):
+    """Кромки век и губ: по ним движок сводит верх с низом ровно в одну линию, без щели и без наезда.
+
+    Вокруг глаз и рта точки лежат кольцами. Для каждой кромки пишем её точки от угла до угла,
+    для соседних точек их место вдоль кромки (u) и как сильно они идут за ней."""
+    body, kind = mh.quads("body"), mh.face_classes()
+    near, head = neighbours(body), set(np.unique(body[kind == "head"]))
+    arcs, points = [], []
+    for hole, (name, front, side_x) in enumerate((("eye_cavity.L", 3, 1), ("eye_cavity.R", 3, -1), ("mouth_cavity", 1, 0))):
+        inside = set(np.unique(body[kind == name]))
+        away = rings(near, [v for v in inside if v in head])
+        ring = {v: d if v in head else -d for v, d in away.items() if (v in head and d < 14) or v in inside}
+        loop = [v for v in ring if ring[v] == front]
+        walk = [min(loop, key=lambda v: abs(neutral[v, 0]) if side_x else neutral[v, 0])]
+        while len(walk) < len(loop):
+            walk.append(next(v for v in near[walk[-1]] if ring.get(v) == front and v not in walk))
+        far = max(range(len(walk)), key=lambda k: abs(neutral[walk[k], 0]) if side_x else neutral[walk[k], 0])
+        halves = [walk[:far + 1], [walk[0]] + walk[:far - 1:-1]]
+        outer_y = lambda half: np.mean([neutral[w, 1] for v in half[1:-1] for w in near[v] if ring.get(w) == front + 1])
+        halves.sort(key=outer_y, reverse=True)                             # сначала верхняя кромка
+        where, arcs_here = {}, []
+        for side, half in enumerate(halves):
+            u = np.r_[0, np.linalg.norm(np.diff(neutral[half], axis=0), axis=1).cumsum()]
+            u /= u[-1]
+            arcs_here.append([[place[v], round(float(t), 4)] for v, t in zip(half, u)])
+            where |= {v: (side, t) for v, t in zip(half[1:-1], u[1:-1])}
+        arcs.append(arcs_here)
+        # Место вдоль кромки передаётся от кольца к кольцу, наружу и внутрь.
+        for step in (1, -1):
+            r = front
+            while -5 < r < 13:
+                for v in [v for v in ring if ring[v] == r + step]:
+                    parents = [where[w] for w in near[v] if ring.get(w) == r and w in where]
+                    if parents and v not in where:
+                        side = round(np.mean([p[0] for p in parents]))
+                        where[v] = side, float(np.mean([p[1] for p in parents if p[0] == side] or [parents[0][1]]))
+                r += step
+        pull = np.linalg.norm(blink, axis=1)
+        for v, (side, u) in where.items():
+            r = ring[v]
+            if side_x == 0:
+                w = np.interp(r, [-4, -3, -1, 1, 2, 3, 4, 5, 6, 7], [0, 0.3, 1, 1, 0.85, 0.6, 0.4, 0.2, 0.1, 0])
+            elif r <= front:
+                w = 1.0
+            else:
+                edge = [pull[a] for a in halves[side]]
+                w = min(1, pull[v] / max(np.interp(u, [t for _, t in arcs_here[side]], edge), 0.02))
+            if w > 0.01 and v in place:
+                points.append([place[v], hole * 2 + side, r + 16, u * 65535, w * 65535])
+    return arcs, np.array(points)
 
 
 def cached(name, sources, make):
@@ -549,9 +628,9 @@ def hairstyles(mesh, neutral, rest, bones):
         names.append([kind, key, start[0], len(v), start[1] * 3, len(f) * 3])
         start[0] += len(v)
         start[1] += len(f)
-    b, out, i, w, f = eyelashes(neutral, rest, np.unique(skin))
+    b, out, i, w, look, f = eyelashes(neutral, rest, np.unique(skin))
     for name, value in (("hair_rest", b), ("hair_triangles", f), ("hair_near", i), ("hair_pull", np.hstack([w, np.ones((len(b), 1))]) * 255),
-                        ("hair_out", out), ("hair_tangent", 0 * b), ("hair_look", np.full((len(b), 4), 255.0))):
+                        ("hair_out", out), ("hair_tangent", 0 * b), ("hair_look", look * 255)):
         columns[name].append(value)
     names.append(["lash", "lash", start[0], len(b), start[1] * 3, len(f) * 3])
     return names, {k: np.vstack(v) for k, v in columns.items()}, [order.index("head"), order.index("spine_03")]
@@ -629,7 +708,8 @@ def main():
     out.head["figure"] = FIGURE
     out.head["body"] = body_table(neutral, shapes)
     blink = sum(mh.target(f"expression/units/{kind}/eye-{side}-closure") for kind in TYPES for side in ("left", "right")) / 3
-    out.array("blink", np.rint((M @ blink) / STEP).T, "<i2")
+    out.head["seams"], points = seams(neutral, mesh.skin_place, blink)
+    out.array("seam_points", points, "<u2")
 
     names = sorted(shapes)
     dense = np.stack([np.rint((M @ shapes[n]) / STEP) for n in names]).astype(np.int64)

@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use crate::blend::Blend;
 use crate::ruler::Ruler;
+use crate::seam::Seams;
 use crate::tissue::Skin;
 use std::ops::Range;
 
@@ -26,6 +27,8 @@ struct Head {
     hair: Vec<(String, String, usize, usize, usize, usize)>,
     hair_bones: [u8; 2],
     wrinkle_map: [f32; 3],
+    /// Кромки век и губ: левый глаз, правый, рот; у каждого верхняя и нижняя.
+    seams: Vec<[Vec<(usize, f32)>; 2]>,
 }
 
 /// Развёртка головы с глубиной морщин: крупные борозды и сетка трещин.
@@ -85,7 +88,6 @@ pub struct Model {
     pub shapes: HashMap<String, Vec<Vec3>>,
     /// Смещения ползунка ниже и выше середины. Пусто, если форма от него не зависит.
     pub sliders: Vec<[Morph; 2]>,
-    pub blink: Vec<Vec3>,
     pub wrinkles: Wrinkles,
     pub figure: HashMap<String, Vec<f32>>,
     /// По полу и возрасту: собственный рост формы и объём тела в литрах.
@@ -101,8 +103,28 @@ pub struct Model {
     /// Основа народа по частям лица и линейка для пределов анатомии.
     pub blend: Blend,
     pub ruler: Ruler,
+    /// Кромки век и губ.
+    pub seams: Seams,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
+    /// Картинка ресниц: ширина, высота и непрозрачность точек.
+    pub lash_art: ((u32, u32), Vec<u8>),
+}
+
+/// Рисунки ресниц, их можно править в любом редакторе. Правила в `инструменты/модель/ресницы.py`.
+const LASHES: &[u8] = include_bytes!("../../данные/ресницы.png");
+/// Один вид ресниц: 32 на 16 точек.
+pub const LASH: (u32, u32) = (32, 16);
+
+fn lash_art() -> ((u32, u32), Vec<u8>) {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(LASHES));
+    decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().expect("данные/ресницы.png не читается");
+    let mut pixels = vec![0; reader.output_buffer_size().expect("картинка ресниц слишком большая")];
+    let info = reader.next_frame(&mut pixels).expect("данные/ресницы.png не читается");
+    assert!(info.width % LASH.0 == 0 && info.height == LASH.1, "вид ресниц занимает 32 на 16 точек");
+    let step = info.color_type.samples();
+    ((info.width, info.height), pixels[..info.buffer_size()].chunks_exact(step).map(|p| p[step - 1]).collect())
 }
 
 struct Reader {
@@ -202,7 +224,6 @@ impl Model {
             }
         }
 
-        let blink = r.i16s("blink");
         let (hair, beards, lashes) = read_hair(&r);
         let (rest, triangles) = (r.vectors("rest"), r.u16s("triangles"));
         let (_, start, corners) = r.head.parts.iter().find(|p| p.0 == "skin").expect("в модели нет кожи");
@@ -213,9 +234,11 @@ impl Model {
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler: Ruler::new(&rest, skin, &masks, &sliders),
             skin: Skin::new(&rest, skin),
+            seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
             hair,
             beards,
             lashes,
+            lash_art: lash_art(),
             rest_normals: crate::shape::normals(&rest, &triangles),
             hair_bones: r.head.hair_bones,
             joints: r.head.joints,
@@ -231,7 +254,6 @@ impl Model {
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
             shapes,
             sliders,
-            blink: (0..count).map(|i| Vec3::new(blink[i] as f32, blink[count + i] as f32, blink[2 * count + i] as f32) * step).collect(),
             wrinkles: {
                 let shape = &r.head.arrays["wrinkles"].1;
                 let (coarse, fine) = r.bytes("wrinkles").split_at(shape[1] * shape[2]);

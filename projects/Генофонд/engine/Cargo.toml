@@ -11,6 +11,7 @@ brotli-decompressor = "5"
 bytemuck = { version = "1", features = ["derive"] }
 genofond-core.workspace = true
 glam.workspace = true
+png = "0.18"
 serde.workspace = true
 serde_json.workspace = true
 # Та же версия, что внутри eframe, иначе редактор не сможет передать движку видеокарту.
