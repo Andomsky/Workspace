@@ -30,12 +30,14 @@ object Keys {
     const val BACKUP_FOLDER = "backup_folder"
     const val LAST_AUTO_BACKUP = "last_auto_backup"
     const val STARTED = "started"
+    const val LAST_REMINDER = "last_reminder"
+    const val ASKED_NOTIFICATIONS = "asked_notifications"
     const val LINES_OFF = "accounts_chart_lines_off"
     const val CHART_ACCOUNTS_OFF = "accounts_chart_accounts_off"
     const val CHART_SPAN = "accounts_chart_span"
 
     /** Привязаны к конкретному телефону: в резервную копию не попадают. */
-    val deviceOnly = setOf(BACKUP_FOLDER, LAST_AUTO_BACKUP, SHADE)
+    val deviceOnly = setOf(BACKUP_FOLDER, LAST_AUTO_BACKUP, SHADE, LAST_REMINDER, ASKED_NOTIFICATIONS)
 }
 
 /** Настройки. В базе это пары «ключ — значение», здесь они разобраны с запасными значениями. */
@@ -53,6 +55,8 @@ data class Prefs(private val map: Map<String, String> = emptyMap()) {
     val widgetAccount: Long? get() = map[Keys.WIDGET_ACCOUNT]?.toLongOrNull()
     val backupFolder: String? get() = map[Keys.BACKUP_FOLDER]?.takeIf { it.isNotEmpty() }
     val lastAutoBackup: LocalDate? get() = map[Keys.LAST_AUTO_BACKUP]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val lastReminder: String? get() = map[Keys.LAST_REMINDER]
+    val askedNotifications: Boolean get() = map[Keys.ASKED_NOTIFICATIONS] == "true"
     val started: Boolean get() = map[Keys.STARTED] == "true"
     val linesOff: Set<String> get() = map[Keys.LINES_OFF].list().toSet()
     val chartAccountsOff: Set<Long> get() = map[Keys.CHART_ACCOUNTS_OFF].list().mapNotNull { it.toLongOrNull() }.toSet()

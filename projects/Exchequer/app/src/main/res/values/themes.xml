@@ -1,4 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Exchequer" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Exchequer" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+
+    <style name="Theme.Exchequer.Start" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/launcher_coin</item>
+        <item name="postSplashScreenTheme">@style/Theme.Exchequer</item>
+    </style>
+
+    <!-- Окно быстрого ввода лежит поверх рабочего стола. -->
+    <style name="Theme.Exchequer.Quick">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
+    <color name="splash">#1F4A39</color>
 </resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Подложка значка «Сукно»: тёмно-зелёная, светлее в центре. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:centerX="0.5" android:centerY="0.42" android:endColor="#143428" android:gradientRadius="62dp" android:startColor="#306850" android:type="radial" />
+</shape>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Exchequer</string>
+    <string name="widget">Расходы за сегодня</string>
+    <string name="widget_about">Сколько потрачено сегодня и быстрый ввод расхода и дохода</string>
+    <string name="widget_today">Сегодня</string>
+    <string name="widget_expense">Записать расход</string>
+    <string name="widget_income">Записать доход</string>
+    <string name="tile">Записать расход</string>
+</resources>
