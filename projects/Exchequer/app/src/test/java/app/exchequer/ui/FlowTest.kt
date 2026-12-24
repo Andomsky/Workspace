@@ -1,10 +1,16 @@
 package app.exchequer.ui
 
 import android.app.Application
+import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -16,15 +22,20 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import app.exchequer.data.AccountType
 import app.exchequer.data.AppDatabase
 import app.exchequer.data.CategoryKind
 import app.exchequer.data.Ledger
 import app.exchequer.data.OpType
+import app.exchequer.data.OperationDraft
 import app.exchequer.data.Repository
 import app.exchequer.domain.rub
+import app.exchequer.system.spentToday
+import app.exchequer.ui.accounts.template
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +96,15 @@ class FlowTest {
 
     private fun type(sum: String) = sum.forEach { tap(if (it == ',') "Запятая" else it.toString()) }
     private fun write(field: String, text: String) = rule.onNode(hasSetTextAction() and hasContentDescription(field)).performTextInput(text)
+
+    /**
+     * Пишет в поле с фокусом, как настоящая клавиатура: недописанное слово остаётся черновиком (подчёркнуто).
+     * Теряя фокус, поле присылает черновик ещё раз, и он не должен затереть выбранную подсказку.
+     */
+    private fun draft(text: String) {
+        rule.runOnUiThread { rule.activity.window.decorView.findFocus().onCreateInputConnection(EditorInfo())!!.setComposingText(text, 1) }
+        rule.waitForIdle()
+    }
 
     @OptIn(ExperimentalRoborazziApi::class)
     private fun shot(name: String) {
@@ -257,5 +277,73 @@ class FlowTest {
         rule.waitUntil(5_000) { top(1) == listOf("Автомобиль") }
         assertEquals(listOf("Автомобиль", "Кафе", "Транспорт", "Продукты"), top(4))
         shot("reordered")
+    }
+
+    /** Готовые операции, чтобы не набирать их нажатиями. */
+    private fun spend(vararg notes: Pair<String, String>) = runBlocking {
+        val account = data().accounts.first { it.name == "Наличные" }.id
+        for ((key, note) in notes) repo.save(
+            OperationDraft(type = OpType.EXPENSE, date = TODAY, amount = 10.rub, accountId = account, categoryId = data().categories.first { it.standardKey == key }.id, note = note),
+        )
+    }
+
+    private fun gone(text: String) = rule.waitUntil(5_000) { rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isEmpty() }
+
+    @Test fun `подсказки к примечанию сужаются и подставляются`() {
+        start()
+        spend(
+            "food" to "Рынок", "food" to "Рынок", "food" to "Рынок", "food" to "Рыба", "food" to "Рыба", "food" to "рыба",
+            "food" to "Пекарня", "food" to "Пекарня", "cafe" to "Рыночная столовая", "cafe" to "Рыночная столовая", "cafe" to "Рыночная столовая",
+        )
+        tap("Добавить операцию"); tap("Продукты"); type("5")
+        // Нажимаем на подпись, а не на строку ввода: отзываться должна вся карточка.
+        rule.onNode(hasText("Примечания")).performScrollTo().performClick()
+        waitFor("Рынок"); waitFor("рыба"); shot("notes-all")
+        assertEquals("два повтора не предлагаются", 0, rule.onAllNodes(hasText("Пекарня")).fetchSemanticsNodes().size)
+        assertEquals("чужая категория не предлагается", 0, rule.onAllNodes(hasText("Рыночная столовая")).fetchSemanticsNodes().size)
+        write("Примечания", "рын")
+        gone("рыба"); shot("notes-narrow")
+        tap("Рынок")
+        tap("Выберите счёт списания"); tap("Наличные", last = true)
+        tap("Добавить операцию", last = true)
+        rule.waitUntil(5_000) { data().operations.size == 12 }
+        assertEquals("Рынок", data().operations.last().note)
+    }
+
+    @Test fun `погашение видно в сумме, в категориях и в дне`() {
+        start()
+        spend("food" to "")
+        val nbsp = { text: String -> text.replace(' ', '\u00A0') }
+        runBlocking {
+            val cash = data().accounts.first { it.name == "Наличные" }.id
+            val credit = repo.createAccount(AccountType.CREDIT_CARD.template().copy(initialBalance = 2_000.rub, creditLimit = 9_000.rub))
+            repo.save(OperationDraft(type = OpType.EXPENSE, date = TODAY, amount = 300.rub, accountId = credit, categoryId = data().categories.first { it.standardKey == "cafe" }.id))
+            repo.save(OperationDraft(type = OpType.TRANSFER, date = TODAY, amount = 1_000.rub, accountId = cash, toAccountId = credit))
+        }
+        waitFor(nbsp("1 310 ₽")); waitFor("Погашение долгов"); waitFor("Из них в долг")
+        shot("repaid")
+        tap("Погашение долгов"); waitFor("Наличные → Кредитная карта")
+        tap("Дни"); waitFor("24 декабря"); waitFor(nbsp("−1 000 ₽")); shot("repaid-days")
+        val today = data().spentToday()
+        assertEquals(nbsp("1 310 ₽") to nbsp("1 000 ₽"), today.spent to today.repaid)
+        tap("Настройки"); tap("Фильтры"); tap("Погашение долгов", last = true); shot("repaid-filter"); tap("Сбросить фильтры")
+    }
+
+    /** Android 8 после clearFocus() сам возвращает фокус полю: клавиатура оставалась поверх калькулятора. */
+    @Test @Config(sdk = [26, 35]) fun `примечание отпускает фокус, курсор встаёт в конец`() {
+        start()
+        spend("food" to "Рынок", "food" to "Рынок", "food" to "Рынок")
+        tap("Добавить операцию"); tap("Продукты"); type("5")
+        tap("Выберите счёт списания"); tap("Наличные", last = true)
+        val note = rule.onNode(hasSetTextAction() and hasContentDescription("Примечания"))
+        // Верхний край подписи, подальше от текста: на нажатие по нему Robolectric падает, показывая лупу курсора.
+        fun tapLabel() = rule.onNode(hasText("Примечания")).performScrollTo().performTouchInput { click(topLeft) }
+        tapLabel(); note.assertIsFocused()
+        draft("ры")
+        tap("Рынок"); note.assertIsNotFocused()
+        note.assertTextEquals("Рынок")
+        tapLabel(); note.assertIsFocused()
+        assertEquals(TextRange("Рынок".length), note.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        tap("5 ₽".replace(' ', '\u00A0')); waitFor("Плюс"); note.assertIsNotFocused()
     }
 }

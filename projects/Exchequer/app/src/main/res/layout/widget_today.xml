@@ -20,6 +20,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:includeFontPadding="false"
             android:text="@string/widget_today"
             android:textColor="@color/soft"
             android:textSize="12sp" />
@@ -32,10 +33,27 @@
             android:autoSizeMinTextSize="12sp"
             android:autoSizeTextType="uniform"
             android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
             android:maxLines="1"
             android:text="0 ₽"
             android:textColor="@color/text"
             android:textSize="20sp" />
+
+        <!-- Мелкая строка видна, только если сегодня гасили долги. На узком виджете шрифт уменьшается, чтобы сумма не обрезалась. -->
+        <TextView
+            android:id="@+id/widget_note"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:autoSizeMaxTextSize="11sp"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeStepGranularity="0.5sp"
+            android:autoSizeTextType="uniform"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/soft"
+            android:textSize="11sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <ImageView

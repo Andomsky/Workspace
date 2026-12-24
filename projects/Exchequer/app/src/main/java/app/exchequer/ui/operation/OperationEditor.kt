@@ -10,13 +10,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -24,6 +28,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,9 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +58,7 @@ import app.exchequer.data.Repeat
 import app.exchequer.domain.AccountState
 import app.exchequer.domain.Balances
 import app.exchequer.domain.Calculator
+import app.exchequer.domain.Notes
 import app.exchequer.domain.Recurrence
 import app.exchequer.domain.interestShare
 import app.exchequer.ui.Dates
@@ -95,7 +104,8 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
     val data = ledger
     val actions = actions
     val nav = nav
-    val focus = LocalFocusManager.current
+    // Сюда уходит фокус, когда писать закончили. clearFocus() не годится: Android 8 тут же возвращает фокус полю вместе с клавиатурой.
+    val aside = remember { FocusRequester() }
     val transfer = form.type == OpType.TRANSFER
     val fixed = form.type == OpType.INTEREST || form.type == OpType.ADJUSTMENT
     val source = data.account(form.accountId)
@@ -113,7 +123,7 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
     var chosenPast by remember { mutableStateOf(emptySet<LocalDate>()) }
 
     fun open(next: Field) {
-        focus.clearFocus()
+        aside.requestFocus()
         field = next
     }
 
@@ -149,6 +159,7 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
         onSave(result())
     }
 
+    Spacer(Modifier.focusRequester(aside).focusTarget())
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Spacer(Modifier.height(0.dp))
         if (transfer) {
@@ -216,16 +227,11 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
                     Divider()
                     FieldRow(
                         "Повтор", icon = R.drawable.ic_repeat, value = form.repeat.text(form.customDays),
-                        hint = form.endDate?.let { "До ${Dates.full(it)}" }, onClick = { focus.clearFocus(); pickRepeat = true },
+                        hint = form.endDate?.let { "До ${Dates.full(it)}" }, onClick = { aside.requestFocus(); pickRepeat = true },
                     )
                 }
             }
-            Panel {
-                InputRow(
-                    "Примечания", form.note, { form.note = it }, Modifier.onFocusChanged { if (it.isFocused) field = Field.NONE },
-                    placeholder = "Например, что купили", singleLine = false, maxLength = 500, style = Ui.body,
-                )
-            }
+            NoteField(form, onStart = { field = Field.NONE }, onDone = { aside.requestFocus() })
         }
         Spacer(Modifier.height(4.dp))
     }
@@ -320,6 +326,45 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
 private fun Ledger.debtWithout(editedId: Long, account: Account?): AccountState? {
     if (account == null || !account.type.isLiability) return null
     return Balances.of(accounts, operations.filter { it.id != editedId }).state(account.id)
+}
+
+/**
+ * Примечание со списком подсказок под полем: частые примечания этой же категории.
+ * Список открывается вместе с клавиатурой и сужается, пока пишут.
+ */
+@Composable
+private fun NoteField(form: OperationForm, onStart: () -> Unit, onDone: () -> Unit) {
+    val data = ledger
+    var writing by remember { mutableStateOf(false) }
+    val view = remember { BringIntoViewRequester() }
+    // Всю историю просматриваем, только когда до примечания дошло дело.
+    val frequent = remember(data, form.type, form.categoryId, writing) {
+        if (writing) Notes.frequent(data.operations, form.type, form.categoryId) else emptyList()
+    }
+    val shown = Notes.match(frequent, form.note)
+    // Поле поднимается над клавиатурой вместе со списком, иначе подсказки остались бы под ней.
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(shown.size, keyboard) { if (shown.isNotEmpty()) view.bringIntoView() }
+    Panel(Modifier.bringIntoViewRequester(view)) {
+        InputRow(
+            "Примечания", form.note, { form.note = it },
+            Modifier.onFocusChanged {
+                writing = it.hasFocus
+                if (it.hasFocus) onStart()
+            },
+            placeholder = "Например, что купили", singleLine = false, maxLength = 500, style = Ui.body,
+        )
+        for (note in shown) {
+            Divider(0.dp)
+            Row(
+                Modifier.fillMaxWidth().background(Ui.colors.inset.copy(alpha = 0.45f)).clickable(onClickLabel = "Подставить") {
+                    form.note = note
+                    onDone()
+                }.heightIn(min = 46.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { Text(note, style = Ui.body, color = Ui.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
 }
 
 @Composable

@@ -61,7 +61,7 @@ fun CalendarScreen() {
     val month = YearMonth.parse(monthText)
     val chosen = LocalDate.ofEpochDay(dayNumber)
     val currency = data.currency
-    val days = remember(data, currency) { byDay(data.operations.filter { data.currencyOf(it) == currency }) }
+    val days = remember(data, currency) { byDay(data.operations.filter { data.currencyOf(it) == currency }, data::isExpense) }
     Page({ BackBar("Календарь", nav::back) }) {
         LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 32.dp)) {
             item {

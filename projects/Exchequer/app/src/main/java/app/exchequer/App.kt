@@ -36,9 +36,9 @@ class App : Application() {
             repository.prepare()
             newDay()
             // Виджет и уведомление в шторке обновляются, когда меняется то, что на них написано.
-            repository.ledger.filterNotNull().map { it.spentToday() to it.prefs.shade }.distinctUntilChanged().collect { (text, shade) ->
-                TodayWidget.update(this@App, text)
-                Notices.showQuick(this@App, text, shade)
+            repository.ledger.filterNotNull().map { it.spentToday() to it.prefs.shade }.distinctUntilChanged().collect { (today, shade) ->
+                TodayWidget.update(this@App, today)
+                Notices.showQuick(this@App, today, shade)
             }
         }
     }

@@ -9,12 +9,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.exchequer.data.CategoryKind
 import app.exchequer.data.title
+import app.exchequer.domain.REPAID_GROUP
+import app.exchequer.ui.accounts.AccountLine
 import app.exchequer.ui.ledger
 import app.exchequer.ui.parts.Badge
 import app.exchequer.ui.parts.ChoiceRow
 import app.exchequer.ui.parts.Divider
 import app.exchequer.ui.parts.MainButton
 import app.exchequer.ui.parts.Panel
+import app.exchequer.ui.parts.RepaidBadge
 import app.exchequer.ui.parts.SectionTitle
 import app.exchequer.ui.parts.Sheet
 
@@ -47,6 +50,10 @@ fun FilterSheet(
                 categories.forEachIndexed { i, category ->
                     if (i > 0) Divider()
                     ChoiceRow(category.title, null, category.id !in hiddenCategories, { Badge(category.icon, category.color, 34.dp) }) { onCategories(hiddenCategories.flip(category.id)) }
+                }
+                if (kind == CategoryKind.EXPENSE && data.operations.any(data::isOwnRepayment)) {
+                    Divider()
+                    ChoiceRow(AccountLine.REPAID.title, null, REPAID_GROUP !in hiddenCategories, { RepaidBadge(34.dp) }) { onCategories(hiddenCategories.flip(REPAID_GROUP)) }
                 }
             }
         }

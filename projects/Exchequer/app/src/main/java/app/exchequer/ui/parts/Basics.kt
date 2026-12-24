@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,22 +38,31 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -308,7 +318,7 @@ fun Toggle(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier 
     ),
 )
 
-/** Поле ввода внутри карточки: подпись сверху, текст ниже. */
+/** Поле ввода внутри карточки: подпись сверху, текст ниже. Нажимать можно в любом месте, не только на строке текста. */
 @Composable
 fun InputRow(
     title: String,
@@ -320,11 +330,33 @@ fun InputRow(
     maxLength: Int = 200,
     style: TextStyle = Ui.medium,
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+    val field = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // Курсор стоит там, где его оставили. Если текст пришёл снаружи (открыли запись, выбрали подсказку), он в конце.
+    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    // Теряя фокус, поле присылает свой прежний текст ещё раз. Без этой проверки он затёр бы только что выбранную подсказку.
+    var sent by remember(value) { mutableStateOf(value) }
+    Column(
+        modifier.fillMaxWidth().pointerInput(keyboard) {
+            detectTapGestures {
+                field.requestFocus()
+                keyboard?.show()
+            }
+        }.padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
         Text(title, style = Ui.small, color = Ui.colors.soft)
         BasicTextField(
-            value, { if (it.length <= maxLength) onChange(it) },
-            Modifier.fillMaxWidth().padding(top = 2.dp).heightIn(min = 28.dp).semantics { contentDescription = title },
+            if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length)),
+            {
+                if (it.text.length <= maxLength) {
+                    typed = it
+                    if (it.text != sent) {
+                        sent = it.text
+                        onChange(it.text)
+                    }
+                }
+            },
+            Modifier.focusRequester(field).fillMaxWidth().padding(top = 2.dp).heightIn(min = 28.dp).semantics { contentDescription = title },
             singleLine = singleLine, textStyle = style.copy(color = Ui.colors.text), cursorBrush = SolidColor(Ui.colors.accent),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             decorationBox = { field ->

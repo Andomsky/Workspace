@@ -89,7 +89,7 @@ fun AccountScreen(id: Long) {
                 item(key = "chart") {
                     Panel(Modifier.padding(bottom = 12.dp), PaddingValues(16.dp)) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Donut(data.slices(sums, 7, Ui.colors.soft), if (kind == CategoryKind.EXPENSE) "Расходы" else "Доходы", account.currency)
+                            Donut(data.slices(sums, 7, Ui.colors), if (kind == CategoryKind.EXPENSE) "Расходы" else "Доходы", account.currency)
                         }
                     }
                 }

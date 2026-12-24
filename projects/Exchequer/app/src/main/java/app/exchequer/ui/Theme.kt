@@ -37,6 +37,8 @@ data class Palette(
     val warning: Color,
     /** Тёмная окантовка колец и иконок в стиле «Кольцо», одна и та же по смыслу в обеих темах. */
     val edge: Color,
+    /** Погашение долгов на «Финансах»: темнее (в тёмной теме светлее) любой стандартной категории, чтобы не спутать. */
+    val repaid: Color,
     /** Линии графика счетов: расходы, доходы, кредиты, кредитки, погашения, проценты. */
     val lines: List<Color>,
 )
@@ -47,7 +49,7 @@ private val Light = Palette(
     text = Color(0xFF2E2119), soft = Color(0xFF76624F),
     accent = Color(0xFF7A5236), onAccent = Color(0xFFFFFFFF), accentSoft = Color(0xFFEFE2D2),
     expense = Color(0xFFB23F2E), income = Color(0xFF2A7048), warning = Color(0xFF8F5A0C),
-    edge = Color(0xFF34241A),
+    edge = Color(0xFF34241A), repaid = Color(0xFF40335F),
     lines = listOf(0xFFEC4647, 0xFF00A37F, 0xFF257DE0, 0xFFF47230, 0xFF6A4CE2, 0xFFE0921A).map(::Color),
 )
 
@@ -57,7 +59,7 @@ private val Dark = Palette(
     text = Color(0xFFF0E5D7), soft = Color(0xFFB8A795),
     accent = Color(0xFFD9B48F), onAccent = Color(0xFF2E2119), accentSoft = Color(0xFF453628),
     expense = Color(0xFFF0907C), income = Color(0xFF7CCB98), warning = Color(0xFFE8B45C),
-    edge = Color(0xFF080605),
+    edge = Color(0xFF080605), repaid = Color(0xFFCFC6F0),
     lines = listOf(0xFFEB6263, 0xFF00A888, 0xFF338CED, 0xFFE76624, 0xFF9887EF, 0xFFD28E05).map(::Color),
 )
 

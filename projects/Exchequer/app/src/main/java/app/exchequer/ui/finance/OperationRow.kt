@@ -29,16 +29,19 @@ import app.exchequer.ui.money
 import app.exchequer.ui.nav
 import app.exchequer.ui.parts.Badge
 import app.exchequer.ui.parts.IconDisc
+import app.exchequer.ui.parts.RepaidBadge
 
 /**
- * Операция в списках. Переводы, погашения и корректировки серые: в сумму дня они не входят.
+ * Операция в списках. Серые в сумму дня не входят: это переводы и корректировки.
  * [seenFrom]: счёт, глазами которого смотрим (в его карточке), от него зависит знак перевода.
+ * Там погашение остаётся среди переводов, поэтому тоже серое.
  */
 @Composable
 fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: Boolean = false, showIcon: Boolean = true, seenFrom: Long? = null, indent: Dp = 16.dp) {
     val data = ledger
     val nav = nav
-    val counted = operation.isSpending || operation.type == OpType.INCOME
+    val spent = operation.isSpending || (seenFrom == null && data.isOwnRepayment(operation))
+    val counted = spent || operation.type == OpType.INCOME
     val category = data.category(operation.categoryId)
     val account = data.account(operation.accountId)
     val incoming = seenFrom != null && operation.toAccountId == seenFrom
@@ -52,7 +55,7 @@ fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: 
                 when {
                     category != null -> Badge(category.icon, category.color, 38.dp)
                     operation.type == OpType.ADJUSTMENT -> IconDisc(R.drawable.ic_balance)
-                    operation.type == OpType.REPAYMENT -> IconDisc(R.drawable.ic_repay)
+                    operation.type == OpType.REPAYMENT -> RepaidBadge(38.dp)
                     else -> IconDisc(R.drawable.ic_transfer)
                 }
             }
@@ -61,7 +64,7 @@ fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: 
         Column(Modifier.weight(1f)) {
             val details = buildList {
                 if (showDate) add(Dates.day(operation.date, data.today))
-                if (counted) account?.let { add(it.name) } else if (operation.type != OpType.ADJUSTMENT) add(operation.type.title) else account?.let { add(it.name) }
+                if (counted && !operation.isTransferLike) account?.let { add(it.name) } else if (operation.type != OpType.ADJUSTMENT) add(operation.type.title) else account?.let { add(it.name) }
             }.joinToString(" · ")
             Text(
                 if (!showIcon && operation.note.isNotBlank()) operation.note else data.titleOf(operation),
@@ -74,7 +77,7 @@ fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: 
         }
         Spacer(Modifier.width(10.dp))
         val (sum, currency) = when {
-            operation.isSpending -> -operation.amount to data.currencyOf(operation)
+            spent -> -operation.amount to data.currencyOf(operation)
             operation.type == OpType.ADJUSTMENT -> {
                 // У долга рост суммы означает, что денег стало меньше.
                 val change = operation.amount + operation.interestPart

@@ -95,7 +95,7 @@ class BalancesTest {
         assertEquals(emptyList<Totals>(), totals(Balances.of(listOf(card.copy(archived = true)), operations).all().values))
     }
 
-    @Test fun `погашение не входит в расходы, проценты входят`() {
+    @Test fun `в карточке счёта погашение отдельно от расходов, проценты входят`() {
         val operations = listOf(
             expense("1.12.2026", 5_000, account = CREDIT),
             move("2.12.2026", 5_000, CARD, CREDIT, OpType.REPAYMENT),
@@ -103,7 +103,6 @@ class BalancesTest {
         )
         val sums = byCategory(operations, CategoryKind.EXPENSE)
         assertEquals(listOf(FOOD to 5_000.rub, CAFE to 500.rub), sums.map { it.categoryId to it.sum })
-        assertEquals(5_000.rub, repaid(operations) { it == CARD })
         assertEquals(5_500.rub, byDay(operations).values.sumOf { it.spent })
     }
 }

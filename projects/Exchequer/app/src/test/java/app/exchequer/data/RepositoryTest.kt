@@ -2,6 +2,9 @@ package app.exchequer.data
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import app.exchequer.domain.REPAID_GROUP
+import app.exchequer.domain.byCategory
+import app.exchequer.domain.byDay
 import app.exchequer.domain.d
 import app.exchequer.domain.rub
 import kotlinx.coroutines.CoroutineScope
@@ -242,5 +245,25 @@ class RepositoryTest {
         assertEquals(900.rub to 300.rub, state.debt to state.interest)
         assertEquals("расходом считаются только проценты", 500.rub, ledger().operations.filter { it.isSpending }.sumOf { it.amount })
         assertNull(ledger().operations.last().categoryId)
+    }
+
+    @Test fun `погашение входит в расходы на Финансах, но не в бюджеты`() = runBlocking {
+        val card = account(AccountType.DEBIT, 50_000)
+        val credit = account(AccountType.CREDIT_CARD, 0)
+        val loan = account(AccountType.LOAN, 100_000)
+        val food = category("food").id
+        repo.save(OperationDraft(type = OpType.EXPENSE, date = today, amount = 5_000.rub, accountId = credit, categoryId = food))
+        repo.save(OperationDraft(type = OpType.TRANSFER, date = today, amount = 5_000.rub, accountId = card, toAccountId = credit))
+        repo.save(OperationDraft(type = OpType.TRANSFER, date = today, amount = 700.rub, accountId = credit, toAccountId = loan))
+        repo.saveBudget(Budget(name = "Еда", startDate = d("1.12.2026")), BudgetRule(budgetId = 0, validFrom = today, amount = 9_000.rub, cycle = Cycle.MONTH), setOf(food), emptySet(), ledger().billing)
+
+        val ledger = ledger()
+        val sums = byCategory(ledger.operations) { ledger.groupOf(it, CategoryKind.EXPENSE) }
+        assertEquals("купил на 5 000 и погасил 5 000", 10_000.rub, sums.sumOf { it.sum })
+        assertEquals("перевод с кредитки на кредит расходом не считается", mapOf(food to 5_000.rub, REPAID_GROUP to 5_000.rub), sums.associate { it.categoryId to it.sum })
+        assertEquals(listOf(0.5, 0.5), sums.map { it.share })
+        assertEquals(10_000.rub, byDay(ledger.operations, ledger::isExpense).getValue(today).spent)
+        assertEquals("бюджет видит только покупку", 5_000.rub, ledger.engine.views(ledger.period).single().periodSpent)
+        assertEquals(emptyList<Any>(), byCategory(ledger.operations) { ledger.groupOf(it, CategoryKind.INCOME) })
     }
 }

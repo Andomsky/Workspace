@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -122,6 +123,10 @@ private fun tintMatrix(color: Color): ColorMatrix {
         row(low.red, high.red) + row(low.green, high.green) + row(low.blue, high.blue) + floatArrayOf(0f, 0f, 0f, 1f, 0f),
     )
 }
+
+/** Значок погашения долгов: круглый, как у категорий, но цвет задаёт тема, а не пользователь. */
+@Composable
+fun RepaidBadge(size: Dp, modifier: Modifier = Modifier) = Badge("cards", Ui.colors.repaid.toArgb(), size, modifier)
 
 /** Одна иконка без круга: в выборе иконки и внутри кружка бюджета. */
 @Composable

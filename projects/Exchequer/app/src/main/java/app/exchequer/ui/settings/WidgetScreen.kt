@@ -36,11 +36,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.exchequer.R
 import app.exchequer.data.Keys
 import app.exchequer.system.Notices
 import app.exchequer.system.QuickTile
+import app.exchequer.system.TodaySpent
 import app.exchequer.system.TodayWidget
 import app.exchequer.system.spentToday
 import app.exchequer.ui.Ui
@@ -50,6 +53,7 @@ import app.exchequer.ui.nav
 import app.exchequer.ui.parts.AskDialog
 import app.exchequer.ui.parts.BackBar
 import app.exchequer.ui.parts.FieldRow
+import app.exchequer.ui.parts.FitText
 import app.exchequer.ui.parts.Page
 import app.exchequer.ui.parts.Panel
 import app.exchequer.ui.parts.SectionTitle
@@ -69,9 +73,11 @@ fun WidgetScreen() {
     }
     Page({ BackBar("Виджет", nav::back) }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-            WidgetSample(data.spentToday())
+            val today = data.spentToday()
+            WidgetSample(today)
             Text(
-                "«−» записывает расход, «+» доход. Открывается небольшое окно, само приложение запускать не нужно.",
+                "«−» записывает расход, «+» доход. Открывается небольшое окно, само приложение запускать не нужно." +
+                    if (today.repaid == null) "" else " Погашение долгов входит в сумму, мелкая строка показывает, сколько его было.",
                 style = Ui.small, color = Ui.colors.soft, modifier = Modifier.padding(16.dp),
             )
             SectionTitle("Рабочий стол")
@@ -103,12 +109,13 @@ fun WidgetScreen() {
 }
 
 @Composable
-private fun WidgetSample(spent: String) {
+private fun WidgetSample(today: TodaySpent) {
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Ui.colors.inset).padding(24.dp), contentAlignment = Alignment.Center) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Ui.colors.card).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 6.dp)) {
                 Text("Сегодня", style = Ui.small, color = Ui.colors.soft)
-                Text(spent, style = Ui.title, color = Ui.colors.text, maxLines = 1)
+                FitText(today.spent, Ui.title)
+                today.repaid?.let { Text(stringResource(R.string.widget_repaid, it), style = Ui.tiny, color = Ui.colors.soft, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             SampleButton(R.drawable.ic_minus, Ui.colors.accentSoft, Ui.colors.accent)
             SampleButton(R.drawable.ic_plus, Ui.colors.accent, Ui.colors.onAccent)

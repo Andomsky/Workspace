@@ -17,6 +17,7 @@ import app.exchequer.R
 import app.exchequer.data.Keys
 import app.exchequer.data.Ledger
 import app.exchequer.data.OpType
+import app.exchequer.data.Operation
 import app.exchequer.data.Repository
 import app.exchequer.data.Scheduled
 import app.exchequer.ui.money
@@ -91,7 +92,7 @@ object Notices {
 
     /** Постоянное уведомление для быстрого ввода. Если его смахнули, вернётся при следующем обновлении. */
     @SuppressLint("MissingPermission")
-    fun showQuick(context: Context, spent: String, on: Boolean) {
+    fun showQuick(context: Context, today: TodaySpent, on: Boolean) {
         val manager = NotificationManagerCompat.from(context)
         if (!on || !allowed(context)) {
             manager.cancel(ID_QUICK)
@@ -99,7 +100,8 @@ object Notices {
         }
         val notice = NotificationCompat.Builder(context, QUICK)
             .setSmallIcon(R.drawable.ic_stat).setColor(context.getColor(R.color.accent))
-            .setContentTitle("Сегодня: $spent").setContentText("Записать операцию")
+            .setContentTitle("Сегодня: ${today.spent}")
+            .setContentText(today.repaid?.let { "В том числе погашение долгов $it" } ?: "Записать операцию")
             .setOngoing(true).setSilent(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(openApp(context))
@@ -115,12 +117,18 @@ object Notices {
     )
 }
 
-/** Сколько потрачено сегодня: по каждой валюте отдельно, основная первой. */
-fun Ledger.spentToday(): String {
-    val sums = operations.asReversed().takeWhile { it.date >= today }.filter { it.date == today && it.isSpending }
-        .groupBy { currencyOf(it) }.mapValues { e -> e.value.sumOf { it.amount } }
-    val order = (listOf(currency) + currencies).distinct().filter { it == currency || it in sums }
-    return order.joinToString(" · ") { money(sums[it] ?: 0, it) }
+/** Расходы за сегодня для виджета и шторки. [repaid]: сколько из них ушло на погашение долгов, null: нисколько. */
+data class TodaySpent(val spent: String, val repaid: String?)
+
+/** Сумма та же, что за этот день на «Финансах». Валюты отдельно, выбранная на «Финансах» первой. */
+fun Ledger.spentToday(): TodaySpent {
+    val day = operations.asReversed().takeWhile { it.date >= today }.filter { it.date == today }
+    fun text(always: Boolean, counts: (Operation) -> Boolean): String {
+        val sums = day.filter(counts).groupBy { currencyOf(it) }.mapValues { e -> e.value.sumOf { it.amount } }
+        return (listOf(currency) + currencies).distinct().filter { it in sums || (always && it == currency) }
+            .joinToString(" · ") { money(sums[it] ?: 0, it) }
+    }
+    return TodaySpent(text(true, ::isExpense), text(false, ::isOwnRepayment).ifEmpty { null })
 }
 
 /** Перерисовывает виджет и уведомление: нужно после полуночи, когда сумма дня обнуляется. */

@@ -5,6 +5,7 @@ import app.exchequer.domain.Balances
 import app.exchequer.domain.Billing
 import app.exchequer.domain.BudgetEngine
 import app.exchequer.domain.DateRange
+import app.exchequer.domain.REPAID_GROUP
 import app.exchequer.domain.Recurrence
 import app.exchequer.domain.SpendIndex
 import app.exchequer.domain.Totals
@@ -63,6 +64,20 @@ class Ledger(private val tables: Tables, val today: LocalDate) {
     fun category(id: Long?): Category? = categoryById[id]
     fun currencyOf(operation: Operation): String = accountById[operation.accountId]?.currency ?: "RUB"
     fun isOwn(accountId: Long): Boolean = accountById[accountId]?.type?.isLiability == false
+
+    /** Погашение своими деньгами. Перевод с кредитки на кредит сюда не входит: это просто новый долг вместо старого. */
+    fun isOwnRepayment(operation: Operation): Boolean = operation.type == OpType.REPAYMENT && isOwn(operation.accountId)
+
+    /** Что входит в сумму расходов на «Финансах», в календаре и на виджете. В бюджеты погашение не входит. */
+    fun isExpense(operation: Operation): Boolean = operation.isSpending || isOwnRepayment(operation)
+
+    /** Куда отнести операцию на «Финансах»: категория, погашение долгов или null, если в сумму она не входит. */
+    fun groupOf(operation: Operation, kind: CategoryKind): Long? = when {
+        kind == CategoryKind.INCOME -> operation.categoryId.takeIf { operation.type == OpType.INCOME }
+        operation.isSpending -> operation.categoryId
+        isOwnRepayment(operation) -> REPAID_GROUP
+        else -> null
+    }
 
     fun categories(kind: CategoryKind): List<Category> = categories.filter { it.kind == kind && !it.archived }
 

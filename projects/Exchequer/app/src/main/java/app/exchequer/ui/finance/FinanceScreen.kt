@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import app.exchequer.R
 import app.exchequer.data.CategoryKind
 import app.exchequer.data.ChartKind
+import app.exchequer.data.Currencies
 import app.exchequer.data.Cycle
 import app.exchequer.data.FinanceTab
 import app.exchequer.data.Keys
@@ -49,12 +50,14 @@ import app.exchequer.domain.BudgetView
 import app.exchequer.domain.CategorySum
 import app.exchequer.domain.DateRange
 import app.exchequer.domain.NEWEST_FIRST
+import app.exchequer.domain.REPAID_GROUP
 import app.exchequer.domain.byCategory
 import app.exchequer.domain.isOf
-import app.exchequer.domain.repaid
 import app.exchequer.ui.Dates
+import app.exchequer.ui.Palette
 import app.exchequer.ui.Route
 import app.exchequer.ui.Ui
+import app.exchequer.ui.accounts.AccountLine
 import app.exchequer.ui.actions
 import app.exchequer.ui.budgets.BudgetBadge
 import app.exchequer.ui.ledger
@@ -72,12 +75,12 @@ import app.exchequer.ui.parts.IconAction
 import app.exchequer.ui.parts.Panel
 import app.exchequer.ui.parts.Progress
 import app.exchequer.ui.parts.Pyramid
+import app.exchequer.ui.parts.RepaidBadge
 import app.exchequer.ui.parts.Segments
 import app.exchequer.ui.parts.Slice
 import app.exchequer.ui.parts.SoftButton
 import app.exchequer.ui.parts.UsageRing
 import app.exchequer.ui.parts.percent
-import app.exchequer.data.Currencies
 import java.time.LocalDate
 
 /** Главный экран: период, график и подробности под ним. */
@@ -96,9 +99,9 @@ fun FinanceScreen(openMenu: () -> Unit) {
     val currency = data.currency
     val all = remember(data, period, currency) { data.operationsIn(period, currency) }
     val shown = remember(all, hiddenAccounts, hiddenCategories) {
-        all.filter { it.accountId !in hiddenAccounts && (it.categoryId ?: 0) !in hiddenCategories }
+        all.filter { it.accountId !in hiddenAccounts && (if (data.isOwnRepayment(it)) REPAID_GROUP else it.categoryId ?: 0) !in hiddenCategories }
     }
-    val sums = remember(shown, kind) { byCategory(shown, kind) }
+    val sums = remember(shown, kind) { byCategory(shown) { data.groupOf(it, kind) } }
     val budgets = remember(data, period, currency) { data.engine.views(period).filter { it.budget.currency == currency } }
     val byBudgets = data.prefs.chartByBudgets && kind == CategoryKind.EXPENSE
     val filtered = hiddenAccounts.isNotEmpty() || hiddenCategories.isNotEmpty()
@@ -134,22 +137,28 @@ fun FinanceScreen(openMenu: () -> Unit) {
                             byBudgets -> BudgetRings(budgets)
                             sums.isEmpty() && data.prefs.chart != ChartKind.PIE ->
                                 Empty(if (kind == CategoryKind.EXPENSE) "Расходов нет" else "Доходов нет", "За этот период по выбранным условиям ничего не записано.")
-                            data.prefs.chart == ChartKind.PIE -> Donut(data.slices(sums, 7, Ui.colors.soft), title, currency)
-                            data.prefs.chart == ChartKind.PYRAMID -> Pyramid(data.slices(sums, 7, Ui.colors.soft), title, currency)
-                            else -> Columns(remember(shown, kind, period) { data.dayColumns(shown.filter { it.isOf(kind) }, sums, period) }, title, currency)
+                            data.prefs.chart == ChartKind.PIE -> Donut(data.slices(sums, 7, Ui.colors), title, currency)
+                            data.prefs.chart == ChartKind.PYRAMID -> Pyramid(data.slices(sums, 7, Ui.colors), title, currency)
+                            else -> {
+                                val colors = Ui.colors
+                                Columns(remember(sums, period, colors) { data.dayColumns(sums, period, colors) }, title, currency)
+                            }
                         }
                     }
-                    if (kind == CategoryKind.EXPENSE) {
-                        val paid = repaid(shown, data::isOwn)
-                        if (paid > 0) {
+                    if (kind == CategoryKind.EXPENSE && !byBudgets) {
+                        // Эти траты войдут в сумму ещё раз, когда долг погасят. Без приписки сумма казалась бы ошибкой.
+                        val onCredit = shown.filter { it.isSpending && !data.isOwn(it.accountId) }.sumOf { it.amount }
+                        if (onCredit > 0) {
                             Divider(0.dp)
-                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(painterResource(R.drawable.ic_repay), null, Modifier.size(18.dp), tint = Ui.colors.soft)
-                                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                    Text("Погашение долгов", style = Ui.medium, color = Ui.colors.text)
-                                    Text("В сумму расходов не входит", style = Ui.tiny, color = Ui.colors.soft)
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
+                                Icon(painterResource(R.drawable.ic_accounts), null, Modifier.padding(top = 2.dp).size(18.dp), tint = Ui.colors.soft)
+                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                    Row {
+                                        Text("Из них в долг", Modifier.weight(1f), style = Ui.medium, color = Ui.colors.text)
+                                        Text(money(onCredit, currency), style = Ui.medium, color = Ui.colors.text)
+                                    }
+                                    Text("Покупки в кредит и проценты: при погашении посчитаются ещё раз", style = Ui.tiny, color = Ui.colors.soft)
                                 }
-                                Text(money(paid, currency), style = Ui.medium, color = Ui.colors.text)
                             }
                         }
                     }
@@ -217,25 +226,27 @@ private fun chartIcon(kind: ChartKind) = when (kind) {
     ChartKind.PYRAMID -> R.drawable.ic_pyramid
 }
 
-/** Не больше [limit] частей: мелкие категории складываются в «Остальные». */
-fun Ledger.slices(sums: List<CategorySum>, limit: Int, rest: Color): List<Slice> {
-    val head = if (sums.size <= limit) sums else sums.take(limit - 1)
-    val tail = sums.drop(head.size)
-    return head.map { slice(it.categoryId, it.sum) } + if (tail.isEmpty()) emptyList() else listOf(Slice("Остальные", rest, tail.sumOf { it.sum }))
+/** Не больше [limit] частей: мелкие категории складываются в «Остальные». Погашение долгов видно всегда. */
+fun Ledger.slices(sums: List<CategorySum>, limit: Int, colors: Palette): List<Slice> {
+    val (repaid, own) = sums.partition { it.categoryId == REPAID_GROUP }
+    val room = limit - repaid.size
+    val head = if (own.size <= room) own else own.take(room - 1)
+    val tail = own.drop(head.size)
+    return (head + repaid).sortedByDescending { it.sum }.map { slice(it.categoryId, it.sum, colors) } +
+        if (tail.isEmpty()) emptyList() else listOf(Slice("Остальные", colors.soft, tail.sumOf { it.sum }))
 }
 
-private fun Ledger.slice(categoryId: Long, sum: Long): Slice {
+private fun Ledger.slice(categoryId: Long, sum: Long, colors: Palette): Slice {
+    if (categoryId == REPAID_GROUP) return Slice(AccountLine.REPAID.title, colors.repaid, sum)
     val category = category(categoryId)
     return Slice(category?.title ?: "Без категории", Color(category?.color ?: 0xFF9A9087.toInt()), sum)
 }
 
 /** Порядок категорий внутри столбиков одинаковый: снизу самая затратная за весь период. */
-private fun Ledger.dayColumns(operations: List<Operation>, sums: List<CategorySum>, period: DateRange): List<DayColumn> {
-    val order = sums.map { it.categoryId }
-    val byDate = operations.groupBy { it.date }
+private fun Ledger.dayColumns(sums: List<CategorySum>, period: DateRange, colors: Palette): List<DayColumn> {
+    val byDate = sums.map { group -> group.categoryId to group.operations.groupBy { it.date }.mapValues { e -> e.value.sumOf { it.amount } } }
     return period.dates().map { date ->
-        val parts = byDate[date].orEmpty().groupBy { it.categoryId ?: 0 }.mapValues { e -> e.value.sumOf { it.amount } }
-        DayColumn(date, order.filter { it in parts }.map { slice(it, parts.getValue(it)) })
+        DayColumn(date, byDate.mapNotNull { (id, days) -> days[date]?.let { slice(id, it, colors) } })
     }.toList()
 }
 
@@ -331,6 +342,7 @@ private fun LazyListScope.categoryRows(sums: List<CategorySum>, currency: String
 @Composable
 fun CategoryBlock(sum: CategorySum, currency: String, showCount: Boolean = false) {
     val data = ledger
+    val repaid = sum.categoryId == REPAID_GROUP
     val category = data.category(sum.categoryId)
     var open by rememberSaveable(sum.categoryId) { mutableStateOf(false) }
     Panel(Modifier.padding(bottom = 8.dp)) {
@@ -338,9 +350,9 @@ fun CategoryBlock(sum: CategorySum, currency: String, showCount: Boolean = false
             Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Badge(category?.icon ?: "coins", category?.color ?: 0, 44.dp)
+            if (repaid) RepaidBadge(44.dp) else Badge(category?.icon ?: "coins", category?.color ?: 0, 44.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(category?.title ?: "Без категории", style = Ui.medium, color = Ui.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (repaid) AccountLine.REPAID.title else category?.title ?: "Без категории", style = Ui.medium, color = Ui.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val count = app.exchequer.ui.plural(sum.operations.size, "операция", "операции", "операций")
                 Text(if (showCount) "$count  ·  ${percent(sum.share)}" else percent(sum.share), style = Ui.small, color = Ui.colors.soft)
             }
@@ -365,7 +377,7 @@ fun Expander(open: Boolean) {
 }
 
 private fun LazyListScope.dayRows(operations: List<Operation>, kind: CategoryKind, currency: String) {
-    // Переводы, погашения и корректировки видны вместе с расходами, но в сумму дня не входят.
+    // Переводы и корректировки видны вместе с расходами, но в сумму дня не входят.
     val days = operations.filter { it.isOf(kind) || (kind == CategoryKind.EXPENSE && !it.isSpending && !it.isOf(CategoryKind.INCOME)) }
         .groupBy { it.date }.toSortedMap(reverseOrder())
     if (days.isEmpty()) {
@@ -379,15 +391,16 @@ private fun LazyListScope.dayRows(operations: List<Operation>, kind: CategoryKin
 @Composable
 private fun DayBlock(date: LocalDate, operations: List<Operation>, kind: CategoryKind, currency: String, openAtStart: Boolean) {
     var open by rememberSaveable(date.toString(), kind.name) { mutableStateOf(openAtStart) }
+    val data = ledger
     val sorted = remember(operations) { operations.sortedWith(NEWEST_FIRST) }
     Panel(Modifier.padding(bottom = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 52.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(Dates.day(date, ledger.today), style = Ui.strong, color = Ui.colors.text)
+            Text(Dates.day(date, data.today), style = Ui.strong, color = Ui.colors.text)
             Text("  ${Dates.weekday(date)}", style = Ui.small, color = Ui.colors.soft, modifier = Modifier.weight(1f))
-            Text(money(operations.filter { it.isOf(kind) }.sumOf { it.amount }, currency), style = Ui.tabular(Ui.strong), color = Ui.colors.text)
+            Text(money(operations.filter { data.groupOf(it, kind) != null }.sumOf { it.amount }, currency), style = Ui.tabular(Ui.strong), color = Ui.colors.text)
             Expander(open)
         }
         AnimatedVisibility(open) {
