@@ -48,6 +48,10 @@ fun Ledger.accountHistory(span: ChartSpan, currency: String, skipped: Set<Long>)
         ChartSpan.PERIOD -> period.dates().takeWhile { it <= today }.map { DateRange(it, it) }.toList()
         ChartSpan.HALF_YEAR -> (-5..0).map { billing.shifted(today, it) }
         ChartSpan.YEAR -> (-11..0).map { billing.shifted(today, it) }
+    }.let { all ->
+        // Периоды до начала учёта пустые, рисовать их незачем. Но хотя бы три точки оставляем.
+        val start = operations.firstOrNull()?.date ?: today
+        if (span == ChartSpan.PERIOD) all else all.drop(all.count { it.end < start }.coerceAtMost(all.size - 3))
     }
     val ids = accounts.filter { it.currency == currency && it.id !in skipped }.map { it.id }.toSet()
     val debts = accounts.filter { it.id in ids && !it.archived && it.type.isLiability }

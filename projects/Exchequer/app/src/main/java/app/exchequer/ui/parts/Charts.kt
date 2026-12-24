@@ -210,7 +210,9 @@ fun Columns(days: List<DayColumn>, title: String, currency: String, modifier: Mo
                         var y = floor
                         for (part in column.parts) {
                             val h = part.sum * scale * grow
-                            val space = if (h > gap * 3 && y - h > floor - height + 0.5f) gap else 0f
+                            // Просвет только между заметными кусками: иначе тонкий верхний повис бы чёрточкой.
+                            val above = y - h - (floor - height)
+                            val space = if (h > gap * 3 && above > gap * 3) gap else 0f
                             val faded = chosen >= 0 && chosen != i
                             drawRect(if (faded) part.color.copy(alpha = 0.35f) else part.color, Offset(x, y - h + space), Size(width, h - space))
                             y -= h
@@ -239,13 +241,16 @@ fun Pyramid(slices: List<Slice>, title: String, currency: String, modifier: Modi
         }
         for (layer in layers) {
             Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(0.54f), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(0.5f), contentAlignment = Alignment.Center) {
                     val part = if (max == 0L) 0f else (layer.sum.toFloat() / max * grow).coerceAtLeast(0.02f)
                     Box(Modifier.fillMaxWidth(part).height(26.dp).clip(RoundedCornerShape(5.dp)).background(layer.color))
                 }
                 Spacer(Modifier.width(10.dp))
-                Text(layer.name, style = Ui.small, color = Ui.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(0.24f))
-                Text(money(layer.sum, currency), style = Ui.tabular(Ui.small), color = Ui.colors.soft, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.weight(0.22f))
+                Row(Modifier.weight(0.5f)) {
+                    Text(layer.name, style = Ui.small, color = Ui.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 6.dp))
+                    // Точные суммы есть в списке под графиком, здесь хватает целых.
+                    Text(money((layer.sum + 50) / 100 * 100, currency), style = Ui.tabular(Ui.small), color = Ui.colors.soft, maxLines = 1)
+                }
             }
         }
     }

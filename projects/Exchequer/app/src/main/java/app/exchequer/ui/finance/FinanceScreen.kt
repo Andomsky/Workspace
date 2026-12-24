@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,7 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -64,12 +62,12 @@ import app.exchequer.ui.money
 import app.exchequer.ui.nav
 import app.exchequer.ui.parts.AppBar
 import app.exchequer.ui.parts.Badge
+import app.exchequer.ui.parts.CaptionAction
 import app.exchequer.ui.parts.Columns
 import app.exchequer.ui.parts.DayColumn
 import app.exchequer.ui.parts.Divider
 import app.exchequer.ui.parts.Donut
 import app.exchequer.ui.parts.Empty
-import app.exchequer.ui.parts.FieldShape
 import app.exchequer.ui.parts.IconAction
 import app.exchequer.ui.parts.Panel
 import app.exchequer.ui.parts.Progress
@@ -180,7 +178,7 @@ private fun ChartHeader(kind: CategoryKind, onKind: (CategoryKind) -> Unit, byBu
     var settings by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            IconAction(chartIcon(prefs.chart), "Вид графика", { views = true }, enabled = !byBudgets, tint = Ui.colors.accent)
+            CaptionAction(chartIcon(prefs.chart), "Вид", { views = true }, enabled = !byBudgets)
             DropdownMenu(views, { views = false }, containerColor = Ui.colors.card) {
                 for ((value, text) in listOf(ChartKind.PIE to "Пирог", ChartKind.COLUMNS to "Столбики", ChartKind.PYRAMID to "Пирамидка")) {
                     MenuLine(text, chartIcon(value), value == prefs.chart) { actions.set(Keys.CHART, value.name); views = false }
@@ -191,7 +189,7 @@ private fun ChartHeader(kind: CategoryKind, onKind: (CategoryKind) -> Unit, byBu
             Segments(listOf(CategoryKind.EXPENSE to "Расходы", CategoryKind.INCOME to "Доходы"), kind, onKind, compact = true)
         }
         Box {
-            IconAction(R.drawable.ic_settings, "Настройки графика", { settings = true }, tint = if (filtered) Ui.colors.expense else Ui.colors.accent)
+            CaptionAction(R.drawable.ic_settings, "Настройки", { settings = true }, tint = if (filtered) Ui.colors.expense else Ui.colors.accent)
             DropdownMenu(settings, { settings = false }, containerColor = Ui.colors.card) {
                 MenuLine(if (filtered) "Фильтры (включены)" else "Фильтры", R.drawable.ic_filter, false) { settings = false; onFilter() }
                 MenuLine("По категориям", R.drawable.ic_pie, !prefs.chartByBudgets) { actions.set(Keys.CHART_BY_BUDGETS, false); settings = false }

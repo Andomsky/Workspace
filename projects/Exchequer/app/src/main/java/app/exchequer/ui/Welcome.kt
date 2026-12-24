@@ -42,6 +42,7 @@ import app.exchequer.ui.parts.Page
 import app.exchequer.ui.parts.Panel
 import app.exchequer.ui.parts.SwitchRow
 import app.exchequer.ui.parts.TextAction
+import app.exchequer.ui.settings.rememberRestore
 
 /** Первый запуск: без счёта нельзя записать ни одной операции, поэтому предлагаем завести их сразу. */
 @Composable
@@ -89,8 +90,7 @@ fun WelcomeScreen() {
                 }
             }
             Text("Другие счета, кредитки и кредиты можно добавить позже на экране «Счета».", style = Ui.small, color = Ui.colors.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
-            TextAction("Восстановить из резервной копии", { actions.set(Keys.STARTED, true) }, color = Ui.colors.accent)
-            Text("Откроется пустое приложение: меню, «Данные», «Восстановить из копии».", style = Ui.tiny, color = Ui.colors.soft, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 16.dp))
+            TextAction("Восстановить из резервной копии", rememberRestore(), Modifier.padding(bottom = 16.dp))
         }
     }
     editing?.let { type ->

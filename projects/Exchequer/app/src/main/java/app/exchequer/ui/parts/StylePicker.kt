@@ -10,8 +10,6 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,6 +57,7 @@ import app.exchequer.ui.ledger
 import android.graphics.Color as AndroidColor
 
 private const val MAX_OWN_COLORS = 24
+private const val ICONS_IN_ROW = 5
 
 /** Два ряда цветов с прокруткой. Свои цвета первыми, в конце серый «+» с палитрой. */
 @Composable
@@ -144,17 +143,21 @@ private suspend fun PointerInputScope.track(onMove: (Float, Float) -> Unit) = aw
 }
 
 /** Все иконки набора по группам. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IconGroups(chosen: String, color: Int, onChoose: (String) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         for (group in IconCatalog.groups) {
             SectionTitle(group.title, Modifier.padding(horizontal = 12.dp))
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (icon in group.icons) {
+            for (line in group.icons.chunked(ICONS_IN_ROW)) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                repeat(ICONS_IN_ROW) { i ->
+                    val icon = line.getOrNull(i)
+                    if (icon == null) {
+                        Spacer(Modifier.weight(1f))
+                        return@repeat
+                    }
                     val on = icon.name == chosen
                     Box(
-                        Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(if (on) Color(color).copy(alpha = 0.22f) else Color.Transparent)
+                        Modifier.weight(1f).height(66.dp).padding(2.dp).clip(RoundedCornerShape(16.dp)).background(if (on) Color(color).copy(alpha = 0.22f) else Color.Transparent)
                             .then(if (on) Modifier.border(2.dp, Ui.colors.accent, RoundedCornerShape(16.dp)) else Modifier)
                             .clickable { onChoose(icon.name) }.semantics { contentDescription = "Иконка ${icon.name}"; selected = on },
                         contentAlignment = Alignment.Center,

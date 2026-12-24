@@ -133,7 +133,7 @@ fun AppearanceScreen() {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             SectionTitle("Тема")
             Segments(
-                listOf(ThemeMode.SYSTEM to "Как в телефоне", ThemeMode.LIGHT to "Светлая", ThemeMode.DARK to "Тёмная"),
+                listOf(ThemeMode.SYSTEM to "Системная", ThemeMode.LIGHT to "Светлая", ThemeMode.DARK to "Тёмная"),
                 data.prefs.theme, { actions.set(Keys.THEME, it.name) }, Modifier.fillMaxWidth(),
             )
             SectionTitle("Значки категорий")

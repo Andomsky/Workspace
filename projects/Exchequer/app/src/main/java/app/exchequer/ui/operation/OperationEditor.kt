@@ -290,7 +290,7 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
         AskDialog(
             "Что гасить в первую очередь?",
             "По счёту «${target.name}» накоплены проценты: ${money(debtBefore.interest, target.currency)}. Выбор запомнится для этого счёта, изменить его можно в редакторе счёта.",
-            yes = "Проценты", onYes = { answer(true) }, no = "Только долг", onNo = { answer(false) }, onDismiss = { ask = Ask.NOTHING },
+            yes = "Проценты", onYes = { answer(true) }, no = "Только долг", onNo = { answer(false) }, onDismiss = { ask = Ask.NOTHING }, choice = true,
         )
     }
     if (ask == Ask.PAST) {

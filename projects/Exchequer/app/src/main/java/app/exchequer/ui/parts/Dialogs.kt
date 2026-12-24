@@ -49,7 +49,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** Вопрос с крестиком и галочкой. */
+/** Вопрос с крестиком и галочкой. [choice]: оба ответа равноправны, крестик выглядел бы отменой. */
 @Composable
 fun AskDialog(
     title: String,
@@ -60,6 +60,7 @@ fun AskDialog(
     no: String = "Отмена",
     onDismiss: () -> Unit = onNo,
     danger: Boolean = false,
+    choice: Boolean = false,
     extra: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -73,21 +74,23 @@ fun AskDialog(
                 extra?.invoke(this)
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DialogButton(no, R.drawable.ic_close, Ui.colors.inset, Ui.colors.text, onNo, Modifier.weight(1f))
-                DialogButton(yes, R.drawable.ic_check, if (danger) Ui.colors.expense else Ui.colors.accent, Ui.colors.onAccent, onYes, Modifier.weight(1f))
+                DialogButton(no, R.drawable.ic_close.takeIf { !choice }, Ui.colors.inset, Ui.colors.text, onNo, Modifier.weight(1f))
+                DialogButton(yes, R.drawable.ic_check.takeIf { !choice }, if (danger) Ui.colors.expense else Ui.colors.accent, Ui.colors.onAccent, onYes, Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun DialogButton(text: String, @DrawableRes icon: Int, back: Color, ink: Color, onClick: () -> Unit, modifier: Modifier) {
+private fun DialogButton(text: String, @DrawableRes icon: Int?, back: Color, ink: Color, onClick: () -> Unit, modifier: Modifier) {
     Row(
         modifier.heightIn(min = 48.dp).clip(FieldShape).background(back).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(icon), null, Modifier.size(18.dp), tint = ink)
-        Spacer(Modifier.width(6.dp))
+        if (icon != null) {
+            Icon(painterResource(icon), null, Modifier.size(18.dp), tint = ink)
+            Spacer(Modifier.width(6.dp))
+        }
         Text(text, style = Ui.strong, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -24,12 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.exchequer.R
 import app.exchequer.data.Backup
-import app.exchequer.data.BackupException
-import app.exchequer.data.BackupFile
 import app.exchequer.data.Csv
 import app.exchequer.data.Keys
 import app.exchequer.system.AutoBackup
-import app.exchequer.system.readText
 import app.exchequer.system.writeText
 import app.exchequer.ui.Dates
 import app.exchequer.ui.Ui
@@ -50,7 +47,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.LocalDateTime
 
 /** Резервная копия, автокопия и выгрузка в таблицу. */
 @Composable
@@ -61,7 +57,6 @@ fun DataScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var problem by remember { mutableStateOf<String?>(null) }
-    var restoring by remember { mutableStateOf<BackupFile?>(null) }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun attempt(block: suspend () -> Unit) {
@@ -70,8 +65,6 @@ fun DataScreen() {
                 block()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: BackupException) {
-                problem = e.message
             } catch (e: Exception) {
                 // Файл лежит в чужом приложении: оно может ответить любой ошибкой, и падать из-за этого нельзя.
                 problem = "Не получилось прочитать или записать файл. Проверьте, что он доступен, и повторите."
@@ -91,9 +84,7 @@ fun DataScreen() {
             toast("Таблица сохранена")
         }
     }
-    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) attempt { restoring = withContext(Dispatchers.Default) { Backup.read(context.readText(uri)) } }
-    }
+    val restore = rememberRestore()
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) attempt {
             context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -116,7 +107,7 @@ fun DataScreen() {
                     attempt { context.share(Backup.manualName(data.today), Backup.write(actions.repository.snapshot())) }
                 })
                 Divider()
-                FieldRow("Восстановить из копии", icon = R.drawable.ic_backup, hint = "Заменит все данные в приложении", onClick = { openBackup.launch(arrayOf(Backup.MIME, "application/octet-stream", "text/plain")) })
+                FieldRow("Восстановить из копии", icon = R.drawable.ic_backup, hint = "Заменит все данные в приложении", onClick = restore)
             }
             SectionTitle("Автокопия")
             Panel {
@@ -148,23 +139,6 @@ fun DataScreen() {
         }
     }
     problem?.let { AskDialog("Не получилось", it, yes = "Понятно", onYes = { problem = null }, onNo = { problem = null }, no = "Закрыть") }
-    restoring?.let { file ->
-        val made = runCatching { LocalDateTime.parse(file.createdAt).toLocalDate() }.getOrNull()
-        AskDialog(
-            "Восстановить данные?",
-            "Копия${made?.let { " от ${Dates.full(it)}" }.orEmpty()}: ${plural(file.data.accounts.size, "счёт", "счёта", "счетов")}, ${plural(file.data.operations.size, "операция", "операции", "операций")}. " +
-                "Она полностью заменит то, что сейчас в приложении. Если текущие данные нужны, сначала сохраните их копию.",
-            yes = "Заменить", danger = true, onNo = { restoring = null },
-            onYes = {
-                restoring = null
-                attempt {
-                    actions.repository.replaceAll(file.data)
-                    actions.repository.runDue(data.today)
-                    toast("Данные восстановлены")
-                }
-            },
-        )
-    }
 }
 
 private fun folderName(uri: String): String = Uri.decode(uri).substringAfterLast(':').ifEmpty { "Память телефона" }

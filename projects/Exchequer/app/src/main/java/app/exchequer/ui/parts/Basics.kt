@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -105,6 +106,19 @@ fun IconAction(
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), null, Modifier.size(22.dp), tint = if (enabled) tint else Ui.colors.line)
+    }
+}
+
+/** Значок с подписью: для кнопок, смысл которых по одной картинке не угадать. */
+@Composable
+fun CaptionAction(@DrawableRes icon: Int, caption: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Ui.colors.accent, enabled: Boolean = true) {
+    val ink = if (enabled) tint else Ui.colors.soft.copy(alpha = 0.45f)
+    Column(
+        modifier.heightIn(min = 48.dp).widthIn(min = 64.dp).clip(FieldShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(22.dp), tint = ink)
+        Text(caption, style = Ui.tiny, color = ink, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -226,7 +240,7 @@ fun FieldRow(
             Spacer(Modifier.width(12.dp))
             Text(
                 value, style = Ui.medium, color = valueColor, textAlign = TextAlign.End, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 190.dp),
             )
         }
         if (chevron && onClick != null) {

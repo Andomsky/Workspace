@@ -78,9 +78,14 @@ private fun PlanRow(plan: Scheduled) {
                         else -> Ui.colors.text
                     },
                 )
-                val where = if (plan.type == OpType.TRANSFER) "${account?.name} → ${data.account(plan.toAccountId)?.name}" else account?.name.orEmpty()
+                // Перевод без примечания уже назван по счетам, повторять их незачем.
+                val where = when {
+                    plan.type != OpType.TRANSFER -> account?.name
+                    plan.note.isNotBlank() -> "${account?.name} → ${data.account(plan.toAccountId)?.name}"
+                    else -> null
+                }
                 val period = if (plan.repeat == Repeat.NEVER) "Один раз" else plan.repeat.text(plan.customDays)
-                Text("$where · $period", style = Ui.small, color = Ui.colors.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(where, period).joinToString(" · "), style = Ui.small, color = Ui.colors.soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val next = plan.nextDate
                 Text(
                     when {
