@@ -68,7 +68,8 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             all {
-                it.maxHeapSize = "3g"
+                it.maxHeapSize = "2g"
+                it.maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 4)
                 it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
                 it.systemProperty("robolectric.dependency.repo.id", "central-mirror")
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")

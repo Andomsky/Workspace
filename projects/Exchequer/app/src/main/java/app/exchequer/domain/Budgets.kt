@@ -76,6 +76,24 @@ class SpendIndex(operations: List<Operation>, accounts: Map<Long, Account>) {
     }
 }
 
+const val PERIODS_IN_YEAR = 12
+
+/** Виток бюджета с началом [start], в который попадает [date]. */
+fun cycleRange(rule: BudgetRule, start: LocalDate, date: LocalDate, billing: Billing): DateRange = when (rule.cycle) {
+    Cycle.DAY -> DateRange(date, date)
+    Cycle.WEEK -> weekOf(date)
+    Cycle.MONTH -> billing.containing(date)
+    Cycle.YEAR -> {
+        val year = Math.floorDiv(billing.between(start, date), PERIODS_IN_YEAR) * PERIODS_IN_YEAR
+        DateRange(billing.shifted(start, year).start, billing.shifted(start, year + PERIODS_IN_YEAR - 1).end)
+    }
+    Cycle.CUSTOM -> {
+        val length = rule.customDays.coerceAtLeast(1).toLong()
+        val first = start.plusDays(Math.floorDiv(ChronoUnit.DAYS.between(start, date), length) * length)
+        DateRange(first, first.plusDays(length - 1))
+    }
+}
+
 class BudgetEngine(
     budgets: List<Budget>,
     rules: List<BudgetRule>,
@@ -109,23 +127,6 @@ class BudgetEngine(
         if (!rule.rule.allUnselected) rule.included
         else rule.included + (unassigned(date, plan.budget.id) - rule.excluded)
 
-    private fun cycleRange(plan: BudgetPlan, rule: BudgetRule, date: LocalDate): DateRange = when (rule.cycle) {
-        Cycle.DAY -> DateRange(date, date)
-        Cycle.WEEK -> weekOf(date)
-        Cycle.MONTH -> billing.containing(date)
-        Cycle.YEAR -> {
-            val start = plan.budget.startDate
-            val year = Math.floorDiv(billing.between(start, date), PERIODS_IN_YEAR) * PERIODS_IN_YEAR
-            DateRange(billing.shifted(start, year).start, billing.shifted(start, year + PERIODS_IN_YEAR - 1).end)
-        }
-        Cycle.CUSTOM -> {
-            val length = rule.customDays.coerceAtLeast(1).toLong()
-            val k = Math.floorDiv(ChronoUnit.DAYS.between(plan.budget.startDate, date), length)
-            val start = plan.budget.startDate.plusDays(k * length)
-            DateRange(start, start.plusDays(length - 1))
-        }
-    }
-
     private fun sameCycle(a: BudgetRule, b: BudgetRule) =
         a.cycle == b.cycle && (a.cycle != Cycle.CUSTOM || a.customDays == b.customDays)
 
@@ -135,7 +136,7 @@ class BudgetEngine(
      */
     private fun cycleFrom(plan: BudgetPlan, from: LocalDate): Pair<DateRange, Rule> {
         var rule = plan.ruleAt(from)
-        val natural = cycleRange(plan, rule.rule, from)
+        val natural = cycleRange(rule.rule, plan.budget.startDate, from, billing)
         var end = natural.end
         for (later in plan.rules) {
             if (later.rule.validFrom <= from || later.rule.validFrom > end) continue
@@ -222,8 +223,6 @@ class BudgetEngine(
             .mapValues { (_, group) -> group.sumOf { perPeriod(it.ruleAt(today).rule, period) } }
 
     companion object {
-        const val PERIODS_IN_YEAR = 12
-
         /** Лимит бюджета в пересчёте на расчётный период. */
         fun perPeriod(rule: BudgetRule, period: DateRange): Long = when (rule.cycle) {
             Cycle.MONTH -> rule.amount
