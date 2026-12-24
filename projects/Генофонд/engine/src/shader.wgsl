@@ -73,7 +73,9 @@ fn hidden(v: Vertex) -> f32 {
 }
 
 fn tucked(v: Vertex) -> vec3f {
-    return v.position - v.normal * hidden(v) * (0.04 + 0.16 * v.cover.z * scene.boots.w);
+    // Под свисшим животом тело закрыто со всех сторон: прячем его глубже.
+    let fold = smoothstep(0.9, 0.3, v.rest.y) * smoothstep(-1.3, -0.8, v.rest.y) * smoothstep(0.3, 0.7, v.rest.z);
+    return v.position - v.normal * hidden(v) * (0.04 + (0.16 * v.cover.z + 0.45 * fold) * scene.boots.w);
 }
 
 @vertex

@@ -126,6 +126,14 @@ def whole_shapes():
                 shapes[f"muscle-{sex}-{age}"] = 0.35 * universal(sex, age, "max", "average") \
                     + 0.65 * universal(sex, age, "max", "max") - average
     neutral = (full["female", "young"] + full["male", "young"]) / 2
+    # У полных MakeHuman кладёт жир сзади слишком высоко, и над ягодицами выходит полка.
+    # Опускаем его: на пояснице меньше, на самих ягодицах больше.
+    here = mh.BASE + neutral
+    lower = np.interp(here[:, 1], [-1.9, -1.0, -0.3, 0.4, 1.1, 2.0, 2.8], [1.0, 1.5, 1.7, 1.2, 0.60, 0.62, 1.0])
+    behind = np.clip((0.50 - here[:, 2]) / 0.45, 0, 1)
+    for name in [n for n in shapes if n.startswith("fat-")]:
+        back = shapes[name][:, 2] < 0
+        shapes[name][back, 2] *= (1 + (lower - 1) * behind)[back]
     for (sex, age), delta in full.items():
         shapes[f"base-{sex}-{age}"] = delta - neutral
     return mh.BASE + neutral, shapes
@@ -181,25 +189,27 @@ class Mesh:
     """Набор точек модели (строки матрицы M) и части с треугольниками."""
 
     def __init__(self, neutral):
-        self.neutral, self.rows, self.parts = neutral, [], []
+        self.neutral, self.rows, self.moves, self.parts = neutral, [], [], []
         self.attr = defaultdict(list)
         self.count = 0
         self.loose = []
 
-    def add(self, name, matrix, tris, **attr):
-        """matrix: строки по точкам части; tris: номера внутри части."""
+    def add(self, name, matrix, tris, follow=None, **attr):
+        """matrix: строки по точкам части; tris: номера внутри части. follow: за какими точками тела
+        часть движется, если не за своими: так свободный подол раздаётся вместе с бёдрами под ним."""
         n = matrix.shape[0]
         self.rows.append(sparse.csr_matrix(matrix))
+        self.moves.append(sparse.csr_matrix(matrix if follow is None else follow))
         if tris is not None:
             self.parts.append((name, np.asarray(tris) + self.count))
         for key in ("offset", "edge", "lips", "lids", "ears", "ao"):
             self.attr[key].append(np.broadcast_to(np.asarray(attr.get(key, float(key == "ao")), float), (n,)))
         self.count += n
 
-    def slip(self, matrix, offset):
+    def slip(self, matrix, offset, follow=None):
         """Второе положение последней добавленной части: куда она сползает под большим животом."""
         self.loose.append([self.count - matrix.shape[0], self.count, matrix.shape[0]])
-        self.add("loose", matrix, None, offset=offset)
+        self.add("loose", matrix, None, follow, offset=offset)
 
     def pick(self, name, tris, **attr):
         """Часть из исходных точек MakeHuman без изменений."""
@@ -409,15 +419,19 @@ def clothes(mesh, N, bodies):
     corners = np.stack([(waistband @ N)[body[:, k]] for k in range(3)], 1)
     stick = lambda points: sparse.vstack([on_surface(p, corners, body, size) for p in points]) @ waistband
     grip = sparse.diags(np.interp(row[used], [1, 2, 3], [1.0, 0.6, 0.0]))     # верх подола прижат поясом
-    held = lambda grip: (sparse.identity(len(used)) - grip) @ smooth[used] + grip @ stick(N[used])
-    mesh.add("shirt", held(grip), local.reshape(-1, 3), offset=0.062 + 0.008 * (row[used] - 1), edge=fall[used])
+    under = stick(N[used])
+    held = lambda grip: (sparse.identity(len(used)) - grip) @ smooth[used] + grip @ under
+    # Точки тела под подолом, сглаженные по самому подолу: иначе он сложился бы между ног.
+    follow = smoothing(hem, np.full(size, 0.6), 8)[used][:, used] @ under
+    mesh.add("shirt", held(grip), local.reshape(-1, 3), follow, offset=0.062 + 0.008 * (row[used] - 1), edge=fall[used])
     # Большой живот сталкивает пояс под себя: спереди он ниже, сзади остаётся на талии.
     # Ткань над поясом тогда прижата к животу снизу.
     front = lambda p: np.clip(0.5 + 0.5 * np.cos(np.arctan2(np.abs(p[:, 0]), p[:, 2] - 0.30)), 0, 1) ** 1.4
     waist_y = float(np.median(N[waist, 1]))
     above = N[used, 1] - (waist_y - 1.30 * front(N[used]))
     tight = np.interp(above, [-1.0, -0.55, 0.0], [0, 0.75, 1]) * np.clip(front(N[used]) * 3, 0, 1)
-    mesh.slip(held(sparse.diags(np.maximum(grip.diagonal(), tight))), 0.062 + 0.008 * (row[used] - 1) * (1 - tight))
+    mesh.slip(held(sparse.diags(np.maximum(grip.diagonal(), tight))), 0.062 + 0.008 * (row[used] - 1) * (1 - tight),
+              sparse.diags(1 - tight) @ follow + sparse.diags(tight) @ under)
 
     # Бельё: короткие штаны и короткая рубаха без рукавов. Лежит прямо на коже.
     side, back = np.abs(N[:, 0]), N[:, 2] < 0.35
@@ -734,10 +748,10 @@ def main():
         for ids in (head, tail):
             row = sparse.csr_matrix((np.full(len(ids), 1 / len(ids)), (np.zeros(len(ids), int), ids)), (1, len(mh.BASE)))
             mesh.add("joint", row, None)
-    M = sparse.vstack(mesh.rows).tocsr()
+    M, moves = sparse.vstack(mesh.rows).tocsr(), sparse.vstack(mesh.moves).tocsr()
     assert np.allclose(M.sum(1), 1), "точка модели должна быть средним точек MakeHuman"
     rest = M @ neutral
-    skin = np.asarray(M @ table)
+    skin = np.asarray(moves @ table)
     # Живот держится за поясницу: иначе у сутулых его верх уходит вниз со спиной и он заостряется.
     order = [b[0] for b in bones]
     belly = fat_places(rest)[:, 0] * 0.85
@@ -783,7 +797,7 @@ def main():
     out.array("seam_points", points, "<u2")
 
     names = sorted(shapes)
-    dense = np.stack([np.rint((M @ shapes[n]) / STEP) for n in names]).astype(np.int64)
+    dense = np.stack([np.rint((moves @ shapes[n]) / STEP) for n in names]).astype(np.int64)
     residual = np.diff(dense, axis=1, prepend=0)        # соседние точки двигаются похоже
     out.head["shapes"] = names
     out.array("shapes", np.clip(residual, -32768, 32767).transpose(0, 2, 1), "<i2")
@@ -792,7 +806,7 @@ def main():
     index, delta, table_rows = [], [], []
     for key in SLIDERS:
         for whole in slider_shapes(neutral, key):
-            d = np.rint((M @ (np.zeros_like(neutral) if whole is None else whole)) / STEP).astype(np.int64)
+            d = np.rint((moves @ (np.zeros_like(neutral) if whole is None else whole)) / STEP).astype(np.int64)
             ids = np.flatnonzero(np.abs(d).max(1) > 0)
             table_rows.append([len(ids)])
             index.append(np.diff(ids, prepend=0))
