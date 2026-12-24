@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Генофонд: редактор персонажа</title>
+<meta name="claude:search" content="Редактор персонажа с трёхмерным человеком в стиле гладкого low poly, похож на создание правителя в Crusader Kings 3. Больше сотни ползунков для лица, тела, волос и кожи, возраст от младенца до глубокого старика, история изменений, сравнение «было и стало», свои гены и код персонажа.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+<style>
+html, body { margin: 0; height: 100%; background: #1c2329; color: #ecf0f2; overflow: hidden; overscroll-behavior: none; font: 16px/1.5 system-ui, sans-serif; }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+#wait { position: fixed; inset: 0; display: grid; place-content: center; gap: 14px; justify-items: center; background: #1c2329; padding: 24px; text-align: center; }
+#wait b { font-size: 26px; font-weight: 600; }
+#bar { width: min(260px, 70vw); height: 6px; border-radius: 3px; background: #3a4650; overflow: hidden; }
+#bar i { display: block; height: 100%; width: 0; background: #f47d5c; transition: width .15s; }
+html[data-app=ready] #wait { display: none; }
+@media (prefers-reduced-motion: reduce) { #bar i { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="genofond"></canvas>
+<div id="wait"><b>Генофонд</b><div id="bar"><i></i></div><span id="say">Загружаю редактор…</span></div>
+<script type="module">
+import init, { state, load } from "./genofond_editor.js";
+const say = text => { document.getElementById("say").textContent = text; };
+const bar = document.querySelector("#bar i");
+
+// Редактор сам отмечает на странице, что запустился или что не смог.
+const ready = new Promise((ok, fail) => new MutationObserver((_, watch) => {
+  const app = document.documentElement.dataset.app;
+  if (!app) return;
+  watch.disconnect();
+  app === "ready" ? ok() : fail(new Error("Браузер не дал доступ к видеокарте. " + app));
+}).observe(document.documentElement, { attributes: true }));
+
+async function start() {
+  const answer = await fetch("./genofond_editor_bg.wasm");
+  if (!answer.ok) throw new Error("файл программы не загрузился: " + answer.status);
+  // Размер известен заранее: сервер не всегда сообщает его сам.
+  const total = @@SIZE@@, parts = [];
+  let got = 0;
+  for (const reader = answer.body.getReader(); ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    bar.style.width = Math.min(100, got / total * 100) + "%";
+  }
+  say("Запускаю…");
+  await new Promise(r => setTimeout(r, 30));
+  await init({ module_or_path: await new Blob(parts).arrayBuffer() });
+}
+
+// Персонажи и гены хранятся в личном хранилище того, кто открыл страницу. Если его нет,
+// остаётся память браузера: её ведёт сам редактор.
+async function remember(reloaded) {
+  const [db, user] = await Promise.all([window.claude?.use?.("db"), window.claude?.use?.("user")]);
+  const id = await user?.id();
+  if (!db || !id) return;
+  const doc = db.doc(`data/users/${id}/editor`);
+  let stored = first, busy = false;
+  const found = await doc.get();
+  if (!found.exists && found.metadata.fromCache) return;              // хранилище не ответило: не затираем
+  if (found.exists && !reloaded) {
+    stored = JSON.stringify(found.data().saved);
+    load(stored);
+  }
+  const timer = setInterval(async () => {
+    const now = state();
+    if (!now || now === stored || busy) return;
+    busy = true;
+    try {
+      await doc.set({ saved: JSON.parse(now) });
+      stored = now;
+    } catch (e) {
+      if (e?.code !== "unavailable") clearInterval(timer);
+    }
+    busy = false;
+  }, 3000);
+}
+
+let first = "";
+try {
+  await start();
+  await ready;
+  first = state();
+  const hot = window.claude?.hot;
+  hot?.snapshot?.(() => ({ saved: state() }));
+  let reloaded = false;
+  const back = data => { if (data?.saved) { reloaded = true; load(data.saved); } };
+  hot?.ready ? await Promise.race([hot.ready(back), new Promise(r => setTimeout(r, 1500))]) : back(hot?.data);
+  remember(reloaded).catch(e => console.warn("хранилище недоступно", e));
+} catch (e) {
+  say("Не получилось запустить редактор. " + (e && e.message || e));
+}
+</script>
+</body>
+</html>

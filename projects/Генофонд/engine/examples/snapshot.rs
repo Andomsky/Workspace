@@ -23,12 +23,14 @@ struct Shot {
     yaw: f32,
     pitch: f32,
     zoom: f32,
+    /// На сколько сантиметров поднять взгляд камеры.
+    lift: f32,
     closed: f32,
 }
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, closed: 0.0 }
+        Shot { person: Person::default(), view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0 }
     }
 }
 
@@ -49,6 +51,7 @@ fn main() {
         camera.yaw = shot.yaw.to_radians();
         camera.pitch = shot.pitch.to_radians();
         camera.distance /= shot.zoom;
+        camera.target.y += shot.lift * 0.1;
         let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion::default(), eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default() };
         let big = read(&device, &queue, renderer.draw(&frame));
         let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);

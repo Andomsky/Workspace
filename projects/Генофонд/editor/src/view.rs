@@ -1,0 +1,198 @@
+//! Сцена с персонажем: камера, жесты, взгляд и моргание.
+
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, TextureId, Ui, pos2, vec2};
+use eframe::egui_wgpu::RenderState;
+use eframe::wgpu;
+use genofond_core::{Person, random::Random};
+use genofond_engine::{Backdrop, Camera, Eyes, Frame, Framing, Model, Motion, Renderer};
+use std::sync::Arc;
+
+/// Один кадр: движок и текстура, в которую он рисует.
+struct Screen {
+    renderer: Renderer,
+    texture: Option<(TextureId, (u32, u32))>,
+}
+
+impl Screen {
+    fn paint(&mut self, ui: &Ui, state: &RenderState, rect: Rect, person: &Person, frame: &Frame) {
+        self.renderer.set_person(person);
+        let view = self.renderer.draw(frame).create_view(&Default::default());
+        let id = match self.texture {
+            Some((id, size)) if size == frame.size => id,
+            Some((id, _)) => {
+                state.renderer.write().update_egui_texture_from_wgpu_texture(&state.device, &view, wgpu::FilterMode::Linear, id);
+                id
+            }
+            None => state.renderer.write().register_native_texture(&state.device, &view, wgpu::FilterMode::Linear),
+        };
+        self.texture = Some((id, frame.size));
+        ui.painter().image(id, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+}
+
+pub struct View {
+    now: Screen,
+    /// Второй экран нужен только для сравнения.
+    before: Option<Screen>,
+    camera: Camera,
+    goal: Camera,
+    framing: Framing,
+    /// Персонаж дышит, моргает и следит за камерой.
+    pub alive: bool,
+    blink_at: f64,
+    random: Random,
+    started: bool,
+}
+
+impl View {
+    pub fn new(state: &RenderState) -> View {
+        let renderer = Renderer::new(&state.device, &state.queue, Arc::new(Model::load()));
+        let camera = renderer.camera(Framing::Face, 1.0);
+        View {
+            now: Screen { renderer, texture: None },
+            before: None,
+            camera, goal: camera, framing: Framing::Face, alive: true, blink_at: 2.0, random: Random::new(1), started: false,
+        }
+    }
+
+    pub fn model(&self) -> &Arc<Model> {
+        self.now.renderer.model()
+    }
+
+    pub fn weight_kg(&self) -> f32 {
+        self.now.renderer.shape().weight_kg
+    }
+
+    pub fn framing(&self) -> Framing {
+        self.framing
+    }
+
+    /// Пересчитывает форму до показа, чтобы числа рядом были свежими.
+    pub fn prepare(&mut self, person: &Person) {
+        self.now.renderer.set_person(person);
+    }
+
+    /// Плавно переводит камеру на лицо, бюст или весь рост. Поворот остаётся прежним.
+    pub fn look_at(&mut self, framing: Framing) {
+        self.framing = framing;
+        self.started = false;
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, state: &RenderState, rect: Rect, person: &Person, before: Option<&Person>) {
+        let halves = if before.is_some() { 2.0 } else { 1.0 };
+        let aspect = (rect.width() / halves) / rect.height().max(1.0);
+        self.now.renderer.set_person(person);
+        if !self.started {
+            let turn = (self.goal.yaw, self.goal.pitch);
+            self.goal = self.now.renderer.camera(self.framing, aspect);
+            if self.framing == Framing::Body {
+                // Под ногами оставляем место для кнопок и подписи.
+                self.goal.distance *= 1.06;
+                self.goal.target.y *= 0.95;
+            }
+            (self.goal.yaw, self.goal.pitch) = turn;
+            self.started = true;
+        }
+        self.gestures(ui, rect);
+
+        let (time, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.1)));
+        let t = 1.0 - (-dt * 9.0).exp();
+        let mix = |a: f32, b: f32| if (b - a).abs() < 1e-3 { b } else { a + (b - a) * t };
+        let moving = self.camera != self.goal;
+        self.camera = Camera {
+            yaw: mix(self.camera.yaw, self.goal.yaw),
+            pitch: mix(self.camera.pitch, self.goal.pitch),
+            distance: mix(self.camera.distance, self.goal.distance),
+            target: [0, 1, 2].map(|k| mix(self.camera.target[k], self.goal.target[k])).into(),
+        };
+
+        let (motion, eyes) = self.life(time);
+        // На телефоне полная плотность точек не видна, а батарею ест.
+        let density = ui.ctx().pixels_per_point().min(2.0);
+        let size = ((rect.width() / halves * density) as u32, (rect.height() * density) as u32);
+        // Сбоку голова занимает место позади лица: смотрим на её середину, а не на лицо.
+        let mut camera = self.camera;
+        if self.framing != Framing::Body {
+            camera.target.z -= 0.32 * self.now.renderer.shape().head_scale * self.camera.yaw.sin().powi(2);
+        }
+        let mut frame = Frame { size, camera, motion, eyes, backdrop: Backdrop::default() };
+        match before {
+            Some(old) => {
+                let (left, right) = rect.split_left_right_at_fraction(0.5);
+                let model = self.model().clone();
+                let screen = self.before.get_or_insert_with(|| Screen { renderer: Renderer::new(&state.device, &state.queue, model), texture: None });
+                self.now.paint(ui, state, right, person, &frame);
+                // Лица сравниваем на одной высоте, а в полный рост разница видна как есть.
+                if self.framing != Framing::Body {
+                    screen.renderer.set_person(old);
+                    frame.camera.target += screen.renderer.camera(self.framing, aspect).target - self.now.renderer.camera(self.framing, aspect).target;
+                }
+                screen.paint(ui, state, left, old, &frame);
+            }
+            None => self.now.paint(ui, state, rect, person, &frame),
+        }
+        if self.alive {
+            ui.ctx().request_repaint_after_secs(1.0 / 30.0);
+        }
+        if moving {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn gestures(&mut self, ui: &mut Ui, rect: Rect) {
+        let r = ui.interact(rect, ui.scope_id().with("scene"), Sense::click_and_drag());
+        let touch = ui.input(|i| i.multi_touch());
+        let shift = |delta: egui::Vec2, camera: &mut Camera| camera.target.y += delta.y * camera.distance * 0.0011;
+        if let Some(touch) = touch.filter(|t| rect.contains(t.center_pos)) {
+            self.zoom(1.0 / touch.zoom_delta);
+            shift(touch.translation_delta, &mut self.goal);
+        } else if r.dragged_by(egui::PointerButton::Primary) {
+            self.goal.yaw -= r.drag_delta().x * 0.009;
+            self.goal.pitch = (self.goal.pitch + r.drag_delta().y * 0.006).clamp(-0.7, 1.0);
+        } else if r.dragged() {
+            shift(r.drag_delta(), &mut self.goal);
+        }
+        if r.hovered() && touch.is_none() {
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+            self.zoom((-scroll * 0.0022).exp() / pinch);
+        }
+        if r.double_clicked() {
+            self.goal.yaw = 0.0;
+            self.goal.pitch = 0.0;
+            self.started = false;
+        }
+        // Лишние обороты не копим: иначе камера раскручивалась бы обратно.
+        let turns = (self.goal.yaw / std::f32::consts::TAU).round() * std::f32::consts::TAU;
+        self.goal.yaw -= turns;
+        self.camera.yaw -= turns;
+    }
+
+    fn zoom(&mut self, k: f32) {
+        let size = self.now.renderer.shape().head_scale;
+        self.goal.distance = (self.goal.distance * k).clamp(3.2 * size, 75.0);
+    }
+
+    fn life(&mut self, time: f64) -> (Motion, Eyes) {
+        if !self.alive {
+            return Default::default();
+        }
+        const BLINK: f64 = 0.17;
+        if time > self.blink_at + BLINK {
+            self.blink_at = time + self.random.range(1.8, 5.5) as f64;
+        }
+        let closed = if time > self.blink_at { ((time - self.blink_at) / BLINK * std::f64::consts::PI).sin() as f32 } else { 0.0 };
+        // Глаза следят за камерой, голова чуть поворачивается следом. Сбоку взгляд отпускает.
+        let near = |a: f32, limit: f32| a.clamp(-limit, limit) * (1.0 - ((a.abs() - 1.1) / 0.6).clamp(0.0, 1.0));
+        let head = [near(self.camera.yaw, 0.12), near(self.camera.pitch, 0.06)];
+        let gaze = [near(self.camera.yaw, 0.55) - head[0], near(self.camera.pitch, 0.30) - head[1]];
+        (Motion { time: time as f32, head, stoop: 0.0 }, Eyes { gaze, closed })
+    }
+}
+
+/// Подпись поверх сцены: светлый текст на полупрозрачной подложке.
+pub fn caption(ui: &Ui, at: Pos2, align: egui::Align2, text: &str) {
+    let galley = ui.painter().layout_no_wrap(text.into(), crate::theme::text(13.5), crate::theme::INK);
+    let rect = align.anchor_size(at, galley.size() + vec2(18.0, 10.0));
+    ui.painter().rect_filled(rect, 12.0, crate::theme::PANEL.gamma_multiply(0.80));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, crate::theme::INK);
+}

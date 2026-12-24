@@ -23,7 +23,8 @@ def unit(v):
 class Head:
     """Поверхность головы и плеч: ближайшая точка, нормаль, высота над кожей."""
 
-    def __init__(self, points, normals, faces):
+    def __init__(self, points, normals, faces, ears=None):
+        self.ears = None if ears is None else cKDTree(ears)      # точки ушей, которые волосы обходят
         a, b, c = (points[faces[:, k]] for k in range(3))
         na, nb, nc = (normals[faces[:, k]] for k in range(3))
         self.points = np.vstack([points, (a + b + c) / 3, (a + b) / 2, (b + c) / 2, (c + a) / 2])
@@ -86,6 +87,7 @@ class Style:
     triangles: int = 3000
     seed: int = 1
     face: bool = True                                   # отводить пряди от лица
+    ears: bool = False                                  # волосы закрывают уши
     clumps: tuple = None                                # (число, радиус, высота) шариков-кудрей
     tags: dict = field(default_factory=dict)
 
@@ -207,7 +209,22 @@ def field_of(lines, style, head, scalp, rng):
         axis = s1 - s0
         t = np.clip(((p - s0) @ axis) / (axis @ axis), 0, 1)
         merge(box, np.linalg.norm(p - s0 - t[..., None] * axis, axis=-1) - (r0 + (r1 - r0) * t))
+    if head.ears is not None:                           # вокруг открытого уха волос нет
+        ears = head.ears.data
+        for side in (-1, 1):
+            part = ears[ears[:, 0] * side > 0]
+            box, p = around(part.min(0) - 0.15, part.max(0) + 0.15)
+            gap, _ = head.ears.query(p.reshape(-1, 3))
+            # Снаружи от уха пусто, даже если прядь висит над ним.
+            out = (np.abs(p[..., 0]) - np.abs(part[:, 0]).min()).reshape(-1)
+            free = np.maximum(0.055 - gap, np.minimum(0.055 - tree_yz(part, p.reshape(-1, 3)), out - 0.08))
+            grid[box] = np.maximum(grid[box], free.reshape(p.shape[:-1]))
     return grid, low, axes
+
+
+def tree_yz(points, p):
+    """Расстояние до точек, если смотреть сбоку."""
+    return cKDTree(points[:, 1:]).query(p[:, 1:])[0]
 
 
 def build(style, head, scalp_points, scalp_normals):
@@ -356,19 +373,19 @@ def styles():
                  cap=0.085, blend=0.035, triangles=2600)),
         "side": ("Набок", Style(region=trimmed, flow=parted(0.30, 1.0, 0.05), end=face_free(7.55, 7.34, 6.9), length=0.95, count=120, radius=0.125, lift=0.12, cap=0.075, seed=3, triangles=2600)),
         "back": ("Зачёс назад", Style(region=trimmed, flow=slick, end=6.85, length=1.7, count=110, radius=0.10, lift=0.085, cap=0.06, gravity=0.45, seed=4, triangles=2600)),
-        "fringe": ("С чёлкой", Style(flow=away, end=face_free(7.05, 7.05, 6.75), front=7.68, length=1.6, count=150, radius=0.105, lift=0.085, cap=0.07, face=False, gravity=0.95, seed=5, triangles=2800)),
-        "bob": ("Каре", Style(flow=parted(0.16), end=6.30, count=160, radius=0.125, lift=0.10, cap=0.07, seed=6, gravity=0.95, triangles=3200)),
-        "wavy": ("Волнистые", Style(flow=parted(-0.18), end=5.55, count=150, radius=0.13, lift=0.12, cap=0.08, seed=7, gravity=0.95, wave=(0.075, 0.62), triangles=3600)),
-        "long": ("Длинные", Style(flow=parted(0.0), end=lambda r: np.where(r[:, 2] > 0.6, 4.9, 4.35), count=160, radius=0.125, lift=0.10, cap=0.07, seed=8, gravity=1.0, triangles=3800)),
+        "fringe": ("С чёлкой", Style(ears=True, flow=away, end=face_free(7.05, 7.05, 6.75), front=7.68, length=1.6, count=150, radius=0.105, lift=0.085, cap=0.07, face=False, gravity=0.95, seed=5, triangles=2800)),
+        "bob": ("Каре", Style(ears=True, flow=parted(0.16), end=6.30, count=160, radius=0.125, lift=0.10, cap=0.07, seed=6, gravity=0.95, triangles=3200)),
+        "wavy": ("Волнистые", Style(ears=True, flow=parted(-0.18), end=5.55, count=150, radius=0.13, lift=0.12, cap=0.08, seed=7, gravity=0.95, wave=(0.075, 0.62), triangles=3600)),
+        "long": ("Длинные", Style(ears=True, flow=parted(0.0), end=lambda r: np.where(r[:, 2] > 0.6, 4.9, 4.35), count=160, radius=0.125, lift=0.10, cap=0.07, seed=8, gravity=1.0, triangles=3800)),
         "ponytail": ("Хвост", Style(gather=top, count=95, radius=0.085, lift=0.06, cap=0.06, face=False, seed=9, triangles=3000,
                      extra=lambda rng: tail(top, [top + [0, 0.10, -0.24], top + [0, -0.45, -0.46], top + [0, -1.30, -0.40], top + [0, -2.05, -0.26]], 0.12, 9, 0.15, rng))),
         "bun": ("Пучок", Style(gather=mid, count=95, radius=0.085, lift=0.06, cap=0.06, face=False, seed=10, triangles=3000,
                 extra=lambda rng: bun(mid + [0, 0.10, -0.20], 0.23, rng))),
         "braid": ("Коса", Style(gather=low, count=95, radius=0.085, lift=0.06, cap=0.06, face=False, seed=11, triangles=3400,
                   extra=lambda rng: braid(low + [0, -0.05, -0.02], np.array([0.0, 4.55, -0.76]), 0.115, rng))),
-        "curly": ("Кудри", Style(count=0, cap=0.14, noise=0.03, clumps=(300, 0.125, 0.15), blend=0.045, seed=12, triangles=3800)),
-        "afro": ("Афро", Style(count=0, cap=0.52, fade=0.75, noise=0.03, blend=0.05, seed=13, triangles=3200)),
-        "locs": ("Дреды", Style(flow=parted(0.0, 1.0, 0.5), end=6.05, count=105, radius=0.060, lift=0.085, cap=0.045, gravity=0.95, blend=0.014, seed=14, wave=(0.03, 0.9), triangles=4200)),
+        "curly": ("Кудри", Style(ears=True, count=0, cap=0.14, noise=0.03, clumps=(300, 0.125, 0.15), blend=0.045, seed=12, triangles=3800)),
+        "afro": ("Афро", Style(ears=True, count=0, cap=0.52, fade=0.75, noise=0.03, blend=0.05, seed=13, triangles=3200)),
+        "locs": ("Дреды", Style(ears=True, flow=parted(0.0, 1.0, 0.5), end=6.05, count=105, radius=0.060, lift=0.085, cap=0.045, gravity=0.95, blend=0.014, seed=14, wave=(0.03, 0.9), triangles=4200)),
     }
 
 
@@ -388,7 +405,9 @@ def beards():
     }
 
 
-def build_named(job, head, points, normals):
+def build_named(job, heads, points, normals):
     """Одна причёска по имени: так их можно лепить параллельно."""
     kind, key = job
-    return build((styles() if kind == "hair" else beards())[key][1], head, points, normals)
+    style = (styles() if kind == "hair" else beards())[key][1]
+    covered = style.ears or kind == "beard"
+    return dict(build(style, heads[covered], points, normals), ears_covered=covered)

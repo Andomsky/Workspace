@@ -119,8 +119,11 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
     let sun = Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.1, 60.0)
         * Mat4::look_at_rh(centre + SUN.normalize() * 30.0, centre, Vec3::Y);
 
-    let lips = skin * Vec3::new(0.86, 0.46, 0.45) + Vec3::new(0.035, 0.0, 0.004);
+    let lips = skin * Vec3::new(0.85, 0.42, 0.46) + Vec3::new(0.035, 0.0, 0.008);
     let brows = (0.013 + 0.040 * part(Slider::BrowThickness)) * (0.90 + 0.18 * male) * (1.0 - 0.30 * child);
+    // При 0 брови прямые, при 100 крутая дуга.
+    let curve = p.signed(Slider::BrowCurve);
+    let curve = if curve < 0.0 { 0.042 * curve } else { 0.080 * curve };
     let gaze = Vec3::new(eyes.gaze[0].sin(), eyes.gaze[1].sin(), 1.0).normalize();
     let [shirt, trousers, boots] = p.clothes.map(linear);
     Scene {
@@ -128,14 +131,14 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         sun_proj: sun,
         eye: with(camera.eye(), time),
         skin: with(skin, (0.15 + 0.95 * part(Slider::Blush)) * (1.0 + 0.25 * child)),
-        lips: with(lips, 0.25 + 0.75 * part(Slider::LipColor)),
+        lips: with(lips, (0.25 + 0.75 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
         hair: with(hair, eyes.closed),
         iris: with(iris_color(p), shape.head_scale),
         shirt: with(shirt, 0.0),
         trousers: with(trousers, 0.0),
         boots: with(boots, 0.0),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), 0.0),
-        brow: [brows, 0.085 * p.signed(Slider::BrowCurve), 0.09 * p.signed(Slider::BrowAngle), 1.0 + 0.18 * p.signed(Slider::BrowLength)],
+        brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle), 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [
             0.045 + 0.045 * p.signed(Slider::BrowSpacing),
             if p.hairstyle == "bald" { 0.0 } else { 0.55 + 0.45 * part(Slider::HairVolume) },

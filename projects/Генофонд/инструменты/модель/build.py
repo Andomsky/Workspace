@@ -9,8 +9,11 @@
 одежду и на суставы скелета.
 """
 import ctypes
+import hashlib
 import json
+import pickle
 import struct
+import sys
 from collections import Counter, defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
@@ -25,7 +28,7 @@ from scipy.spatial import cKDTree
 import hair
 import makehuman as mh
 import wrinkles
-from sliders import SAG, SLIDERS, STYLE, WITHER, sides
+from sliders import BUMPS, SKULL, SLIDERS, STYLE, sides
 
 OUT = Path(__file__).resolve().parents[2] / "данные" / "человек.bin"
 SEXES, AGES, TYPES = ("female", "male"), ("baby", "child", "young", "old"), ("african", "asian", "caucasian")
@@ -57,6 +60,12 @@ def dents(neutral, spec):
             total += np.exp(-(d ** 2).sum(1))[:, None] * np.array(shift) * mirror
     total[np.abs(neutral[:, 0]) > 1.75] = 0                # руки не трогаем
     return total
+
+
+def slider_shapes(neutral, key):
+    """Смещения всех точек на концах ползунка: при 0 и при 100. None, если с этой стороны ничего нет."""
+    for spec, bumps in zip(SLIDERS[key], BUMPS.get(key, ([], []))):
+        yield combine(spec) + dents(neutral, bumps) if spec or bumps else None
 
 
 # --- Формы целиком: пол, возраст, тип внешности, полнота, мускулы -----------------------
@@ -106,8 +115,9 @@ def whole_shapes():
             kinds = {k: mh.target(f"macrodetails/{k}-{sex}-{age}") for k in TYPES}
             middle = sum(kinds.values()) / 3
             softness = {"baby": 0.5, "child": 0.8, "young": 1.0, "old": 0.7}[age]
+            grown = {"baby": 0.0, "child": 0.15, "young": 1.0, "old": 1.0}[age]        # черепа расходятся при взрослении
             narrow = 0.45 * mh.target("torso/measure-shoulder-dist-decr") if sex == "female" and age != "baby" else 0
-            full[sex, age] = average + middle + softness * style + narrow
+            full[sex, age] = average + middle + softness * style + narrow + grown * combine(SKULL[sex])
             for kind in TYPES[:2]:                      # третий тип: минус сумма первых двух
                 shapes[f"{kind}-{sex}-{age}"] = kinds[kind] - middle
             shapes[f"thin-{sex}-{age}"] = universal(sex, age, "min", "min") - average
@@ -381,6 +391,23 @@ def eyelashes(neutral, rest, skin):
     return [np.vstack(x) for x in (base, out, near, pull, faces)]
 
 
+def cached(name, sources, make):
+    """Волосы лепятся дольше всего. Если голова и причёски не менялись, берём готовое из .cache."""
+    key = hashlib.sha256(b"".join(hashlib.sha256(s).digest() for s in sources)).hexdigest()[:16]
+    path = Path(__file__).parent / ".cache" / f"{name}-{key}.pickle"
+    if not path.exists():
+        for old in path.parent.glob(f"{name}-*.pickle"):
+            old.unlink()
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(pickle.dumps(make()))
+    return pickle.loads(path.read_bytes())
+
+
+def sculpt(jobs, one):
+    with ProcessPoolExecutor() as pool:
+        return list(pool.map(one, jobs))
+
+
 def hairstyles(mesh, neutral, rest, bones):
     """Лепит причёски и бороды и привязывает каждую их точку к коже и плечам."""
     part = lambda name: np.vstack([t for n, t in mesh.parts if n == name])
@@ -391,26 +418,32 @@ def hairstyles(mesh, neutral, rest, bones):
     for k in range(3):
         np.add.at(normals, faces[:, k], face)
     normals = hair.unit(normals)
-    used, local = np.unique(faces, return_inverse=True)
-    head = hair.Head(rest[used], normals[used], local.reshape(-1, 3))
+    # Для открытых ушей голова нужна без них: иначе волосы обтянут и ухо.
+    ear = np.concatenate(mesh.attr["ears"]) > 0.30
+    heads = {}
+    for covered in (True, False):
+        part = faces if covered else faces[~ear[faces].any(1)]
+        used, local = np.unique(part, return_inverse=True)
+        heads[covered] = hair.Head(rest[used], normals[used], local.reshape(-1, 3), None if covered else rest[ear])
+        heads[covered].used, heads[covered].near = used, cKDTree(rest[used])
     roots = np.vstack([rest[np.unique(skin)], rest[skin].mean(1)])
     root_normals = np.vstack([normals[np.unique(skin)], hair.unit(normals[skin].sum(1))])
-    near = cKDTree(rest[used])
     order = [b[0] for b in bones]
     names, columns, start = [], defaultdict(list), [0, 0]
     jobs = [("hair", key) for key in hair.styles()] + [("beard", key) for key in hair.beards()]
-    with ProcessPoolExecutor() as pool:
-        made = list(pool.map(partial(hair.build_named, head=head, points=roots, normals=root_normals), jobs))
+    made = cached("hair", [Path(hair.__file__).read_bytes(), rest[faces].tobytes(), ear.tobytes()],
+                  lambda: sculpt(jobs, partial(hair.build_named, heads=heads, points=roots, normals=root_normals)))
     for (kind, key), h in zip(jobs, made):
         v, f = h["points"], h["triangles"]
-        d, i = near.query(v, k=4)
+        head = heads[h["ears_covered"]]
+        d, i = head.near.query(v, k=4)
         weight = 1 / (d + 0.02) ** 2
         weight /= weight.sum(1, keepdims=True)
         q, _, _ = head.nearest(v)
         hold = np.clip((v[:, 1] - 5.5) / 1.1, 0, 1)           # ниже шеи волосы держатся за спину
         columns["hair_rest"].append(v)
         columns["hair_triangles"].append(f)
-        columns["hair_near"].append(used[i])
+        columns["hair_near"].append(head.used[i])
         columns["hair_pull"].append(np.hstack([weight, np.clip(1.15 - d[:, :1] / 0.9, 0, 1)]) * 255)
         columns["hair_out"].append(hair.unit(v - q) * np.minimum(np.linalg.norm(v - q, axis=1), 0.35)[:, None])
         columns["hair_tangent"].append(h["tangent"] * 127)
@@ -447,7 +480,8 @@ class Writer:
         head = json.dumps(self.head, ensure_ascii=False, separators=(",", ":")).encode()
         raw = struct.pack("<4sII", b"GNFD", 1, len(head)) + head + b"".join(self.blobs)
         path.parent.mkdir(exist_ok=True)
-        path.write_bytes(brotli.compress(raw, quality=11, lgwin=24))
+        # --fast для проб: файл больше, зато сразу. В репозиторий кладём без него.
+        path.write_bytes(brotli.compress(raw, quality=4 if "--fast" in sys.argv else 11, lgwin=24))
         return len(raw), path.stat().st_size
 
 
@@ -504,11 +538,9 @@ def main():
     assert np.abs(residual).max() < 32768
 
     index, delta, table_rows = [], [], []
-    for key, (low, high) in SLIDERS.items():
-        for spec in (low, high):
-            bumps = {"skin_aging": WITHER, "age_sag": SAG}.get(key) if spec else None
-            whole = combine(spec) + (dents(neutral, bumps) if bumps else 0)
-            d = np.rint((M @ whole) / STEP).astype(np.int64)
+    for key in SLIDERS:
+        for whole in slider_shapes(neutral, key):
+            d = np.rint((M @ (np.zeros_like(neutral) if whole is None else whole)) / STEP).astype(np.int64)
             ids = np.flatnonzero(np.abs(d).max(1) > 0)
             table_rows.append([len(ids)])
             index.append(np.diff(ids, prepend=0))

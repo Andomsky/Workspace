@@ -22,9 +22,8 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     let sway = (motion.time * 0.6).sin();
     let mut turn = vec![Quat::IDENTITY; model.bones.len()];
     let mut place = vec![Vec3::ZERO; model.bones.len()];
-    // Насколько таз шире обычного: полным людям руки мешает прижать к бокам живот.
-    let hip = joint(model.bone_index("thigh_l")).0.x / shape.head_scale;
-    let wide = ((side(model, shape) / shape.head_scale - hip) / 1.1).clamp(0.7, 2.2);
+    let sides = Sides::new(model, shape);
+    let mut open = 0.0;
 
     for (i, bone) in model.bones.iter().enumerate() {
         let (start, end) = joint(i);
@@ -34,8 +33,13 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
         let left = if name.ends_with("_r") { -1.0 } else { 1.0 };
         let toward = |x: f32, y: f32, z: f32| Quat::from_rotation_arc(direction, Vec3::new(x * left, y, z).normalize());
         turn[i] = match &name[..name.len().saturating_sub(2)] {
-            "upperar" | "upperarm" => toward(0.17 * wide + breath * 0.004, -1.0, -0.04),
-            "lowerarm" => toward(0.10 * wide - 0.05, -1.0, 0.24 + 0.22 * motion.stoop),
+            "upperar" | "upperarm" => {
+                let p = bone.parent.expect("плечо держится за ключицу");
+                let shoulder = place[p] + turn[p] * (start - joint(p).0);
+                open = sides.arm(Vec3::new(shoulder.x * left, start.y, 0.0));
+                toward(open + breath * 0.004, -1.0, -0.04)
+            }
+            "lowerarm" => toward(open * 0.85 - 0.035, -1.0, 0.24 + 0.22 * motion.stoop),
             "hand" => parent * Quat::from_rotation_z(-0.06 * left),
             "thigh" => toward(0.040 + 0.02 * motion.stoop, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop),
             "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop),
@@ -81,15 +85,26 @@ fn is_finger(name: &str) -> bool {
     ["thumb", "index", "middle", "ring", "pinky"].iter().any(|f| name.starts_with(f))
 }
 
-/// Полуширина тела на уровне пояса и бёдер.
-fn side(model: &Model, shape: &Shape) -> f32 {
-    let shirt = model.part("shirt");
-    let knee = shape.points[model.joints + 2 * model.bone_index("calf_l")].y;
-    let elbow = shape.points[model.joints + 2 * model.bone_index("lowerarm_l")].x;
-    model.triangles[shirt.start as usize..shirt.end as usize]
-        .iter()
-        .map(|i| shape.points[*i as usize])
-        .filter(|p| p.y > knee && p.x < elbow * 0.75 && p.y < shape.points[model.joints + 2 * model.bone_index("spine_02")].y)
-        .map(|p| p.x)
-        .fold(0.0, f32::max)
+/// Бока под опущенными руками: живот, таз и подол туники.
+struct Sides {
+    /// Высота и полуширина точек одежды от колен до локтей.
+    points: Vec<(f32, f32)>,
+    /// Половина толщины предплечья и кисти.
+    arm: f32,
+}
+
+impl Sides {
+    fn new(model: &Model, shape: &Shape) -> Sides {
+        let at = |name: &str| shape.points[model.joints + 2 * model.bone_index(name)];
+        let shirt = model.part("shirt");
+        let (knee, elbow, belly) = (at("calf_l").y, at("lowerarm_l").x, at("spine_02").y);
+        let points = model.triangles[shirt.start as usize..shirt.end as usize].iter().map(|i| shape.points[*i as usize])
+            .filter(|p| p.y > knee && p.y < belly && p.x > 0.0 && p.x < elbow * 0.75).map(|p| (p.y, p.x)).collect();
+        Sides { points, arm: 0.36 * shape.head_scale }
+    }
+
+    /// На сколько отвести руку от тела, чтобы она прошла мимо боков: тангенс угла.
+    fn arm(&self, shoulder: Vec3) -> f32 {
+        self.points.iter().map(|(y, x)| (x + self.arm - shoulder.x) / (shoulder.y - y).max(0.1)).fold(0.10, f32::max).min(0.55)
+    }
 }

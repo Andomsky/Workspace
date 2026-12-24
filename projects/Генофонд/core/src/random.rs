@@ -1,7 +1,7 @@
 //! Случайные числа и случайный человек. Одинаковое зерно даёт одинаковый результат
 //! на любом устройстве.
 
-use crate::person::{BEARDS, HAIRSTYLES, Person, Sex};
+use crate::person::{BEARDS, DYES, HAIRSTYLES, Person, Sex};
 use crate::sliders::{Group, Role, Slider};
 
 pub struct Random(u64);
@@ -72,11 +72,8 @@ impl Random {
         if sex == Sex::Male && self.range(0.0, 1.0) < 0.55 {
             p.beard = self.pick(&BEARDS[1..]).0.into();
         }
-        for (cloth, base) in p.clothes.iter_mut().zip([[96, 88, 82], [84, 76, 70], [70, 52, 42]]) {
-            for (c, b) in cloth.iter_mut().zip(base) {
-                *c = self.bell(b as f32, 26.0).clamp(28.0, 190.0) as u8;
-            }
-        }
+        // Туника любого цвета, штаны неяркие, сапоги кожаные.
+        p.clothes = [&DYES[..], &DYES[5..], &DYES[6..9]].map(|dyes| *self.pick(dyes));
         p
     }
 

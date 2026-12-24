@@ -200,7 +200,7 @@ fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
             points[*i as usize] += *d * k * (1.0 + lean * (model.rest[*i as usize].x / 0.22).tanh());
         }
     }
-    // Ухо держит хрящ: оно не тянется, а опускается целиком вместе с кожей, на которой висит.
+    // Ухо держит хрящ, а слуховой проход закреплён в черепе: ухо чуть опускается целиком и почти не тянется.
     for side in [-1.0, 1.0] {
         let ear = |i: usize| if model.rest[i].x * side > 0.0 { model.masks[i][2] as f32 / 255.0 } else { 0.0 };
         let root = |i: &usize| (0.10..0.45).contains(&ear(*i));
@@ -210,7 +210,7 @@ fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
             let hold = ((ear(i) - 0.15) / 0.35).clamp(0.0, 1.0);
             if hold > 0.0 {
                 let own = points[i] - young[i];
-                points[i] = young[i] + own.lerp(shift + own * 0.15, hold);
+                points[i] = young[i] + own.lerp(shift * 0.25 + own * 0.35, hold);
             }
         }
     }
