@@ -23,6 +23,16 @@ struct Head {
     body: Vec<(f32, Vec<f32>)>,
     hair: Vec<(String, String, usize, usize, usize, usize)>,
     hair_bones: [u8; 2],
+    wrinkle_map: [f32; 3],
+}
+
+/// Развёртка головы с глубиной морщин: крупные борозды и сетка трещин.
+pub struct Wrinkles {
+    pub size: (u32, u32),
+    /// Два слоя через один байт.
+    pub pixels: Vec<[u8; 2]>,
+    /// Полуширина развёртки и её границы по высоте нейтрального лица.
+    pub span: [f32; 3],
 }
 
 /// Точка причёски: где она у нейтрального человека и за какие точки тела держится.
@@ -72,6 +82,7 @@ pub struct Model {
     /// Смещения ползунка ниже и выше середины. Пусто, если форма от него не зависит.
     pub sliders: Vec<[Morph; 2]>,
     pub blink: Vec<Vec3>,
+    pub wrinkles: Wrinkles,
     pub figure: HashMap<String, Vec<f32>>,
     /// По полу и возрасту: собственный рост формы и объём тела в литрах.
     pub body: Vec<(f32, Vec<f32>)>,
@@ -210,6 +221,15 @@ impl Model {
             shapes,
             sliders,
             blink: (0..count).map(|i| Vec3::new(blink[i] as f32, blink[count + i] as f32, blink[2 * count + i] as f32) * step).collect(),
+            wrinkles: {
+                let shape = &r.head.arrays["wrinkles"].1;
+                let (coarse, fine) = r.bytes("wrinkles").split_at(shape[1] * shape[2]);
+                Wrinkles {
+                    size: (shape[2] as u32, shape[1] as u32),
+                    pixels: coarse.iter().zip(fine).map(|(a, b)| [*a, *b]).collect(),
+                    span: r.head.wrinkle_map,
+                }
+            },
             figure: r.head.figure.clone(),
             body: r.head.body.clone(),
         }
@@ -228,6 +248,18 @@ impl Model {
 mod tests {
     use super::*;
     use genofond_core::person::{BEARDS, HAIRSTYLES};
+
+    #[test]
+    fn mesh_has_no_torn_triangles() {
+        let m = Model::load();
+        for (name, range) in &m.parts {
+            for t in m.triangles[range.start as usize..range.end as usize].chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.rest[i as usize]);
+                let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
+                assert!(longest < 0.9, "{name}: ребро {longest} у точки {a}");
+            }
+        }
+    }
 
     #[test]
     fn hairstyles_match_the_catalogue() {

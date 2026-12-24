@@ -130,22 +130,21 @@ SLIDERS = {
         ("forehead/forehead-temple-decr", 1.2), ("eyes/@-eye-push1-in", 1.3),
         ("mouth/mouth-trans-backward", 0.7), ("mouth/mouth-upperlip-height-decr", 0.7), ("mouth/mouth-lowerlip-height-decr", 0.7),
         ("mouth/mouth-upperlip-volume-decr", 0.6), ("mouth/mouth-lowerlip-volume-decr", 0.6),
-        ("chin/chin-prominent-incr", 0.40), ("nose/nose-scale-vert-incr", 0.30), ("nose/nose-point-down", 0.20),
-        ("nose/nose-nostrils-width-incr", 0.35), ("nose/nose-hump-incr", 0.25),
-        ("ears/@-ear-scale-incr", 0.40), ("ears/@-ear-lobe-incr", 0.45), ("neck/neck-scale-horiz-decr", 0.45),
+        ("chin/chin-prominent-incr", 0.40), ("nose/nose-scale-vert-incr", 0.10), ("nose/nose-point-down", 0.07),
+        ("nose/nose-nostrils-width-incr", 0.20),
+        ("ears/@-ear-scale-incr", 0.10), ("neck/neck-scale-horiz-decr", 0.45),
         ("hands/@-hand-fingers-diameter-decr", 0.7), ("torso/measure-shoulder-dist-decr", 0.9),
         ("arms/measure-upperarm-circ-decr", 0.6), ("legs/measure-thigh-circ-decr", 0.45), ("legs/measure-calf-circ-decr", 0.5),
     ]),
     # Обвисание: щёки, брыли, подбородок, шея.
     "age_sag": ([], [
         ("cheek/@-cheek-trans-down", 1.4), ("cheek/@-cheek-inner-decr", 0.5), ("neck/neck-double-incr", 0.35),
-        ("ears/@-ear-lobe-incr", 0.25), ("stomach/stomach-tone-decr", 0.5),
+        ("ears/@-ear-lobe-incr", 0.10), ("stomach/stomach-tone-decr", 0.5),
     ]),
     # Усталость: мешки, нависшие веки, опущенные уголки, складки от носа ко рту.
     "age_droop": ([], [
         ("eyes/@-eye-bag-incr", 1.4), ("eyes/@-eye-bag-out", 0.8), ("eyes/@-eye-eyefold-down", 1.3), ("eyes/@-eye-corner2-down", 0.75),
         ("eyebrows/eyebrows-trans-down", 0.5), ("mouth/mouth-angles-down", 0.75), ("mouth/mouth-laugh-lines-in", 0.85),
-        ("nose/nose-base-down", 0.30),
     ]),
 
     # Асимметрия: ниже середины сдвиг в одну сторону, выше в другую.

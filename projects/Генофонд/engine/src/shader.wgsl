@@ -26,6 +26,8 @@ struct Scene {
 @group(0) @binding(1) var<uniform> bones: array<mat4x4f, 64>;
 @group(1) @binding(0) var shadow_map: texture_depth_2d;
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
+@group(1) @binding(2) var wrinkle_map: texture_2d<f32>;
+@group(1) @binding(3) var wrinkle_sampler: sampler;
 
 const SUN = vec3f(0.46, 0.62, 0.64);
 const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
@@ -239,51 +241,37 @@ fn beardline(p: vec3f) -> f32 {
     return min(min(top - p.y, p.y - under), min(p.z - 0.30, lips * 0.15));
 }
 
-/// Одна бороздка: наклон нормали поперёк линии и тень на дне.
-fn crease(d: f32, width: f32, strength: f32) -> vec2f {
-    let x = d / width;
-    return vec2f(x, 1.0) * exp(-x * x) * strength;
+/// Место точки лица на развёртке головы. Те же числа, что в инструменты/модель/wrinkles.py.
+fn unroll(p: vec3f) -> vec2f {
+    return vec2f(atan2(p.x, p.z - 0.45) * 0.95 / 4.8 + 0.5, (8.45 - p.y) / 3.0);
 }
 
-/// Морщины. Возвращает сдвиг нормали и тень.
-fn wrinkles(p: vec3f) -> vec4f {
-    let coarse = scene.age.x;
-    let fine = scene.age.y;
-    if (coarse + fine < 0.01 || p.z < 0.2) { return vec4f(0.0); }
-    let x = abs(p.x);
-    let late = smoothstep(0.5, 1.6, coarse);
-    var bend = vec3f(0.0);
-    var dark = 0.0;
-    for (var i = 0; i < 4; i++) {                                              // лоб
-        let y0 = 7.77 + 0.078 * f32(i) + 0.02 * sin(p.x * 7.0 + f32(i) * 2.0) - x * x * 0.06;
-        let c = crease(p.y - y0, 0.016, (1.0 - smoothstep(0.28, 0.50, x)) * select(0.8 - 0.12 * f32(i), late * 0.6, i == 3));
-        bend.y += c.x;
-        dark += c.y;
-    }
-    let frown = crease(x - 0.055 - 0.02 * (p.y - 7.5), 0.012, smoothstep(7.43, 7.49, p.y) * (1.0 - smoothstep(7.54, 7.63, p.y)) * (0.18 + 0.30 * late));
-    let fold = crease(x - (0.215 + (6.98 - p.y) * 0.42), 0.020, smoothstep(6.55, 6.70, p.y) * (1.0 - smoothstep(6.90, 7.02, p.y)) * (0.35 + 0.45 * late)); // от носа к губам
-    let jowl = crease(x - (0.245 + (6.70 - p.y) * 0.22), 0.018, smoothstep(6.32, 6.42, p.y) * (1.0 - smoothstep(6.60, 6.70, p.y)) * 0.7 * late);
-    bend.x += (frown.x + fold.x + jowl.x) * select(-1.0, 1.0, p.x > 0.0);
-    dark += frown.y + fold.y + jowl.y;
-    bend *= coarse;
-    dark *= coarse;
+/// Слой морщин с силой k: сначала проступают самые глубокие линии, потом остальные.
+fn furrow(height: f32, k: f32) -> f32 {
+    let h = height * 2.0 - 1.004;
+    let valley = max(-h - 0.80 * (1.0 - min(k, 1.0)), 0.0) * k;
+    return max(h, 0.0) * k * min(k, 1.0) - valley;
+}
 
-    // Мелкие: лучики у глаз, чёрточки над губой, сетка на щеках.
-    let corner = vec2f(x - 0.47, p.y - 7.375);
-    let r = length(corner);
-    let angle = atan2(corner.y, corner.x);
-    let fan = sin(angle * 9.0) * smoothstep(0.02, 0.07, r) * (1.0 - smoothstep(0.12, 0.20 + 0.10 * min(fine, 1.0), r)) * (1.0 - smoothstep(0.6, 1.0, abs(angle)));
-    dark += max(-fan, 0.0) * 0.6 * (0.4 * coarse + fine);
-    let mouth = spot(p.xy, vec2f(0.0, 6.76), vec2f(0.28, 0.17)) * smoothstep(0.35, 0.8, fine);
-    dark += mouth * smoothstep(0.55, 0.85, noise(vec2f(p.x * 46.0, p.y * 5.0))) * 0.8;
-    // Сетка: два слоя тонких косых линий, искривлённых шумом.
-    let warp = noise3(p * 6.0) * 2.4;
-    let net = pow(abs(sin(p.y * 62.0 + p.x * 21.0 + warp * 3.0)), 7.0) + pow(abs(sin(p.y * 40.0 - x * 55.0 + warp * 4.0)), 7.0);
-    let cheeks = smoothstep(0.18, 0.40, x) * smoothstep(5.7, 6.3, p.y) * (1.0 - smoothstep(7.5, 7.9, p.y));
-    dark += net * 0.20 * smoothstep(0.15, 1.1, fine) * fine * (0.35 + 0.65 * cheeks);
-    let crepe = vec2f(noise3(p * 26.0) - 0.5, noise3(p * 26.0 + 19.0) - 0.5);
-    bend += vec3f(crepe * 0.55 * fine, 0.0) * smoothstep(5.6, 6.2, p.y);
-    return vec4f(bend * 0.55, dark * 0.30);
+fn relief(uv: vec2f, dx: vec2f, dy: vec2f, k: vec2f) -> f32 {
+    let t = textureSampleGrad(wrinkle_map, wrinkle_sampler, uv, dx, dy);
+    return furrow(t.r, k.x) + 0.55 * furrow(t.g, k.y);
+}
+
+/// Морщины. Возвращает сдвиг нормали и тень на дне борозд.
+fn wrinkles(p: vec3f, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+    let k = vec2f(0.62 * scene.age.x + 0.45 * scene.age.y, 0.85 * scene.age.y);
+    if (max(k.x, k.y) < 0.03) { return vec4f(0.0); }
+    let e = vec2f(1.0 / 1280.0, 1.0 / 800.0) * 1.3;
+    let here = relief(uv, dx, dy, k);
+    let across = relief(uv + vec2f(e.x, 0.0), dx, dy, k) - relief(uv - vec2f(e.x, 0.0), dx, dy, k);
+    let down = relief(uv + vec2f(0.0, e.y), dx, dy, k) - relief(uv - vec2f(0.0, e.y), dx, dy, k);
+    // Глубина борозды около 2 мм; наклон считаем по длине на коже.
+    let slope = vec2f(across / (2.0 * e.x * 4.8), -down / (2.0 * e.y * 3.0)) * 0.020;
+    let turn = atan2(p.x, p.z - 0.45);
+    let side = vec3f(cos(turn), 0.0, -sin(turn));
+    let steep = slope / (1.0 + 0.35 * length(slope));
+    return vec4f(-side * steep.x - vec3f(0.0, steep.y, 0.0), clamp(-here * 0.62, 0.0, 0.80));
 }
 
 /// Пигментные пятна: проступают по одному, растут и темнеют с годами.
@@ -299,11 +287,14 @@ fn age_spots(p: vec3f) -> f32 {
 @fragment
 fn fs_skin(in: Pixel) -> @location(0) vec4f {
     let p = in.rest;
-    let face = p.y > 5.9 && abs(p.x) < 1.2;
+    let face = p.y > 5.5 && abs(p.x) < 1.2;
     var color = scene.skin.rgb;
     var gloss = 0.10;
     var normal = normalize(in.normal);
     let side = vec2f(abs(p.x), p.y);
+    let uv = unroll(p);
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
     if (face) {
         let warm = scene.skin.w * (spot(side, vec2f(0.40, 7.00), vec2f(0.20, 0.16)) * 0.75 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.12, 0.10)) * 0.65
                  + in.masks.z * 0.55 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.25);
@@ -317,9 +308,9 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
         gloss = mix(gloss, 0.26, lips);
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p.xy) * step(0.5, p.z) * (1.0 - lips) * 0.62);
         color *= mix(vec3f(1.0), vec3f(0.30, 0.19, 0.16), moles(p.xy) * step(0.3, p.z) * 0.9);
-        let lines = wrinkles(p);
+        let lines = wrinkles(p, uv, dx, dy);
         normal = normalize(normal + lines.xyz);
-        color *= 1.0 - min(lines.w, 0.75);
+        color *= mix(vec3f(1.0), vec3f(0.42, 0.27, 0.22), lines.w);
         color *= mix(vec3f(1.0), vec3f(0.70, 0.54, 0.44), age_spots(p) * (1.0 - lips) * 0.75);
         let dots = 0.55 + 0.45 * smoothstep(0.35, 0.65, noise(p.xy * 130.0 + p.z * 40.0));
         let stubble = scene.marks.w * smoothstep(-0.02, 0.09, beardline(p)) * (1.0 - lips);

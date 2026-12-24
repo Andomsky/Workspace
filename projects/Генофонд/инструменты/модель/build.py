@@ -24,6 +24,7 @@ from scipy.spatial import cKDTree
 
 import hair
 import makehuman as mh
+import wrinkles
 from sliders import SAG, SLIDERS, STYLE, WITHER, sides
 
 OUT = Path(__file__).resolve().parents[2] / "данные" / "человек.bin"
@@ -235,6 +236,7 @@ def build_mesh(neutral, shapes):
     for v, d in dist.items():
         if d >= 1:
             stay = 0.55 if d == 1 else 0.20
+            same[v, v] = 0
             same[v, rim] = (1 - stay) / len(rim)
             same[v, v] += stay
     mesh.add("skin", same.tocsr()[used], local.reshape(-1, 3), **{k: v[used] for k, v in masks.items()})
@@ -461,6 +463,7 @@ def main():
             row = sparse.csr_matrix((np.full(len(ids), 1 / len(ids)), (np.zeros(len(ids), int), ids)), (1, len(mh.BASE)))
             mesh.add("joint", row, None)
     M = sparse.vstack(mesh.rows).tocsr()
+    assert np.allclose(M.sum(1), 1), "точка модели должна быть средним точек MakeHuman"
     rest = M @ neutral
     skin = np.asarray(M @ table)
     top = np.argsort(-skin, 1)[:, :4]
@@ -518,6 +521,8 @@ def main():
                                ("hair_out", 5000, "<i2"), ("hair_tangent", 1, "|i1"), ("hair_look", 1, "|u1")):
         value = columns[name] + ([4, 0, 4] if name == "hair_rest" else 0)      # сдвиг, чтобы не было минусов
         out.array(name, np.rint(value * scale), dtype)
+    out.array("wrinkles", wrinkles.layers().transpose(2, 0, 1), "|u1")
+    out.head["wrinkle_map"] = [wrinkles.SPAN, wrinkles.LOW, wrinkles.HIGH]
     raw, packed = out.save(OUT)
     print("точек", mesh.count, "| треугольников", start // 3, "|", {n: c // 3 for n, _, c in out.head["parts"]})
     print("причёски:", ", ".join(f"{k} {n // 3}" for _, k, _, _, _, n in out.head["hair"]))

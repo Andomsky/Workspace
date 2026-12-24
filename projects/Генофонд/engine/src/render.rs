@@ -2,7 +2,7 @@
 
 use crate::camera::{Camera, Framing};
 use crate::look::{self, Backdrop, Eyes, Scene};
-use crate::model::{Hair, Model};
+use crate::model::{Hair, Model, Wrinkles};
 use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
@@ -134,6 +134,18 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let common = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -151,12 +163,21 @@ impl Renderer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
+        let wrinkles = wrinkle_texture(device, queue, &model.wrinkles).create_view(&Default::default());
+        let wrinkle_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shadow"),
             layout: &shadow_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&shadow_view) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&wrinkles) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&wrinkle_sampler) },
             ],
         });
 
@@ -369,6 +390,36 @@ impl Piece {
         pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint16);
         pass.draw_indexed(0..self.count, 0, 0..1);
     }
+}
+
+/// Карта морщин со всеми уменьшенными копиями: издалека мелкие трещины не рябят.
+fn wrinkle_texture(device: &wgpu::Device, queue: &wgpu::Queue, map: &Wrinkles) -> wgpu::Texture {
+    const LEVELS: u32 = 6;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("wrinkles"),
+        size: wgpu::Extent3d { width: map.size.0, height: map.size.1, depth_or_array_layers: 1 },
+        mip_level_count: LEVELS,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rg8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let (mut size, mut pixels) = (map.size, map.pixels.clone());
+    for level in 0..LEVELS {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            bytemuck::cast_slice(&pixels),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * 2), rows_per_image: None },
+            wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        );
+        let (w, half) = (size.0 as usize, (size.0 / 2, size.1 / 2));
+        pixels = (0..half.1 as usize).flat_map(|y| (0..half.0 as usize).map(move |x| (2 * y * w + 2 * x, 2 * (y + 1) * w - w + 2 * x)))
+            .map(|(a, b)| [0, 1].map(|k| ((pixels[a][k] as u32 + pixels[a + 1][k] as u32 + pixels[b][k] as u32 + pixels[b + 1][k] as u32 + 2) / 4) as u8))
+            .collect();
+        size = half;
+    }
+    texture
 }
 
 fn moving(points: &[glam::Vec3], normals: &[glam::Vec3]) -> Vec<Moving> {

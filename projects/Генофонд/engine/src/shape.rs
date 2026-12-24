@@ -200,6 +200,20 @@ fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
             points[*i as usize] += *d * k * (1.0 + lean * (model.rest[*i as usize].x / 0.22).tanh());
         }
     }
+    // Ухо держит хрящ: оно не тянется, а опускается целиком вместе с кожей, на которой висит.
+    for side in [-1.0, 1.0] {
+        let ear = |i: usize| if model.rest[i].x * side > 0.0 { model.masks[i][2] as f32 / 255.0 } else { 0.0 };
+        let root = |i: &usize| (0.10..0.45).contains(&ear(*i));
+        let (sum, n) = (0..model.joints).filter(root).fold((Vec3::ZERO, 0.0), |(s, n), i| (s + points[i] - young[i], n + 1.0));
+        let shift = sum / f32::max(n, 1.0);
+        for i in 0..model.joints {
+            let hold = ((ear(i) - 0.15) / 0.35).clamp(0.0, 1.0);
+            if hold > 0.0 {
+                let own = points[i] - young[i];
+                points[i] = young[i] + own.lerp(shift + own * 0.15, hold);
+            }
+        }
+    }
     for (i, depth) in &model.skin.points {
         let i = *i as usize;
         // Шея тоже худеет, но не проваливается: под ней мышцы и гортань.
