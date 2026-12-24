@@ -4,6 +4,7 @@ use genofond_core::Slider;
 use glam::Vec3;
 use serde::Deserialize;
 use std::collections::HashMap;
+use crate::tissue::Skin;
 use std::ops::Range;
 
 /// Данные вшиты в программу, отдельный файл рядом не нужен.
@@ -76,6 +77,12 @@ pub struct Model {
     pub body: Vec<(f32, Vec<f32>)>,
     pub hair: HashMap<String, Hair>,
     pub beards: HashMap<String, Hair>,
+    /// Ресницы устроены как волосы: держатся за край века.
+    pub lashes: Hair,
+    /// Нормали нейтрального человека: по ним видно, не провалились ли волосы в кожу.
+    pub rest_normals: Vec<Vec3>,
+    /// Кожа головы и ткани под ней.
+    pub skin: Skin,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
 }
@@ -112,7 +119,7 @@ impl Reader {
     }
 }
 
-fn read_hair(r: &Reader) -> (HashMap<String, Hair>, HashMap<String, Hair>) {
+fn read_hair(r: &Reader) -> (HashMap<String, Hair>, HashMap<String, Hair>, Hair) {
     let (rest, near, out) = (r.u16s("hair_rest"), r.u16s("hair_near"), r.i16s("hair_out"));
     let (pull, tangent, look) = (r.bytes("hair_pull"), r.bytes("hair_tangent"), r.quads("hair_look"));
     let triangles = r.u16s("hair_triangles");
@@ -128,9 +135,10 @@ fn read_hair(r: &Reader) -> (HashMap<String, Hair>, HashMap<String, Hair>) {
             look: look[i],
         }).collect();
         let piece = Hair { points, triangles: triangles[*corner..corner + corners].to_vec() };
-        if kind == "hair" { hair.insert(name.clone(), piece) } else { beards.insert(name.clone(), piece) };
+        if kind == "beard" { beards.insert(name.clone(), piece) } else { hair.insert(name.clone(), piece) };
     }
-    (hair, beards)
+    let lashes = hair.remove("lash").expect("в данных нет ресниц");
+    (hair, beards, lashes)
 }
 
 impl Model {
@@ -177,20 +185,27 @@ impl Model {
         }
 
         let blink = r.i16s("blink");
-        let (hair, beards) = read_hair(&r);
+        let (hair, beards, lashes) = read_hair(&r);
+        let (rest, triangles) = (r.vectors("rest"), r.u16s("triangles"));
         Model {
             hair,
             beards,
+            lashes,
+            rest_normals: crate::shape::normals(&rest, &triangles),
+            skin: {
+                let (_, start, count) = r.head.parts.iter().find(|p| p.0 == "skin").expect("в модели нет кожи");
+                Skin::new(&rest, &triangles[*start..start + count])
+            },
             hair_bones: r.head.hair_bones,
             joints: r.head.joints,
             bones: r.head.bones.iter().map(|(n, p)| Bone { name: n.clone(), parent: usize::try_from(*p).ok() }).collect(),
-            rest: r.vectors("rest"),
+            rest,
             bone: r.quads("bone"),
             weight: r.quads("weight"),
             offset: r.u16s("offset").iter().map(|v| *v as f32 / 1000.0).collect(),
             edge: r.u16s("edge").iter().map(|v| *v as f32 / 100.0).collect(),
             masks: r.quads("masks"),
-            triangles: r.u16s("triangles"),
+            triangles,
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
             shapes,
             sliders,

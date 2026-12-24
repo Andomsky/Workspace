@@ -1,7 +1,8 @@
 //! Форма человека: где лежит каждая точка с учётом всех ползунков, возраста и роста.
 
 use crate::model::{Hair, Model};
-use genofond_core::{Group, Person, Sex, Slider, units};
+use crate::tissue;
+use genofond_core::{Aging, Group, Person, Sex, Slider, units};
 use glam::Vec3;
 
 /// Точки MakeHuman измеряются в десятках сантиметров.
@@ -38,6 +39,9 @@ fn mix(p: &Person) -> [(usize, usize, f32); 8] {
     out
 }
 
+/// Формы, которые включает возраст, а не положение ползунка.
+const AGING: [Slider; 3] = [Slider::SkinAging, Slider::AgeSag, Slider::AgeDroop];
+
 /// Линейно между значениями в 0, 50 и 100.
 fn three(v: f32, at: [f32; 3]) -> f32 {
     if v < 50.0 { at[0] + (at[1] - at[0]) * v / 50.0 } else { at[1] + (at[2] - at[1]) * (v - 50.0) / 50.0 }
@@ -52,18 +56,10 @@ fn figure(model: &Model, p: &Person) -> (f32, f32) {
 
 /// Насколько сильно работают ползунки лица: у детей черты меньше и мягче.
 fn face_strength(age: f32) -> f32 {
-    let table = [(1.0, 0.45), (6.0, 0.62), (12.0, 0.8), (18.0, 1.0), (90.0, 1.0)];
+    let table = [(1.0, 0.45), (6.0, 0.62), (12.0, 0.8), (18.0, 1.0), (100.0, 1.0)];
     let next = table.iter().position(|a| a.0 >= age).unwrap_or(4).max(1);
     let (a, b) = (table[next - 1], table[next]);
     a.1 + (b.1 - a.1) * ((age - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
-}
-
-/// Насколько обвисла кожа: 0 в молодости, около 1 к девяноста. Ген сдвигает начало на 15 лет.
-pub fn sagging(p: &Person) -> f32 {
-    let early = p.signed(Slider::SkinAging);
-    let t = ((p.age - (47.0 - 15.0 * early)) / 45.0).clamp(0.0, 1.0);
-    // Полная кожа растянута и висит сильнее.
-    t.powf(1.25) * (1.0 + 0.25 * early) * (0.85 + 0.30 * p.weight / 100.0)
 }
 
 impl Shape {
@@ -75,6 +71,7 @@ impl Shape {
             }
         };
         let (fat, strong) = figure(model, p);
+        let fat = fat - Aging::of(p).shrink * (0.25 + 0.30 * fat.max(0.0));
         let [african, asian, european] = p.ancestry;
         for (sex, age, k) in mix(p) {
             let who = format!("{}-{}", SEXES[sex], AGES[age].0);
@@ -93,14 +90,16 @@ impl Shape {
             let v = p.signed(s);
             let [low, high] = &model.sliders[s as usize];
             // У ползунков «нет ... много» нижней половины нет: 50 это ещё «нет».
-            let (side, k) = match s {
-                Slider::SkinAging => (high, sagging(p)),
-                _ if s.info().group == Group::Body => (if v < 0.0 { low } else { high }, v.abs()),
-                _ => (if v < 0.0 { low } else { high }, v.abs() * face),
-            };
-            for (i, d) in side {
+            if AGING.contains(&s) {
+                continue;                               // старение идёт последним, поверх готового лица
+            }
+            let k = v.abs() * if s.info().group == Group::Body { 1.0 } else { face };
+            for (i, d) in if v < 0.0 { low } else { high } {
                 points[*i as usize] += *d * k;
             }
+        }
+        if p.age > 30.0 {
+            grow_old(model, p, &mut points);
         }
 
         // Рост: масштабируем тело целиком, голова меняется слабее туловища.
@@ -141,21 +140,36 @@ impl Shape {
 }
 
 impl Shape {
-    /// Причёска или борода на этом человеке: точки и нормали.
-    pub fn hair(&self, model: &Model, hair: &Hair, volume: f32) -> (Vec<Vec3>, Vec<Vec3>) {
+    /// Волосы на этом человеке: точки и нормали. `spread` раздвигает их от кожи.
+    pub fn hair(&self, model: &Model, hair: &Hair, spread: f32) -> (Vec<Vec3>, Vec<Vec3>) {
         let (scale, shift) = self.head_fit(model);
         let general = |p: Vec3| p * scale + shift;
-        let volume = if volume > 0.0 { volume * 0.55 } else { volume * 0.45 };
         let points: Vec<Vec3> = hair.points.iter().map(|h| {
             // Сначала двигаемся вместе с головой целиком, потом повторяем кожу рядом.
             let local: Vec3 = (0..4).map(|k| {
                 let i = h.near[k] as usize;
                 (self.points[i] - general(model.rest[i])) * h.pull[k]
             }).sum();
-            general(h.rest) + local * h.follow + h.out * scale * volume
+            let p = general(h.rest) + local * h.follow + h.out * scale * spread;
+            // Кожа под волосами могла выступить: держим прежнее расстояние до неё.
+            let i = h.near[0] as usize;
+            let was = (h.rest - model.rest[i]).dot(model.rest_normals[i]);
+            if !(0.0..0.35).contains(&was) {
+                return p;
+            }
+            let now = (p - self.points[i]).dot(self.normals[i]);
+            p + self.normals[i] * ((was * 0.85 + 0.012) * self.head_scale - now).max(0.0)
         }).collect();
         let normals = normals(&points, &hair.triangles);
         (points, normals)
+    }
+
+    /// Насколько длинны ресницы: с возрастом редеют, а нависшее веко их прячет.
+    pub fn lash_length(p: &Person) -> f32 {
+        let aging = Aging::of(p);
+        let grown = 0.55 + 0.45 * (p.age / 18.0).min(1.0);
+        let female = if p.sex == Sex::Female { 1.0 } else { 0.72 };
+        (grown * female * (1.0 - 0.30 * aging.droop.min(1.0) - 0.45 * aging.bone)).max(0.12)
     }
 
     /// Масштаб и сдвиг, которые лучше всего переводят нейтральную голову в эту.
@@ -171,6 +185,27 @@ impl Shape {
         let scale = ab / aa;
         (scale, b - a * scale)
     }
+}
+
+/// Старит готовое лицо: кожа обвисает и усыхает, но не глубже костей и не дальше, чем тянется.
+fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
+    let young = points.to_vec();
+    let normals = normals(&young, &model.triangles);
+    let aging = Aging::of(p);
+    // Одна сторона лица обычно обвисает сильнее другой.
+    let lean = p.signed(Slider::AsymSag) * 0.5;
+    for (slider, k) in AGING.into_iter().zip([aging.bone, aging.sag, aging.droop]) {
+        let lean = if slider == Slider::SkinAging { lean * 0.3 } else { lean };
+        for (i, d) in &model.sliders[slider as usize][1] {
+            points[*i as usize] += *d * k * (1.0 + lean * (model.rest[*i as usize].x / 0.22).tanh());
+        }
+    }
+    for (i, depth) in &model.skin.points {
+        let i = *i as usize;
+        // Шея тоже худеет, но не проваливается: под ней мышцы и гортань.
+        points[i] -= normals[i] * depth.min(0.16) * aging.shrink * 0.75 * tissue::dries(model.rest[i]);
+    }
+    model.skin.settle(&young, &normals, points);
 }
 
 fn head_share(model: &Model, point: usize, head: usize) -> f32 {
@@ -227,7 +262,7 @@ mod tests {
         let mut random = Random::new(2);
         for i in 0..40 {
             let mut p = random.person();
-            p.age = 1.0 + (i * 7 % 89) as f32;
+            p.age = 1.0 + (i * 7 % 100) as f32;
             let s = Shape::new(&model, &p);
             let skin = model.part("skin");
             let top = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| s.points[*i as usize].y).fold(0.0, f32::max);
@@ -236,6 +271,32 @@ mod tests {
             let bmi = s.weight_kg / (s.height_cm / 100.0).powi(2);
             assert!((9.0..60.0).contains(&bmi), "ИМТ {bmi} в {} лет", p.age);
             assert!(s.points.iter().chain(&s.normals).all(|v| v.is_finite()));
+        }
+    }
+
+    #[test]
+    fn old_skin_stays_over_the_bone_and_does_not_tear() {
+        let model = Model::load();
+        let mut random = Random::new(8);
+        for kind in [0.0, 50.0, 100.0] {
+            let mut p = random.person();
+            p.weight = kind;
+            p.set(Slider::AsymSag, 100.0);
+            p.age = 100.0;
+            let mut points = Shape::new(&model, &Person { age: 30.0, ..p.clone() }).points;
+            let young = points.clone();
+            let normals = normals(&young, &model.triangles);
+            grow_old(&model, &p, &mut points);
+            let torn = model.skin.edges.iter().filter(|[a, b]| {
+                let (a, b) = (*a as usize, *b as usize);
+                points[a].distance(points[b]) > young[a].distance(young[b]) * 1.6
+            }).count();
+            assert!(torn * 200 < model.skin.edges.len(), "слишком растянуто рёбер: {torn}");
+            for (i, depth) in &model.skin.points {
+                let i = *i as usize;
+                let inward = (young[i] - points[i]).dot(normals[i]);
+                assert!(inward <= depth * 0.85 + 1e-3, "кожа ушла в кость на {inward}");
+            }
         }
     }
 
@@ -253,12 +314,13 @@ mod tests {
         use genofond_core::Slider::*;
         // Эти ползунки рисует шейдер или причёска, точек тела они не двигают.
         let painted = [BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
-            Blush, Freckles, Moles, MolePlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook];
+            Blush, Freckles, Moles, MolePlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
         let model = Model::load();
         for s in Slider::ALL {
             let [low, high] = &model.sliders[s as usize];
             assert_eq!(high.is_empty(), painted.contains(&s), "{}", s.info().id);
             assert!(low.is_empty() || !high.is_empty());
+            assert!(!AGING.contains(&s) || low.is_empty(), "у старения одна сторона");
         }
     }
 }

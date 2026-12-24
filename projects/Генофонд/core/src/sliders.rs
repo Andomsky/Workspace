@@ -205,7 +205,10 @@ sliders! {
     Blush "blush" Skin Color true 45 "Румянец" "бледность" "румянец";
     Freckles "freckles" Skin Main true 0 "Веснушки" "нет" "много";
     Moles "moles" Skin Main true 0 "Родинки" "нет" "много";
-    SkinAging "skin_aging" Skin Detail false 50 "Обвисание кожи" "поздно" "рано";
+    SkinAging "skin_aging" Skin Detail false 50 "Начало старения" "позднее" "раннее";
+    AgeSag "age_sag" Skin Detail false 50 "Склонность к обвисанию" "слабая" "сильная";
+    AgeDroop "age_droop" Skin Detail false 50 "Склонность к мешкам и складкам" "слабая" "сильная";
+    AgeWrinkle "age_wrinkle" Skin Detail false 50 "Склонность к мелким морщинам" "слабая" "сильная";
     MolePlace "mole_place" Skin Detail false 50 "Рисунок родинок" "" "";
 
     // Волосы
@@ -250,6 +253,7 @@ sliders! {
     AsymMouth "asym_mouth" Asymmetry Detail false 50 "Рот" "наклон вправо" "наклон влево";
     AsymJaw "asym_jaw" Asymmetry Detail false 50 "Подбородок" "сдвиг вправо" "сдвиг влево";
     AsymCheeks "asym_cheeks" Asymmetry Detail false 50 "Щёки" "полнее справа" "полнее слева";
+    AsymSag "asym_sag" Asymmetry Detail false 58 "Обвисание в старости" "сильнее справа" "сильнее слева";
     AsymEars "asym_ears" Asymmetry Detail false 50 "Уши" "крупнее справа" "крупнее слева";
 }
 

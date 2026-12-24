@@ -11,7 +11,7 @@ pub struct Motion {
     pub time: f32,
     /// Куда повёрнута голова: вправо-влево и вверх-вниз, в радианах.
     pub head: [f32; 2],
-    /// Сутулость: 0 прямая спина, 1 согнутая.
+    /// Сутулость: 0 прямая спина, 1 согнутая, 2 скрюченная.
     pub stoop: f32,
 }
 
@@ -35,16 +35,17 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
         let toward = |x: f32, y: f32, z: f32| Quat::from_rotation_arc(direction, Vec3::new(x * left, y, z).normalize());
         turn[i] = match &name[..name.len().saturating_sub(2)] {
             "upperar" | "upperarm" => toward(0.17 * wide + breath * 0.004, -1.0, -0.04),
-            "lowerarm" => toward(0.10 * wide - 0.05, -1.0, 0.24),
+            "lowerarm" => toward(0.10 * wide - 0.05, -1.0, 0.24 + 0.22 * motion.stoop),
             "hand" => parent * Quat::from_rotation_z(-0.06 * left),
-            "thigh" => toward(0.040, -1.0, 0.02 + 0.05 * motion.stoop),
-            "calf" => toward(0.050, -1.0, -0.05 - 0.10 * motion.stoop),
+            "thigh" => toward(0.040 + 0.02 * motion.stoop, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop),
+            "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop),
             "foot" | "ball" => Quat::from_rotation_y(0.12 * left),
             "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.13) * left),
             _ => match name {
-                "spine_02" => Quat::from_rotation_x(0.008 * breath + 0.13 * motion.stoop),
-                "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop),
-                "neck_01" => Quat::from_rotation_x(0.30 * motion.stoop) * Quat::from_rotation_y(motion.head[0] * 0.35 + sway * 0.012) * Quat::from_rotation_x(-motion.head[1] * 0.35),
+                "spine_02" => Quat::from_rotation_x(0.008 * breath + 0.12 * motion.stoop + 0.06 * motion.stoop * motion.stoop),
+                "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop),
+                "spine_01" => Quat::from_rotation_x(0.05 * motion.stoop * motion.stoop),
+                "neck_01" => Quat::from_rotation_x((0.32 * motion.stoop + 0.04 * motion.stoop * motion.stoop).min(1.05)) * Quat::from_rotation_y(motion.head[0] * 0.35 + sway * 0.012) * Quat::from_rotation_x(-motion.head[1] * 0.35),
                 "head" => Quat::from_rotation_y(motion.head[0] + sway * 0.02) * Quat::from_rotation_x(-motion.head[1] + breath * 0.004),
                 _ if is_finger(name) => {
                     let (index, pinky) = (joint(model.bone_index(&format!("index_01{}", &name[name.len() - 2..]))).0,

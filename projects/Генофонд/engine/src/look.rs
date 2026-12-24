@@ -3,7 +3,7 @@
 use crate::camera::Camera;
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
-use genofond_core::{Person, Sex, Slider};
+use genofond_core::{Aging, Person, Sex, Slider};
 use glam::{Mat4, Vec3};
 
 /// То же, что struct Scene в shader.wgsl.
@@ -106,6 +106,7 @@ pub struct Eyes {
 pub const SUN: Vec3 = Vec3::new(0.46, 0.62, 0.64);
 
 pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop) -> Scene {
+    let aging = Aging::of(p);
     let skin = skin_color(p);
     let hair = hair_color(p);
     let child = 1.0 - smooth(4.0, 17.0, p.age);
@@ -142,7 +143,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
             if ["buzz", "afro", "curly"].contains(&p.hairstyle.as_str()) { 1.0 } else { 0.0 },
         ],
         marks: [part(Slider::Freckles), part(Slider::Moles), part(Slider::MolePlace), if p.beard == "none" { 0.0 } else { 0.35 + 0.65 * part(Slider::BeardDensity) }],
-        age: [smooth(34.0, 84.0, p.age), gray(p), 0.0, 0.0],
+        age: [aging.coarse, aging.fine, 0.0, aging.spots],
         gaze: with(gaze, 0.0),
         sky_top: with(linear(backdrop.top), 0.0),
         sky_bottom: with(linear(backdrop.bottom), 0.0),

@@ -53,6 +53,7 @@ impl Random {
         for s in Slider::ALL {
             let info = s.info();
             let spread = match (info.role, info.group) {
+                _ if matches!(s, Slider::AsymSag | Slider::SkinAging | Slider::AgeSag | Slider::AgeDroop | Slider::AgeWrinkle) => 24.0,
                 (Role::Main, _) => 26.0,
                 (_, Group::Asymmetry) => 9.0,
                 (Role::Color, _) => 14.0,

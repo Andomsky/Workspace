@@ -49,6 +49,12 @@ def hairline(p):
     return y - line
 
 
+def trimmed(p):
+    """Зона роста для коротких стрижек: виски подстрижены над ушами."""
+    x, y, z = np.abs(p[..., 0]), p[..., 1], p[..., 2]
+    return np.minimum(hairline(p), np.where((x > 0.45) & (z > -0.05), y - 7.36, 1.0))
+
+
 def beardline(p):
     """То же для бороды: щёки ниже линии от виска к углу рта, без губ и шеи."""
     x, y, z = np.abs(p[..., 0]), p[..., 1], p[..., 2]
@@ -340,15 +346,16 @@ def styles():
     slick = lambda p, q: np.stack([q[:, 0] * 0.15, np.where(q[:, 2] > 0.2, 0.15, -0.8), np.full(len(p), -1.0)], 1)
     # Спереди вверх и вбок, на висках и затылке вниз.
     brushed = lambda p, q: np.where((q[:, 2] > 0.35)[:, None] & (q[:, 1] > 7.85)[:, None],
-                                    np.stack([-0.55 - 0.3 * q[:, 0], np.full(len(p), 0.5), np.full(len(p), -0.75)], 1), q - CROWN + [0, -0.4, 0])
+                                    np.stack([-0.55 - 0.3 * q[:, 0], np.full(len(p), 0.5), np.full(len(p), -0.75)], 1),
+                                    np.stack([0.4 * (q[:, 0] - CROWN[0]), np.full(len(p), -1.0), np.full(len(p), -0.55)], 1))
     ears_free = lambda nape: (lambda r: np.where((np.abs(r[:, 0]) > 0.52) & (r[:, 2] > -0.10), 7.38, nape))
     top, low, mid = np.array([0.0, 7.78, -0.66]), np.array([0.0, 6.92, -0.50]), np.array([0.0, 8.05, -0.52])
     return {
         "buzz": ("Ёжик", Style(count=0, cap=0.045, triangles=1100)),
-        "crop": ("Короткая", Style(flow=brushed, end=ears_free(6.95), length=lambda r: np.where(r[:, 2] > 0.6, 0.30, 0.24), count=210, radius=0.070, lift=0.065,
+        "crop": ("Короткая", Style(region=trimmed, flow=brushed, end=ears_free(6.95), length=lambda r: np.where(r[:, 1] > 7.9, 0.30, 0.17), count=220, radius=0.070, lift=0.065,
                  cap=0.085, blend=0.035, triangles=2600)),
-        "side": ("Набок", Style(flow=parted(0.30, 1.0, 0.05), end=face_free(7.55, 7.15, 6.9), length=0.95, count=120, radius=0.125, lift=0.12, cap=0.075, seed=3, triangles=2600)),
-        "back": ("Зачёс назад", Style(flow=slick, end=6.85, length=1.7, count=110, radius=0.10, lift=0.085, cap=0.06, gravity=0.45, seed=4, triangles=2600)),
+        "side": ("Набок", Style(region=trimmed, flow=parted(0.30, 1.0, 0.05), end=face_free(7.55, 7.34, 6.9), length=0.95, count=120, radius=0.125, lift=0.12, cap=0.075, seed=3, triangles=2600)),
+        "back": ("Зачёс назад", Style(region=trimmed, flow=slick, end=6.85, length=1.7, count=110, radius=0.10, lift=0.085, cap=0.06, gravity=0.45, seed=4, triangles=2600)),
         "fringe": ("С чёлкой", Style(flow=away, end=face_free(7.05, 7.05, 6.75), front=7.68, length=1.6, count=150, radius=0.105, lift=0.085, cap=0.07, face=False, gravity=0.95, seed=5, triangles=2800)),
         "bob": ("Каре", Style(flow=parted(0.16), end=6.30, count=160, radius=0.125, lift=0.10, cap=0.07, seed=6, gravity=0.95, triangles=3200)),
         "wavy": ("Волнистые", Style(flow=parted(-0.18), end=5.55, count=150, radius=0.13, lift=0.12, cap=0.08, seed=7, gravity=0.95, wave=(0.075, 0.62), triangles=3600)),

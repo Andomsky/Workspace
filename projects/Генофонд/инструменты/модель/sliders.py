@@ -123,16 +123,29 @@ SLIDERS = {
     "finger_length": ([("hands/@-hand-fingers-length-decr", 0.8)], [("hands/@-hand-fingers-length-incr", 0.8)]),
     "finger_width": ([("hands/@-hand-fingers-diameter-decr", 0.8)], [("hands/@-hand-fingers-diameter-incr", 0.8)]),
 
-    # Обвисание кожи: силу задаёт возраст, ген только сдвигает его начало (engine/src/shape.rs).
+    # Старение: силу задаёт возраст и правила из core/src/aging.rs, а не сам ползунок.
+    # Кости и усохшие ткани: глазницы шире, верхняя челюсть отступает, рот западает.
     "skin_aging": ([], [
-        ("cheek/@-cheek-trans-down", 1.3), ("cheek/@-cheek-inner-decr", 0.7), ("cheek/@-cheek-volume-decr", 0.25),
-        ("eyes/@-eye-bag-incr", 1.3), ("eyes/@-eye-bag-out", 0.7), ("eyes/@-eye-eyefold-down", 1.2),
-        ("eyes/@-eye-corner2-down", 0.6), ("eyebrows/eyebrows-trans-down", 0.45),
-        ("mouth/mouth-angles-down", 0.8), ("mouth/mouth-laugh-lines-in", 1.3),
-        ("mouth/mouth-upperlip-height-decr", 0.6), ("mouth/mouth-lowerlip-height-decr", 0.4),
-        ("nose/nose-point-down", 0.22), ("nose/nose-base-down", 0.35),
-        ("ears/@-ear-lobe-incr", 0.9), ("ears/@-ear-scale-incr", 0.25), ("neck/neck-double-incr", 0.55),
-        ("stomach/stomach-tone-decr", 0.5),
+        ("cheek/@-cheek-volume-decr", 1.1), ("cheek/@-cheek-inner-decr", 0.5), ("cheek/@-cheek-bones-incr", 0.22),
+        ("forehead/forehead-temple-decr", 1.2), ("eyes/@-eye-push1-in", 1.3),
+        ("mouth/mouth-trans-backward", 0.7), ("mouth/mouth-upperlip-height-decr", 0.7), ("mouth/mouth-lowerlip-height-decr", 0.7),
+        ("mouth/mouth-upperlip-volume-decr", 0.6), ("mouth/mouth-lowerlip-volume-decr", 0.6),
+        ("chin/chin-prominent-incr", 0.40), ("nose/nose-scale-vert-incr", 0.30), ("nose/nose-point-down", 0.20),
+        ("nose/nose-nostrils-width-incr", 0.35), ("nose/nose-hump-incr", 0.25),
+        ("ears/@-ear-scale-incr", 0.40), ("ears/@-ear-lobe-incr", 0.45), ("neck/neck-scale-horiz-decr", 0.45),
+        ("hands/@-hand-fingers-diameter-decr", 0.7), ("torso/measure-shoulder-dist-decr", 0.9),
+        ("arms/measure-upperarm-circ-decr", 0.6), ("legs/measure-thigh-circ-decr", 0.45), ("legs/measure-calf-circ-decr", 0.5),
+    ]),
+    # Обвисание: щёки, брыли, подбородок, шея.
+    "age_sag": ([], [
+        ("cheek/@-cheek-trans-down", 1.4), ("cheek/@-cheek-inner-decr", 0.5), ("neck/neck-double-incr", 0.35),
+        ("ears/@-ear-lobe-incr", 0.25), ("stomach/stomach-tone-decr", 0.5),
+    ]),
+    # Усталость: мешки, нависшие веки, опущенные уголки, складки от носа ко рту.
+    "age_droop": ([], [
+        ("eyes/@-eye-bag-incr", 1.4), ("eyes/@-eye-bag-out", 0.8), ("eyes/@-eye-eyefold-down", 1.3), ("eyes/@-eye-corner2-down", 0.75),
+        ("eyebrows/eyebrows-trans-down", 0.5), ("mouth/mouth-angles-down", 0.75), ("mouth/mouth-laugh-lines-in", 0.85),
+        ("nose/nose-base-down", 0.30),
     ]),
 
     # Асимметрия: ниже середины сдвиг в одну сторону, выше в другую.
@@ -156,13 +169,21 @@ STYLE = [
 # Чего нет в MakeHuman: мягкие вмятины и выпуклости на нейтральном лице.
 # (центр, радиус по осям, сдвиг), справа и слева одинаково.
 SAG = [
-    ((0.46, 6.52, 0.92), (0.17, 0.15, 0.30), (0.035, -0.115, 0.010)),    # брыли
+    ((0.44, 6.54, 0.92), (0.20, 0.18, 0.32), (0.030, -0.100, 0.010)),    # брыли
     ((0.30, 6.95, 1.20), (0.16, 0.18, 0.25), (0.010, -0.050, 0.020)),    # щека над складкой
-    ((0.00, 6.17, 0.88), (0.17, 0.16, 0.22), (0.000, -0.105, 0.035)),    # складка под подбородком
-    ((0.16, 5.98, 0.78), (0.09, 0.26, 0.16), (0.000, -0.020, 0.045)),    # тяжи на шее
+    ((0.00, 6.19, 0.88), (0.22, 0.17, 0.26), (0.000, -0.075, 0.020)),    # складка под подбородком
+    ((0.16, 5.98, 0.78), (0.09, 0.26, 0.16), (0.000, -0.015, 0.018)),    # тяжи на шее
     ((0.74, 3.98, 1.10), (0.56, 0.58, 0.70), (0.020, -0.420, 0.030)),    # грудь
     ((0.74, 4.70, 0.95), (0.50, 0.40, 0.50), (0.000, 0.000, -0.110)),    # верх груди становится площе
     ((0.00, 0.55, 1.10), (1.00, 0.55, 0.80), (0.000, -0.200, 0.110)),    # низ живота
+]
+
+# То же для дряхления: ямы под скулами, тяжи и складки на шее.
+WITHER = [
+    ((0.44, 6.86, 1.02), (0.13, 0.17, 0.25), (-0.055, 0.000, -0.045)),   # яма под скулой
+    ((0.44, 6.40, 0.86), (0.15, 0.13, 0.28), (0.020, -0.085, 0.000)),    # брыли ниже
+    ((0.11, 6.02, 0.80), (0.055, 0.30, 0.16), (0.000, -0.030, 0.075)),   # тяжи на шее
+    ((0.00, 6.02, 0.80), (0.060, 0.28, 0.16), (0.000, 0.000, -0.050)),   # впадина между ними
 ]
 
 

@@ -1,6 +1,6 @@
 //! Код персонажа: короткая строка, которую можно скопировать и отправить другому.
 
-use crate::person::Person;
+use crate::person::{MAX_AGE, Person};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 const PREFIX: &str = "GF1.";
@@ -17,7 +17,7 @@ pub fn decode(text: &str) -> Result<Person, String> {
     let json = miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, 1 << 20)
         .map_err(|_| "Код повреждён: скопируйте его целиком.")?;
     let mut person: Person = serde_json::from_slice(&json).map_err(|e| format!("Код не читается: {e}"))?;
-    person.age = person.age.clamp(1.0, 90.0);
+    person.age = person.age.clamp(1.0, MAX_AGE);
     person.weight = person.weight.clamp(0.0, 100.0);
     person.muscle = person.muscle.clamp(0.0, 100.0);
     let sum: f32 = person.ancestry.iter().map(|a| a.max(0.0)).sum();

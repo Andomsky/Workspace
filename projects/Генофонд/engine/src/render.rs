@@ -4,9 +4,9 @@ use crate::camera::{Camera, Framing};
 use crate::look::{self, Backdrop, Eyes, Scene};
 use crate::model::{Hair, Model};
 use crate::pose::{self, Motion};
-use crate::shape::{Shape, sagging};
+use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
-use genofond_core::{Person, Slider};
+use genofond_core::{Aging, Person, Slider};
 use glam::Mat4;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -71,8 +71,10 @@ pub struct Renderer {
     shadow: wgpu::RenderPipeline,
     parts: Vec<(wgpu::RenderPipeline, std::ops::Range<u32>)>,
     hair_pipeline: wgpu::RenderPipeline,
+    lash_pipeline: wgpu::RenderPipeline,
     /// Причёска и борода текущего человека.
     pieces: [Option<Piece>; 2],
+    lashes: Piece,
     floor: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
     targets: Option<Targets>,
@@ -190,13 +192,15 @@ impl Renderer {
                 cache: None,
             })
         };
-        let parts = [("skin", "fs_skin"), ("eye_l", "fs_eye"), ("eye_r", "fs_eye"), ("lashes", "fs_lash"), ("shirt", "fs_shirt"), ("trousers", "fs_trousers"), ("belt", "fs_belt")]
+        let parts = [("skin", "fs_skin"), ("eye_l", "fs_eye"), ("eye_r", "fs_eye"), ("shirt", "fs_shirt"), ("trousers", "fs_trousers"), ("belt", "fs_belt")]
             .map(|(part, entry)| (pipeline("vs_body", Some(entry), &body, None, true), model.part(part)))
             .into();
         let person = Person::default();
         Renderer {
             shadow: pipeline("vs_shadow", None, &body, None, true),
             hair_pipeline: pipeline("vs_hair", Some("fs_hair"), &body, None, true),
+            lash_pipeline: pipeline("vs_body", Some("fs_lash"), &body, None, true),
+            lashes: Piece::new(device, "lash", &model.lashes, &model),
             pieces: [None, None],
             floor: pipeline("vs_floor", Some("fs_floor"), &[], Some(wgpu::BlendState::ALPHA_BLENDING), false),
             sky: pipeline("vs_sky", Some("fs_sky"), &[], None, false),
@@ -233,17 +237,24 @@ impl Renderer {
         self.shape = Shape::new(&self.model, person);
         self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&moving(&self.shape.points, &self.shape.normals)));
         let model = self.model.clone();
-        for (slot, (name, set)) in [(&person.hairstyle, &model.hair), (&person.beard, &model.beards)].into_iter().enumerate() {
+        let show = |piece: &Piece, hair: &Hair, spread: f32| {
+            let (points, normals) = self.shape.hair(&model, hair, spread);
+            self.queue.write_buffer(&piece.moving, 0, bytemuck::cast_slice(&moving(&points, &normals)));
+        };
+        show(&self.lashes, &model.lashes, Shape::lash_length(person));
+        let thick = person.signed(Slider::HairVolume) - 0.35 * Aging::of(person).bone;
+        for (slot, name, set, spread) in [
+            (0, &person.hairstyle, &model.hair, if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }),
+            (1, &person.beard, &model.beards, person.signed(Slider::BeardDensity) * 0.25),
+        ] {
             let Some(hair) = set.get(name) else {
                 self.pieces[slot] = None;
                 continue;
             };
             if self.pieces[slot].as_ref().is_none_or(|p| p.name != *name) {
-                self.pieces[slot] = Some(Piece::new(&self.device, name, hair, model.hair_bones));
+                self.pieces[slot] = Some(Piece::new(&self.device, name, hair, &model));
             }
-            let volume = if slot == 0 { person.signed(Slider::HairVolume) } else { person.signed(Slider::BeardDensity) * 0.5 };
-            let (points, normals) = self.shape.hair(&model, hair, volume);
-            self.queue.write_buffer(&self.pieces[slot].as_ref().unwrap().moving, 0, bytemuck::cast_slice(&moving(&points, &normals)));
+            show(self.pieces[slot].as_ref().unwrap(), hair, spread);
         }
         self.person = Some(person.clone());
     }
@@ -300,6 +311,8 @@ impl Renderer {
                 pass.set_pipeline(pipeline);
                 pass.draw_indexed(range.clone(), 0, 0..1);
             }
+            pass.set_pipeline(&self.lash_pipeline);
+            self.lashes.draw(&mut pass);
             pass.set_pipeline(&self.hair_pipeline);
             self.pieces.iter().flatten().for_each(|p| p.draw(&mut pass));
             pass.set_pipeline(&self.sky);
@@ -319,18 +332,21 @@ impl Renderer {
     }
 }
 
-/// Спина сутулится вместе с тем, как обвисает кожа.
+/// Сначала спина чуть сутулится, у глубоких стариков скрючивается.
 fn stoop(person: &Person) -> f32 {
-    sagging(person) * 0.75
+    let a = Aging::of(person);
+    a.sag.min(1.2) * 0.35 + a.bone * 1.25
 }
 
 impl Piece {
-    fn new(device: &wgpu::Device, name: &str, hair: &Hair, bones: [u8; 2]) -> Piece {
+    fn new(device: &wgpu::Device, name: &str, hair: &Hair, model: &Model) -> Piece {
+        let (lash, bones) = (name == "lash", model.hair_bones);
         let fixed: Vec<Fixed> = hair.points.iter().map(|p| {
             let [along, shade, ao, hold] = p.look;
-            // У волос на месте морганий лежит направление пряди.
+            // Ресницы моргают вместе с веком, у волос на этом месте лежит направление пряди.
+            let blink = if lash { (0..4).map(|k| model.blink[p.near[k] as usize] * p.pull[k]).sum() } else { p.tangent };
             Fixed { rest: p.rest.into(), bone: [bones[0], bones[1], 0, 0], weight: [hold, 255 - hold, 0, 0],
-                    masks: [along, shade, ao, 0], edge: 0.0, blink: p.tangent.into() }
+                    masks: [along, shade, ao, 0], edge: 0.0, blink: blink.into() }
         }).collect();
         let mut triangles = hair.triangles.clone();
         triangles.resize(triangles.len().next_multiple_of(2), 0);

@@ -6,6 +6,7 @@ pub mod model;
 pub mod pose;
 pub mod render;
 pub mod shape;
+pub mod tissue;
 
 pub use camera::{Camera, Framing};
 pub use look::{Backdrop, Eyes};

@@ -24,7 +24,7 @@ from scipy.spatial import cKDTree
 
 import hair
 import makehuman as mh
-from sliders import SAG, SLIDERS, STYLE, sides
+from sliders import SAG, SLIDERS, STYLE, WITHER, sides
 
 OUT = Path(__file__).resolve().parents[2] / "данные" / "человек.bin"
 SEXES, AGES, TYPES = ("female", "male"), ("baby", "child", "young", "old"), ("african", "asian", "caucasian")
@@ -233,9 +233,10 @@ def build_mesh(neutral, shapes):
     same = sparse.identity(len(mh.BASE), format="lil")
     rim = [v for v in dist if dist[v] == 1]
     for v, d in dist.items():
-        if d >= 2:
-            same[v, v] = 0.35
-            same[v, rim] = 0.65 / len(rim)
+        if d >= 1:
+            stay = 0.55 if d == 1 else 0.20
+            same[v, rim] = (1 - stay) / len(rim)
+            same[v, v] += stay
     mesh.add("skin", same.tocsr()[used], local.reshape(-1, 3), **{k: v[used] for k, v in masks.items()})
 
     # Кисти: упрощаем левую и отражаем на правую.
@@ -251,7 +252,6 @@ def build_mesh(neutral, shapes):
 
     for side in "lr":
         mesh.pick(f"eye_{side}", triangles(mh.quads(f"helper-{side}-eye")))
-        mesh.pick("lashes", triangles(mh.quads(f"helper-{side}-eyelashes-2")))
 
     clothes(mesh, N)
     return mesh
@@ -271,7 +271,7 @@ def inside_collar(points, ring):
     away = lambda p: np.hypot(p[:, 0] - centre[0], p[:, 2] - centre[2])
     order = np.argsort(angle(ring))
     at = lambda values, p: np.interp(angle(p), angle(ring)[order], values[order], period=2 * np.pi)
-    return (points[:, 1] > at(ring[:, 1], points) - 0.24) & (away(points) < at(away(ring), points) + 0.13)
+    return (points[:, 1] > at(ring[:, 1], points) - 0.17) & (away(points) < at(away(ring), points) + 0.07)
 
 
 def clothes(mesh, N):
@@ -360,7 +360,26 @@ def arc_distance(faces, N, seeds):
 
 # --- Причёски --------------------------------------------------------------------------
 
-def hairstyles(mesh, rest, bones):
+def eyelashes(neutral, rest, skin):
+    """Верхние ресницы. Каждая точка помнит своё место на краю века и движется вместе с ним."""
+    tree = cKDTree(rest[skin])
+    base, out, near, pull, faces, start = [], [], [], [], [], 0
+    for side in "lr":
+        q = mh.quads(f"helper-{side}-eyelashes-2")
+        used, local = np.unique(triangles(q), return_inverse=True)
+        v = neutral[used]
+        height, _ = tree.query(v)
+        root = v[height < np.quantile(height, 0.45)]                      # точки, которые лежат на веке
+        b = root[cKDTree(root).query(v)[1]]
+        d, i = tree.query(b, k=4)
+        w = 1 / (d + 0.004) ** 2
+        base.append(b), out.append(v - b), near.append(skin[i]), pull.append(w / w.sum(1, keepdims=True))
+        faces.append(local.reshape(-1, 3) + start)
+        start += len(used)
+    return [np.vstack(x) for x in (base, out, near, pull, faces)]
+
+
+def hairstyles(mesh, neutral, rest, bones):
     """Лепит причёски и бороды и привязывает каждую их точку к коже и плечам."""
     part = lambda name: np.vstack([t for n, t in mesh.parts if n == name])
     skin, shirt = part("skin"), part("shirt")
@@ -397,6 +416,11 @@ def hairstyles(mesh, rest, bones):
         names.append([kind, key, start[0], len(v), start[1] * 3, len(f) * 3])
         start[0] += len(v)
         start[1] += len(f)
+    b, out, i, w, f = eyelashes(neutral, rest, np.unique(skin))
+    for name, value in (("hair_rest", b), ("hair_triangles", f), ("hair_near", i), ("hair_pull", np.hstack([w, np.ones((len(b), 1))]) * 255),
+                        ("hair_out", out), ("hair_tangent", 0 * b), ("hair_look", np.full((len(b), 4), 255.0))):
+        columns[name].append(value)
+    names.append(["lash", "lash", start[0], len(b), start[1] * 3, len(f) * 3])
     return names, {k: np.vstack(v) for k, v in columns.items()}, [order.index("head"), order.index("spine_03")]
 
 
@@ -479,7 +503,8 @@ def main():
     index, delta, table_rows = [], [], []
     for key, (low, high) in SLIDERS.items():
         for spec in (low, high):
-            whole = combine(spec) + (dents(neutral, SAG) if key == "skin_aging" and spec else 0)
+            bumps = {"skin_aging": WITHER, "age_sag": SAG}.get(key) if spec else None
+            whole = combine(spec) + (dents(neutral, bumps) if bumps else 0)
             d = np.rint((M @ whole) / STEP).astype(np.int64)
             ids = np.flatnonzero(np.abs(d).max(1) > 0)
             table_rows.append([len(ids)])
@@ -488,7 +513,7 @@ def main():
     out.head["sliders"] = [[k, table_rows[2 * i][0], table_rows[2 * i + 1][0]] for i, k in enumerate(SLIDERS)]
     out.array("slider_index", np.concatenate(index), "<u2")
     out.array("slider_delta", np.concatenate(delta).T, "<i2")
-    out.head["hair"], columns, out.head["hair_bones"] = hairstyles(mesh, rest, bones)
+    out.head["hair"], columns, out.head["hair_bones"] = hairstyles(mesh, neutral, rest, bones)
     for name, scale, dtype in (("hair_rest", 2000, "<u2"), ("hair_triangles", 1, "<u2"), ("hair_near", 1, "<u2"), ("hair_pull", 1, "|u1"),
                                ("hair_out", 5000, "<i2"), ("hair_tangent", 1, "|i1"), ("hair_look", 1, "|u1")):
         value = columns[name] + ([4, 0, 4] if name == "hair_rest" else 0)      # сдвиг, чтобы не было минусов
