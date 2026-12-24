@@ -244,10 +244,11 @@ fn hairline(p: vec3f) -> f32 {
 /// Зона бороды.
 fn beardline(p: vec3f) -> f32 {
     let x = abs(p.x);
-    let top = table(x, array(0.22, 0.34, 0.50, 0.66, 0.78), array(6.88, 6.80, 6.92, 7.12, 7.30));
+    let top = table(x, array(0.22, 0.34, 0.50, 0.66, 0.78), array(6.865, 6.80, 6.92, 7.12, 7.30));
     let under = table(p.z, array(0.2, 0.6, 1.0, 1.1, 1.2), array(6.45, 6.28, 6.12, 6.12, 6.12));
-    let lips = length(vec2f(x / 0.27, (p.y - 6.70) / 0.125)) - 1.0;
-    return min(min(top - p.y, p.y - under), min(p.z - 0.30, lips * 0.15));
+    let lips = length(vec2f(x / 0.258, (p.y - 6.705) / 0.114)) - 1.0;
+    let back = mix(0.30, 0.56, clamp((p.y - 6.66) / 0.26, 0.0, 1.0));
+    return min(min(top - p.y, p.y - under), min(p.z - back, lips * 0.15));
 }
 
 /// Место точки лица на развёртке головы. Те же числа, что в инструменты/модель/wrinkles.py.
@@ -356,7 +357,7 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
         normal = normalize(normal + lines.xyz);
         color *= mix(vec3f(1.0), vec3f(0.42, 0.27, 0.22), lines.w);
         color *= mix(vec3f(1.0), vec3f(0.70, 0.54, 0.44), age_spots(p) * (1.0 - lips) * 0.75);
-        let dots = 0.55 + 0.45 * smoothstep(0.35, 0.65, noise(p.xy * 130.0 + p.z * 40.0));
+        let dots = 0.55 + 0.45 * smoothstep(0.35, 0.65, noise3(p * 118.0));
         let stubble = scene.marks.w * smoothstep(-0.02, 0.09, beardline(p)) * (1.0 - lips);
         color = mix(color, scene.hair.rgb * 0.55 + scene.skin.rgb * 0.18, stubble * dots * 0.62);
         // Кожа под причёской: чтобы между прядями не светилась лысина.

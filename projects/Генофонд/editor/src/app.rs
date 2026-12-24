@@ -39,7 +39,7 @@ impl Default for Saved {
 
 fn first_person() -> Person {
     let mut p = Person { name: "Новый персонаж".into(), hairstyle: "bob".into(), age: 27.0, ..Default::default() };
-    for (s, v) in [(Slider::SkinTone, 78.0), (Slider::HairDark, 62.0), (Slider::HairRed, 28.0), (Slider::EyeDark, 34.0), (Slider::LipColor, 52.0)] {
+    for (s, v) in [(Slider::SkinTone, 80.0), (Slider::HairDark, 62.0), (Slider::HairRed, 28.0), (Slider::EyeDark, 12.0), (Slider::EyeGreen, 60.0), (Slider::LipColor, 52.0)] {
         p.set(s, v);
     }
     p
@@ -314,7 +314,9 @@ impl App {
         self.genes(ui, group);
         self.palettes(ui, group);
         let precise = self.saved.precise;
-        for role in [Role::Main, Role::Color, Role::Detail] {
+        // У кожи главное цвет, у остального форма.
+        let order = if group == Group::Skin { [Role::Color, Role::Main, Role::Detail] } else { [Role::Main, Role::Color, Role::Detail] };
+        for role in order {
             let list: Vec<Slider> = Slider::ALL.into_iter().filter(|s| s.info().group == group && s.info().role == role && (precise || s.info().simple)).collect();
             if role == Role::Detail && precise && !list.is_empty() {
                 heading(ui, "Тонкая настройка");
@@ -364,7 +366,7 @@ impl App {
     fn palettes(&mut self, ui: &mut Ui, group: Group) {
         type Colors = fn(&Person) -> eframe::egui::Rgba;
         let (sliders, samples, color): ([Slider; 2], &[(f32, f32)], Colors) = match group {
-            Group::Skin => ([Slider::SkinTone, Slider::SkinWarmth], &[(8.0, 50.0), (20.0, 55.0), (34.0, 60.0), (48.0, 62.0), (60.0, 60.0), (70.0, 56.0), (80.0, 50.0), (90.0, 40.0), (98.0, 34.0)], |p| rgba(look::skin_color(p))),
+            Group::Skin => ([Slider::SkinTone, Slider::SkinWarmth], &[(8.0, 50.0), (20.0, 55.0), (34.0, 60.0), (48.0, 62.0), (60.0, 60.0), (70.0, 56.0), (80.0, 50.0), (94.0, 38.0)], |p| rgba(look::skin_color(p))),
             Group::Hair => ([Slider::HairDark, Slider::HairRed], &[(98.0, 5.0), (80.0, 12.0), (62.0, 28.0), (52.0, 62.0), (24.0, 92.0), (38.0, 20.0), (22.0, 14.0), (4.0, 4.0)], |p| rgba(look::hair_color(&Person { age: 20.0, ..p.clone() }))),
             Group::Eyes => ([Slider::EyeDark, Slider::EyeGreen], &[(98.0, 40.0), (76.0, 40.0), (54.0, 50.0), (24.0, 95.0), (12.0, 60.0), (6.0, 5.0), (30.0, 0.0)], |p| rgba(look::iris_color(p))),
             _ => return,

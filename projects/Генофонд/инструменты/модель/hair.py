@@ -59,10 +59,11 @@ def trimmed(p):
 def beardline(p):
     """То же для бороды: щёки ниже линии от виска к углу рта, без губ и шеи."""
     x, y, z = np.abs(p[..., 0]), p[..., 1], p[..., 2]
-    top = np.interp(x, [0, 0.22, 0.34, 0.50, 0.66, 0.78], [6.90, 6.88, 6.80, 6.92, 7.12, 7.30])
+    top = np.interp(x, [0, 0.22, 0.34, 0.50, 0.66, 0.78], [6.875, 6.865, 6.80, 6.92, 7.12, 7.30])
     under = np.interp(z, [0.2, 0.6, 1.0], [6.45, 6.28, 6.12])
-    lips = np.hypot(x / 0.27, (y - 6.70) / 0.125) - 1
-    return np.minimum.reduce([top - y, y - under, z - 0.30, lips * 0.15])
+    lips = np.hypot(x / 0.258, (y - 6.705) / 0.114) - 1
+    back = np.interp(y, [6.66, 6.92], [0.30, 0.56])      # у мочки борода кончается перед ухом
+    return np.minimum.reduce([top - y, y - under, z - back, lips * 0.15])
 
 
 @dataclass
@@ -72,7 +73,7 @@ class Style:
     length: float = 9.0
     flow: object = None                                 # направление расчёсывания f(точка) -> вектор
     count: int = 150
-    radius: float = 0.115
+    radius: object = 0.115                              # толщина пряди: число или f(корень)
     lift: float = 0.07                                  # высота прядей над кожей
     cap: float = 0.05                                   # толщина подложки, чтобы не было дыр
     fade: float = 0.16                                  # на каком расстоянии от края она набирает толщину
@@ -83,6 +84,7 @@ class Style:
     blend: float = 0.035
     noise: float = 0.0                                  # бугорки для кудрей и афро
     region: object = None
+    bare: object = None                                 # где вместо прядей только ровная подложка f(корни)
     front: float = 0.0                                  # до какой высоты чёлка, 0: чёлки нет
     triangles: int = 3000
     seed: int = 1
@@ -148,7 +150,8 @@ def grow(style, head, roots, normals, rng):
     taper = np.interp(t, [0, 0.15, 0.65, 1.0], [0.75, 1.0, 0.92, 0.30])
     if style.gather is not None:
         taper = np.interp(t, [0, 0.2, 1.0], [0.8, 1.0, 0.8])
-    return path, style.radius * rng.uniform(0.8, 1.2, n)[:, None] * taper, count
+    thick = style.radius(roots) if callable(style.radius) else np.full(n, float(style.radius))
+    return path, (thick * rng.uniform(0.8, 1.2, n))[:, None] * taper, count
 
 
 def segments(lines):
@@ -235,8 +238,10 @@ def build(style, head, scalp_points, scalp_normals):
     points, normals = scalp_points[ok], scalp_normals[ok]
     lines = []
     if style.count:
-        chosen = spread(points, style.count, rng)
-        path, radius, count = grow(style, head, points[chosen], normals[chosen], rng)
+        open_ = ~style.bare(points) if style.bare else np.ones(len(points), bool)
+        starts, up = points[open_], normals[open_]
+        chosen = spread(starts, style.count, rng)
+        path, radius, count = grow(style, head, starts[chosen], up[chosen], rng)
         lines = [(path[i, :count[i] + 1], radius[i, :count[i] + 1]) for i in range(len(path))]
     if style.extra:
         lines += style.extra(rng)
@@ -390,18 +395,20 @@ def styles():
 
 
 def beards():
-    down = lambda p, q: np.stack([-0.25 * q[:, 0], np.full(len(p), -1.0), np.full(len(p), 0.12)], 1)
+    # Над губой волосы идут вдоль неё к углам рта, ниже падают вниз.
+    along = lambda q: ((q[:, 1] > 6.76) & (np.abs(q[:, 0]) < 0.31))[:, None]
+    down = lambda p, q: np.where(along(q), np.stack([np.sign(q[:, 0]) * 1.0, np.full(len(p), -0.22), np.zeros(len(p))], 1),
+                                 np.stack([-0.25 * q[:, 0], np.full(len(p), -1.0), np.full(len(p), 0.12)], 1))
     chin = lambda p: np.minimum(beardline(p), 0.30 - np.abs(p[..., 0]))
     lip = lambda p: np.minimum.reduce([beardline(p), p[..., 1] - 6.79, 0.34 - np.abs(p[..., 0])])
     part = lambda p, q: np.stack([np.sign(q[:, 0]) * 1.0, np.full(len(p), -0.45), np.zeros(len(p))], 1)
-    short = dict(face=False, gravity=0.8, blend=0.03)
-    # Над губой и под ней только короткая щетина, иначе пряди закрывают рот.
-    grown = lambda size: (lambda r: np.where((r[:, 1] > 6.50) & (np.abs(r[:, 0]) < 0.30), 0.03, size))
+    # По бокам рта и под губой прядей нет, только ровная подложка: иначе они лезут на губы, как клыки.
+    short = dict(face=False, gravity=0.8, blend=0.03, bare=lambda r: (r[:, 1] > 6.52) & (r[:, 1] < 6.80) & (np.abs(r[:, 0]) < 0.33))
     return {
-        "short": ("Короткая", Style(region=beardline, flow=down, end=6.18, length=grown(0.13), count=130, radius=0.050, lift=0.030, cap=0.055, triangles=1500, seed=21, **short)),
-        "full": ("Полная", Style(region=beardline, flow=down, end=5.72, length=grown(0.62), count=130, radius=0.080, lift=0.055, cap=0.075, triangles=1900, seed=22, **short)),
-        "goatee": ("Эспаньолка", Style(region=chin, flow=down, end=5.98, length=grown(0.32), count=60, radius=0.06, lift=0.04, cap=0.055, triangles=900, seed=23, **short)),
-        "moustache": ("Усы", Style(region=lip, flow=part, end=6.55, length=0.34, count=26, radius=0.05, lift=0.05, cap=0.04, triangles=700, seed=24, **short)),
+        "short": ("Короткая", Style(region=beardline, flow=down, end=6.18, length=lambda r: np.where(r[:, 1] > 6.80, np.where(np.abs(r[:, 0]) < 0.31, 0.24, 0.13), 0.13), count=130, radius=0.046, lift=0.030, cap=0.060, triangles=1500, seed=21, **short)),
+        "full": ("Полная", Style(region=beardline, flow=down, end=5.72, length=lambda r: np.where((r[:, 1] > 6.80) & (np.abs(r[:, 0]) < 0.31), 0.30, 0.62), count=130, radius=lambda r: np.where((r[:, 1] > 6.80) & (np.abs(r[:, 0]) < 0.31), 0.055, 0.080), lift=0.055, cap=0.075, triangles=1900, seed=22, **short)),
+        "goatee": ("Эспаньолка", Style(region=chin, flow=down, end=5.98, length=lambda r: np.where(r[:, 1] > 6.80, 0.24, 0.32), count=60, radius=0.052, lift=0.04, cap=0.055, triangles=900, seed=23, **short)),
+        "moustache": ("Усы", Style(region=lip, flow=part, end=6.55, length=0.34, count=26, radius=0.05, lift=0.05, cap=0.04, triangles=700, seed=24, **{**short, "bare": None})),
     }
 
 
@@ -409,5 +416,5 @@ def build_named(job, heads, points, normals):
     """Одна причёска по имени: так их можно лепить параллельно."""
     kind, key = job
     style = (styles() if kind == "hair" else beards())[key][1]
-    covered = style.ears or kind == "beard"
+    covered = style.ears
     return dict(build(style, heads[covered], points, normals), ears_covered=covered)

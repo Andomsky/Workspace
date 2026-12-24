@@ -2,8 +2,9 @@
 //!
 //! cargo run --example snapshot -- лист.json снимок.png
 //! лист.json: {"columns": 4, "size": [300, 380], "shots": [{"person": {...}, "view": "face", "yaw": 20}]}
+//! Вместо person можно дать "random": 7, тогда снимет случайного человека с этим зерном.
 
-use genofond_core::Person;
+use genofond_core::{Person, random::Random};
 use genofond_engine::{Backdrop, Eyes, Frame, Framing, Model, Motion, Renderer};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -19,6 +20,7 @@ struct Sheet {
 #[serde(default)]
 struct Shot {
     person: Person,
+    random: Option<u64>,
     view: String,
     yaw: f32,
     pitch: f32,
@@ -30,7 +32,7 @@ struct Shot {
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0 }
+        Shot { person: Person::default(), random: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0 }
     }
 }
 
@@ -45,7 +47,7 @@ fn main() {
     let rows = (sheet.shots.len() as u32).div_ceil(sheet.columns);
     let mut out = image::RgbaImage::new(w * sheet.columns, h * rows);
     for (i, shot) in sheet.shots.iter().enumerate() {
-        renderer.set_person(&shot.person);
+        renderer.set_person(&shot.random.map_or_else(|| shot.person.clone(), |seed| Random::new(seed).person()));
         let framing = match shot.view.as_str() { "body" => Framing::Body, "bust" => Framing::Bust, _ => Framing::Face };
         let mut camera = renderer.camera(framing, w as f32 / h as f32);
         camera.yaw = shot.yaw.to_radians();
