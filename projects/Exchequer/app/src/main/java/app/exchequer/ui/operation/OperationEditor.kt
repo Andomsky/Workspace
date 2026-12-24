@@ -259,7 +259,8 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
         }
         AccountSheet(if (form.type == OpType.INCOME) "Счёт зачисления" else "Счёт списания", options, form.accountId, {
             form.accountId = it.id
-            if (transfer && form.targetId != null && form.amount == 0L) field = Field.SUM
+            // Сумма введена, счёт выбран: убираем клавиши, чтобы были видны дата, повтор и примечания.
+            if (form.amount > 0) field = Field.NONE else if (!transfer || form.targetId != null) field = Field.SUM
         }, { pickSource = false }, onCreate = { nav.go(Route.EditAccount()) })
     }
     if (pickTarget) {

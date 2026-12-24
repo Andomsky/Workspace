@@ -99,7 +99,7 @@ fun WidgetScreen() {
             }
         }
     }
-    help?.let { (title, text) -> AskDialog(title, text, yes = "Понятно", onYes = { help = null }, onNo = { help = null }, no = "Закрыть") }
+    help?.let { (title, text) -> AskDialog(title, text, yes = "Понятно", no = null, onYes = { help = null }, onNo = { help = null }) }
 }
 
 @Composable

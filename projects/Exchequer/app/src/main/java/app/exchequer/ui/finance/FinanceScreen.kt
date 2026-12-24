@@ -115,7 +115,11 @@ fun FinanceScreen(openMenu: () -> Unit) {
                 PeriodBar(shift, { shift = it })
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.Center) {
                     Text("Общий баланс  ", style = Ui.small, color = Ui.colors.soft)
-                    Text(data.totals.joinToString("  ·  ") { data.money(it.balance, it.currency) }.ifEmpty { "нет счетов" }, style = Ui.small, color = Ui.colors.text)
+                    if (data.totals.isEmpty()) Text("нет счетов", style = Ui.small, color = Ui.colors.text)
+                    data.totals.forEachIndexed { i, total ->
+                        if (i > 0) Text("  ·  ", style = Ui.small, color = Ui.colors.soft)
+                        Text(money(total.balance, total.currency), style = Ui.small, color = if (total.balance < 0) Ui.colors.expense else Ui.colors.text)
+                    }
                 }
                 if (data.currencies.size > 1) {
                     Segments(data.currencies.map { it to Currencies.symbol(it) }, currency, { actions.set(Keys.CURRENCY, it) }, Modifier.fillMaxWidth().padding(bottom = 10.dp))

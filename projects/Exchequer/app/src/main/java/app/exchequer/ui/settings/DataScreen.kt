@@ -138,7 +138,7 @@ fun DataScreen() {
             }
         }
     }
-    problem?.let { AskDialog("Не получилось", it, yes = "Понятно", onYes = { problem = null }, onNo = { problem = null }, no = "Закрыть") }
+    problem?.let { AskDialog("Не получилось", it, yes = "Понятно", no = null, onYes = { problem = null }, onNo = { problem = null }) }
 }
 
 private fun folderName(uri: String): String = Uri.decode(uri).substringAfterLast(':').ifEmpty { "Память телефона" }

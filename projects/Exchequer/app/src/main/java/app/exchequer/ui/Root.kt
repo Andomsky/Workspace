@@ -283,7 +283,7 @@ private fun MissedMoney() {
     val text = data.alerts.joinToString("\n\n") {
         "${Dates.full(it.date)} произошло списание по операции «${it.title}», однако на вашем счёте было недостаточно средств."
     }
-    AskDialog("Не хватило средств", "$text\n\nПри необходимости внесите корректировки.", yes = "Понятно", onYes = { actions.act { clearAlerts() } }, no = "Позже", onNo = { actions.act { clearAlerts() } }, onDismiss = { actions.act { clearAlerts() } })
+    AskDialog("Не хватило средств", "$text\n\nПри необходимости внесите корректировки.", yes = "Понятно", no = null, onYes = { actions.act { clearAlerts() } }, onNo = { actions.act { clearAlerts() } })
 }
 
 /** Разрешение на уведомления просим один раз и только когда появилось о чём напоминать. */

@@ -20,5 +20,6 @@ class SettingsShots : ShotTest() {
     @Test fun widget() { show { WidgetScreen() }; shot("widget-setup") }
     @Test fun quick() { show { QuickAdd(false, {}, {}, {}) }; "350".forEach { tap(it.toString()) }; shot("quick-add") }
     @Test fun menu() { show { Menu {} }; shot("menu") }
+    @Test fun thanks() { show { ThanksScreen() }; shot("thanks"); tap("Лицензии"); shot("licenses") }
     @Test fun welcome() { show { WelcomeScreen() }; shot("welcome") }
 }

@@ -52,7 +52,7 @@ fun rememberRestore(): () -> Unit {
             }
         }
     }
-    problem?.let { AskDialog("Не получилось", it, yes = "Понятно", onYes = { problem = null }, onNo = { problem = null }, no = "Закрыть") }
+    problem?.let { AskDialog("Не получилось", it, yes = "Понятно", no = null, onYes = { problem = null }, onNo = { problem = null }) }
     found?.let { file ->
         val made = runCatching { LocalDateTime.parse(file.createdAt).toLocalDate() }.getOrNull()
         val replaces = if (data.accounts.isEmpty()) "" else " Она полностью заменит то, что сейчас в приложении. Если текущие данные нужны, сначала сохраните их копию."

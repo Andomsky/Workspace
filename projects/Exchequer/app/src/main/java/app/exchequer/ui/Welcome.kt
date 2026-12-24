@@ -3,7 +3,6 @@ package app.exchequer.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -40,6 +40,7 @@ import app.exchequer.ui.parts.FieldRow
 import app.exchequer.ui.parts.MainButton
 import app.exchequer.ui.parts.Page
 import app.exchequer.ui.parts.Panel
+import app.exchequer.ui.parts.Sheet
 import app.exchequer.ui.parts.SwitchRow
 import app.exchequer.ui.parts.TextAction
 import app.exchequer.ui.settings.rememberRestore
@@ -104,12 +105,21 @@ fun WelcomeScreen() {
 /** Заглушка «Благодарность»: наполнение решит владелец позже. */
 @Composable
 fun ThanksScreen() {
+    var licenses by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         AppBar("Благодарность")
         Column(Modifier.fillMaxWidth().weight(1f).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Image(painterResource(R.drawable.launcher_coin), null, Modifier.size(210.dp))
             Text("Спасибо, что пользуетесь Exchequer", style = Ui.title, color = Ui.colors.text, textAlign = TextAlign.Center)
-            Row(Modifier.padding(top = 8.dp)) { Text("Версия ${BuildConfig.VERSION_NAME}", style = Ui.small, color = Ui.colors.soft) }
+            Text("Версия ${BuildConfig.VERSION_NAME}", style = Ui.small, color = Ui.colors.soft, modifier = Modifier.padding(vertical = 8.dp))
+            TextAction("Лицензии", { licenses = true }, color = Ui.colors.soft)
+        }
+    }
+    if (licenses) {
+        val context = LocalContext.current
+        val text = remember { context.assets.open("licenses.txt").bufferedReader().use { it.readText() } }
+        Sheet("Лицензии", { licenses = false }) {
+            Text(text, style = Ui.small, color = Ui.colors.soft, modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
         }
     }
 }

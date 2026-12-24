@@ -172,4 +172,64 @@ class FlowTest {
         assertEquals(listOf(21, 23, 24), data().operations.map { it.date.dayOfMonth })
         assertEquals(TODAY.plusDays(1), data().scheduled.single().nextDate)
     }
+
+    @Test fun `удаление счёта предлагает перевести остаток`() {
+        start()
+        tap("Счета"); tap("Наличные"); tap("Редактировать счёт"); tap("Удалить счёт")
+        waitFor("Куда перевести остаток?"); shot("delete-account")
+        tap("Удалить", last = true)
+        waitFor("Вернуть из архива")
+        assertEquals(listOf("Дебетовая карта"), data().liveAccounts.map { it.name })
+        assertEquals(3_000.rub, data().states.values.first { it.account.name == "Дебетовая карта" }.balance)
+        assertEquals(OpType.TRANSFER, data().operations.single().type)
+    }
+
+    @Test fun `удалённая категория уходит в архив и возвращается сбросом`() {
+        start()
+        tap("Добавить операцию"); tap("Настройки"); tap("Удалить Кафе"); tap("Удалить", last = true)
+        rule.waitUntil(5_000) { data().categories.first { it.standardKey == "cafe" }.archived }
+        shot("category-archived")
+        tap("Сброс категорий"); tap("Сбросить категории по умолчанию"); tap("Сбросить", last = true)
+        rule.waitUntil(5_000) { !data().categories.first { it.standardKey == "cafe" }.archived }
+    }
+
+    @Test fun `все невыбранные категории можно снимать и возвращать`() {
+        start()
+        tap("Меню"); tap("Бюджеты", last = true); tap("Создать бюджет")
+        tap("Нажмите, чтобы изменить"); type("500"); tap("Готово")
+        write("Название", "Прочее")
+        tap("Все невыбранные категории"); tap("Кафе"); tap("Транспорт"); tap("Транспорт"); tap("Продукты"); tap("Продукты")
+        tap("Сохранить")
+        rule.waitUntil(5_000) { data().engine.plans.isNotEmpty() }
+        val rule = data().engine.plans.single().rules.single()
+        val names = { ids: Set<Long> -> ids.map { data().category(it)!!.name } }
+        assertEquals(listOf("Кафе"), names(rule.excluded))
+        assertEquals(emptyList<String>(), names(rule.included))
+    }
+
+    @Test fun `перевод между валютами спрашивает обе суммы`() {
+        start()
+        tap("Счета"); tap("Добавить счёт"); tap("Валюта"); tap("USD $")
+        tap("Сохранить счёт")
+        rule.waitUntil(5_000) { data().accounts.size == 3 }
+        tap("Добавить операцию"); tap("Переводы"); tap("Откуда"); tap("Наличные", last = true)
+        tap("Куда"); tap("0 $".replace(' ', '\u00A0'), last = true)
+        type("900"); waitFor("Укажите сумму зачисления"); tap("Укажите сумму зачисления"); type("10")
+        shot("two-currencies")
+        tap("Перевести")
+        rule.waitUntil(5_000) { data().operations.isNotEmpty() }
+        val transfer = data().operations.single()
+        assertEquals(900.rub to 10.rub, transfer.amount to transfer.toAmount)
+        assertEquals(listOf(2_100.rub, 10.rub), data().totals.map { it.balance })
+    }
+
+    @Test fun `поиск находит по примечанию`() {
+        start()
+        tap("Добавить операцию"); tap("Продукты"); type("77")
+        tap("Выберите счёт списания"); tap("Наличные", last = true)
+        write("Примечания", "Хлеб бородинский"); tap("Добавить операцию", last = true)
+        waitFor("Финансы"); tap("Поиск"); write("Что искать", "ХЛЕБ")
+        waitFor("Хлеб бородинский")
+        write("Что искать", " нет такого"); waitFor("Ничего не нашлось")
+    }
 }

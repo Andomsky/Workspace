@@ -162,7 +162,8 @@ fun EditPlanScreen(id: Long) {
         OperationEditor(form, FormMode.PLAN) { result ->
             val moved = form.date != plan.nextDate || form.repeat != plan.repeat || form.customDays != plan.customDays
             val edited = form.plan(result.toAmount).copy(
-                id = id, active = plan.active || moved,
+                // Завершённый план с новой датой снова начинает работать, выключенный остаётся выключенным.
+                id = id, active = plan.active || (plan.nextDate == null && moved),
                 // Если дату и период не трогали, точка отсчёта прежняя: 31-е число не съедет на 28-е.
                 startDate = if (moved) form.date else plan.startDate,
             )

@@ -150,19 +150,21 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
             Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Ui.colors.background)
                 // Нажатия по самому окну не должны его закрывать.
                 .clickable(remember { MutableInteractionSource() }, null) {}
-                .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
+                .navigationBarsPadding().padding(top = 12.dp, bottom = 14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Лента категорий идёт от края до края, у остального поля по бокам.
+            val sides = Modifier.padding(horizontal = 16.dp)
+            Row(sides, verticalAlignment = Alignment.CenterVertically) {
                 Segments(listOf(false to "Расход", true to "Доход"), income, { income = it }, Modifier.weight(1f))
                 IconAction(R.drawable.ic_close, "Закрыть", onClose, tint = Ui.colors.soft)
             }
             if (data.spendingAccounts.isEmpty()) {
                 Empty("Сначала нужен счёт", "Откройте Exchequer и добавьте наличные или карту.")
-                MainButton("Открыть приложение", onOpenApp)
+                MainButton("Открыть приложение", onOpenApp, sides)
                 return@Column
             }
-            CalculatorValue(sum, account?.currency ?: data.currency, Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp))
-            LazyRow(contentPadding = PaddingValues(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            CalculatorValue(sum, account?.currency ?: data.currency, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp))
+            LazyRow(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(categories, key = { it.id }) { item ->
                     Column(
                         Modifier.width(76.dp.withFont()).clip(CardShape).clickable { categoryId = item.id }.padding(vertical = 6.dp),
@@ -173,8 +175,8 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
                     }
                 }
             }
-            CalculatorPad(sum, { text = it.text }, keyHeight = 48.dp)
-            Column(Modifier.padding(top = 10.dp)) {
+            CalculatorPad(sum, { text = it.text }, sides, keyHeight = 48.dp)
+            Column(sides.padding(top = 10.dp)) {
                 StepButton(
                     if (income) "Записать доход" else "Записать расход", ::save,
                     when {
@@ -187,7 +189,7 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
             }
             // Маленькая кнопка смены счёта появляется, когда начали вводить сумму.
             if (text.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Row(sides.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (account == null) "Счёт не выбран" else "${if (income) "На счёт" else "Со счёта"}: ${account.name}", style = Ui.small, color = Ui.colors.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     TextAction(if (account == null) "Выбрать" else "Сменить счёт", { pickAccount = true })
                 }

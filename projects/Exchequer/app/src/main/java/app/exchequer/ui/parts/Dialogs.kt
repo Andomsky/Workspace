@@ -36,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.exchequer.R
@@ -49,7 +48,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 
-/** Вопрос с крестиком и галочкой. [choice]: оба ответа равноправны, крестик выглядел бы отменой. */
+/** Вопрос с крестиком и галочкой. [no] = null: сообщение с одной кнопкой. [choice]: оба ответа равноправны, крестик выглядел бы отменой. */
 @Composable
 fun AskDialog(
     title: String,
@@ -57,7 +56,7 @@ fun AskDialog(
     yes: String,
     onYes: () -> Unit,
     onNo: () -> Unit,
-    no: String = "Отмена",
+    no: String? = "Отмена",
     onDismiss: () -> Unit = onNo,
     danger: Boolean = false,
     choice: Boolean = false,
@@ -74,7 +73,7 @@ fun AskDialog(
                 extra?.invoke(this)
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DialogButton(no, R.drawable.ic_close.takeIf { !choice }, Ui.colors.inset, Ui.colors.text, onNo, Modifier.weight(1f))
+                if (no != null) DialogButton(no, R.drawable.ic_close.takeIf { !choice }, Ui.colors.inset, Ui.colors.text, onNo, Modifier.weight(1f))
                 DialogButton(yes, R.drawable.ic_check.takeIf { !choice }, if (danger) Ui.colors.expense else Ui.colors.accent, Ui.colors.onAccent, onYes, Modifier.weight(1f))
             }
         }
@@ -91,7 +90,7 @@ private fun DialogButton(text: String, @DrawableRes icon: Int?, back: Color, ink
             Icon(painterResource(icon), null, Modifier.size(18.dp), tint = ink)
             Spacer(Modifier.width(6.dp))
         }
-        Text(text, style = Ui.strong, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        FitText(text, Ui.strong, color = ink)
     }
 }
 
