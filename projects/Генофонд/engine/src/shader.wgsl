@@ -77,6 +77,52 @@ fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
     return scene.sun_proj * pose(v) * vec4f(v.position, 1.0);
 }
 
+// --- Пиксельные текстуры ------------------------------------------------------------
+// Модель гладкая, а рисунок пиксельный: цвет и свет каждой точки считаем не в ней самой,
+// а в центре пикселя текстуры. Отдельные картинки для этого не нужны.
+
+/// Сколько пикселей текстуры в 10 сантиметрах: 2 мм на коже, 4 мм на ткани и волосах.
+const SKIN_PIXELS = 50.0;
+const CLOTH_PIXELS = 25.0;
+/// Глаз мелкий, но на нём держится взгляд: пиксель 0,8 мм.
+const EYE_PIXELS = 125.0;
+
+/// На сколько точек экрана сдвинуться, чтобы попасть в центр пикселя текстуры.
+/// at: место на развёртке, в пикселях текстуры.
+fn to_texel(at: vec2f) -> vec2f {
+    let x = dpdx(at);
+    let y = dpdy(at);
+    let d = floor(at) + 0.5 - at;
+    let det = x.x * y.y - x.y * y.x;
+    let shift = vec2f(y.y * d.x - y.x * d.y, x.x * d.y - x.y * d.x) / select(det, 1e-9, abs(det) < 1e-9);
+    // Издалека пиксель текстуры мельче точки экрана: рисуем гладко, иначе будет рябить.
+    let far = smoothstep(0.45, 0.9, max(length(x), length(y)));
+    return clamp(shift, vec2f(-80.0), vec2f(80.0)) * (1.0 - far);
+}
+
+/// Развёртка по той стороне, куда смотрит поверхность: для одежды, волос и тела.
+fn side_view(p: vec3f) -> vec2f {
+    let n = abs(cross(dpdx(p), dpdy(p)));
+    let front = select(p.xy, p.zy, n.x > n.z);
+    return select(front, p.xz, n.y > max(n.x, n.z) * 1.4);
+}
+
+/// Развёртка головы вокруг вертикальной оси, макушка отдельно.
+fn around_head(p: vec3f) -> vec2f {
+    return select(vec2f(atan2(p.x, p.z - 0.45) * 0.95, p.y), p.xz, p.y > 8.12);
+}
+
+/// Та же точка, но в центре пикселя текстуры.
+fn snapped(raw: Pixel, o: vec2f) -> Pixel {
+    var p = raw;
+    p.world += dpdx(raw.world) * o.x + dpdy(raw.world) * o.y;
+    p.normal += dpdx(raw.normal) * o.x + dpdy(raw.normal) * o.y;
+    p.rest += dpdx(raw.rest) * o.x + dpdy(raw.rest) * o.y;
+    p.masks = clamp(raw.masks + dpdx(raw.masks) * o.x + dpdy(raw.masks) * o.y, vec4f(0.0), vec4f(1.0));
+    p.edge += dpdx(raw.edge) * o.x + dpdy(raw.edge) * o.y;
+    return p;
+}
+
 // --- Свет ---------------------------------------------------------------------------
 
 fn shadow(world: vec3f, n: vec3f) -> f32 {
@@ -280,25 +326,29 @@ fn furrow(height: f32, k: f32) -> f32 {
     return max(h, 0.0) * k * min(k, 1.0) - valley;
 }
 
-fn relief(uv: vec2f, dx: vec2f, dy: vec2f, k: vec2f) -> f32 {
-    let t = textureSampleGrad(wrinkle_map, wrinkle_sampler, uv, dx, dy);
+fn relief(uv: vec2f, k: vec2f) -> f32 {
+    let t = textureSampleLevel(wrinkle_map, wrinkle_sampler, uv, 0.0);
     return furrow(t.r, k.x) + 0.55 * furrow(t.g, k.y);
 }
 
-/// Морщины. Возвращает сдвиг нормали и тень на дне борозд.
-fn wrinkles(p: vec3f, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
+/// Морщины пиксельными линиями. Возвращает сдвиг нормали и темноту линии в этом пикселе.
+fn wrinkles(p: vec3f, uv: vec2f) -> vec4f {
     let k = vec2f(0.62 * scene.age.x + 0.45 * scene.age.y, 0.85 * scene.age.y);
     if (max(k.x, k.y) < 0.03) { return vec4f(0.0); }
-    let e = vec2f(1.0 / 1280.0, 1.0 / 800.0) * 1.3;
-    let here = relief(uv, dx, dy, k);
-    let across = relief(uv + vec2f(e.x, 0.0), dx, dy, k) - relief(uv - vec2f(e.x, 0.0), dx, dy, k);
-    let down = relief(uv + vec2f(0.0, e.y), dx, dy, k) - relief(uv - vec2f(0.0, e.y), dx, dy, k);
-    // Глубина борозды около 2 мм; наклон считаем по длине на коже.
-    let slope = vec2f(across / (2.0 * e.x * 4.8), -down / (2.0 * e.y * 3.0)) * 0.020;
+    let pixel = vec2f(1.0 / 4.8, 1.0 / 3.0) / SKIN_PIXELS;                    // пиксель кожи на карте морщин
+    // Борозда тоньше пикселя, поэтому ищем её дно по всему пикселю, а не в одной точке.
+    var deep = relief(uv, k);
+    for (var i = -1.0; i <= 1.0; i += 2.0) {
+        deep = min(deep, min(relief(uv + pixel * vec2f(0.32, 0.32 * i), k), relief(uv + pixel * vec2f(-0.32, 0.32 * i), k)));
+    }
+    // Кожа по сторонам борозды наклонена: пиксель над линией светлее, под ней темнее.
+    let across = relief(uv + vec2f(pixel.x, 0.0), k) - relief(uv - vec2f(pixel.x, 0.0), k);
+    let down = relief(uv + vec2f(0.0, pixel.y), k) - relief(uv - vec2f(0.0, pixel.y), k);
+    let slope = vec2f(across, -down) * 0.42;
     let turn = atan2(p.x, p.z - 0.45);
     let side = vec3f(cos(turn), 0.0, -sin(turn));
-    let steep = slope / (1.0 + 0.35 * length(slope));
-    return vec4f(-side * steep.x - vec3f(0.0, steep.y, 0.0), clamp(-here * 0.62, 0.0, 0.80));
+    let steep = slope / (1.0 + 0.6 * length(slope));
+    return vec4f(-side * steep.x - vec3f(0.0, steep.y, 0.0), smoothstep(0.12, 0.62, -deep) * 0.86);
 }
 
 /// Насколько точка выше (плюс) или ниже (минус) линии между губами.
@@ -326,7 +376,9 @@ fn age_spots(p: vec3f) -> f32 {
 }
 
 @fragment
-fn fs_skin(in: Pixel) -> @location(0) vec4f {
+fn fs_skin(raw: Pixel) -> @location(0) vec4f {
+    let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
+    let in = snapped(raw, to_texel(select(side_view(raw.rest), around_head(raw.rest), head) * SKIN_PIXELS));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     var color = scene.skin.rgb;
@@ -336,15 +388,16 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
     let side = vec2f(abs(p.x), p.y);
     let uv = unroll(p);
     // Производные считаем до любых условий: иначе браузер с WebGPU не примет шейдер.
-    let dx = dpdx(uv);
-    let dy = dpdy(uv);
-    let grain = fwidth(p.x);
+    let grain = fwidth(raw.rest.x);
     var mouth = 0.0;
     if (face) {
         mouth = smoothstep(0.02, 0.35, in.masks.x);
         // Лоб, нос и верх щёк чуть жирнее, поэтому блестят сильнее остального лица.
         let oily = spot(p.xy, vec2f(0.0, 7.08), vec2f(0.11, 0.24)) + 0.7 * spot(p.xy, vec2f(0.0, 7.80), vec2f(0.34, 0.16)) + 0.5 * spot(side, vec2f(0.40, 7.14), vec2f(0.13, 0.09));
         rough -= 0.10 * min(oily, 1.0);
+        // Соседние пиксели кожи чуть разного тона, иначе она выглядит литой.
+        let tone_ = hash(floor(around_head(p) * SKIN_PIXELS) + 0.5);
+        color *= 1.0 + 0.045 * (tone_ - 0.5) + 0.05 * (noise3(p * 6.0) - 0.5);
         let warm = scene.skin.w * (spot(side, vec2f(0.40, 7.00), vec2f(0.20, 0.16)) * 0.75 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.12, 0.10)) * 0.65
                  + in.masks.z * 0.55 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.25);
         color *= mix(vec3f(1.0), vec3f(1.10, 0.66, 0.62), clamp(warm, 0.0, 0.9));
@@ -373,9 +426,9 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
         }
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p.xy) * step(0.5, p.z) * (1.0 - lips) * 0.62);
         color *= mix(vec3f(1.0), vec3f(0.30, 0.19, 0.16), moles(p.xy) * step(0.3, p.z) * 0.9);
-        let lines = wrinkles(p, uv, dx, dy);
+        let lines = wrinkles(p, uv);
         normal = normalize(normal + lines.xyz);
-        color *= mix(vec3f(1.0), vec3f(0.42, 0.27, 0.22), lines.w);
+        color *= mix(vec3f(1.0), vec3f(0.36, 0.23, 0.19), lines.w);
         color *= mix(vec3f(1.0), vec3f(0.70, 0.54, 0.44), age_spots(p) * (1.0 - lips) * 0.75);
         let dots = 0.55 + 0.45 * smoothstep(0.35, 0.65, noise3(p * 118.0));
         let stubble = scene.marks.w * smoothstep(-0.02, 0.09, beardline(p)) * (1.0 - lips);
@@ -396,7 +449,8 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
 // --- Глаза --------------------------------------------------------------------------
 
 @fragment
-fn fs_eye(in: Pixel) -> @location(0) vec4f {
+fn fs_eye(raw: Pixel) -> @location(0) vec4f {
+    let in = snapped(raw, to_texel(raw.rest.xy * EYE_PIXELS));
     let centre = vec3f(sign(in.rest.x) * 0.289, 7.383, 1.18);
     let d = normalize(in.rest - centre);
     let gaze = normalize(scene.gaze.xyz);
@@ -458,7 +512,13 @@ fn vs_hair(v: Vertex) -> HairPixel {
 }
 
 @fragment
-fn fs_hair(in: HairPixel) -> @location(0) vec4f {
+fn fs_hair(raw: HairPixel) -> @location(0) vec4f {
+    var in = raw;
+    let o = to_texel(side_view(raw.rest) * CLOTH_PIXELS);
+    in.world += dpdx(raw.world) * o.x + dpdy(raw.world) * o.y;
+    in.normal += dpdx(raw.normal) * o.x + dpdy(raw.normal) * o.y;
+    in.rest += dpdx(raw.rest) * o.x + dpdy(raw.rest) * o.y;
+    in.look = clamp(raw.look + dpdx(raw.look) * o.x + dpdy(raw.look) * o.y, vec4f(0.0), vec4f(1.0));
     let n = normalize(in.normal);
     let t = normalize(in.tangent - n * dot(in.tangent, n) + vec3f(1e-4));
     let curl = scene.brow_more.z;
@@ -470,12 +530,12 @@ fn fs_hair(in: HairPixel) -> @location(0) vec4f {
     s = normalize(s + side * sin(dot(in.rest, vec3f(9.0, 31.0, 13.0)) + in.look.y * 9.0) * curl * 0.9);
     var fine = 0.0;
     for (var k = -4.0; k <= 4.0; k += 1.0) {
-        fine += noise3(in.rest * vec3f(61.0, 57.0, 59.0) + s * k * 0.95);
+        fine += noise3(in.rest * vec3f(19.0, 17.5, 18.3) + s * k * 0.95);      // прядь шириной в 1-2 пикселя
     }
     fine = clamp((fine / 9.0 - 0.5) * 2.0 + 0.5, 0.0, 1.0);
-    let grain = noise3(in.rest * 38.0) * 0.6 + noise3(in.rest * 77.0) * 0.4;
-    // Издалека волоски мельче пикселя: гасим их, чтобы не рябило.
-    let near = 1.0 - smoothstep(0.25, 0.9, length(fwidth(in.rest)) * 40.0);
+    let grain = noise3(in.rest * 14.0) * 0.45 + hash3(floor(in.rest * CLOTH_PIXELS)) * 0.55;
+    // Издалека волоски мельче точки экрана: гасим их, чтобы не рябило.
+    let near = 1.0 - smoothstep(0.6, 1.6, length(fwidth(raw.rest)) * 22.0);
     let detail = mix(0.5, mix(fine, grain, fuzz), near);
     let across = normalize(cross(n, t));
     let normal = normalize(n + (across * (1.0 - fuzz) + (across + t) * fuzz) * (detail - 0.5) * (0.75 - 0.45 * fuzz));
@@ -488,72 +548,70 @@ fn fs_hair(in: HairPixel) -> @location(0) vec4f {
     let h = normalize(normalize(SUN) + v);
     // Блик волос тянется поперёк прядей и рвётся на отдельные волоски: у каждого свой наклон.
     // Первый блик белый и узкий, второй шире, цвета самих волос и ближе к концам.
-    let tilt = (detail - 0.5) * 1.5 + (in.look.y - 0.5) * 0.22;
+    let tilt = (detail - 0.5) * 0.55 + (in.look.y - 0.5) * 0.20;
     let first = dot(normalize(t + n * (tilt - 0.06)), h);
     let second = dot(normalize(t + n * (tilt + 0.16)), h);
-    let thread = smoothstep(0.42, 0.86, detail);
+    let thread = smoothstep(0.30, 0.80, detail);
     let light = max(dot(n, normalize(SUN)) + 0.20, 0.0) * shadow(in.world, n) * ao * (1.0 - fuzz) * near;
-    out += (pow(max(1.0 - first * first, 0.0), 60.0) * 0.050 * thread * vec3f(1.0, 0.96, 0.90)
-          + pow(max(1.0 - second * second, 0.0), 11.0) * 0.16 * (0.35 + 0.65 * thread) * scene.hair.rgb) * light;
+    out += (pow(max(1.0 - first * first, 0.0), 26.0) * 0.022 * thread * vec3f(1.0, 0.95, 0.88)
+          + pow(max(1.0 - second * second, 0.0), 8.0) * 0.20 * (0.35 + 0.65 * thread) * scene.hair.rgb) * light;
     return vec4f(screen(out), 1.0);
 }
 
 // --- Одежда -------------------------------------------------------------------------
 
-/// Рисунок ниток: 0 щель, 1 нитка. Издалека переходит в ровный тон.
-fn threads(p: vec3f, near: f32) -> f32 {
-    let along = noise3(p * vec3f(150.0, 26.0, 150.0));
-    let over = noise3(p * vec3f(26.0, 150.0, 26.0) + 9.0);
-    return mix(0.55, clamp((max(along, over) - 0.30) * 1.7, 0.0, 1.0), near);
+/// Полотняное переплетение: в шахматном порядке то нитка вдоль, то поперёк, и все чуть разные.
+fn threads(at: vec2f) -> f32 {
+    let cell = floor(at);
+    let checker = f32(u32(abs(cell.x + cell.y)) & 1u);
+    return 0.90 + 0.05 * checker + 0.15 * hash(cell) * hash(cell.yx + 7.0) + 0.05 * hash(vec2f(cell.x, 3.0));
 }
 
 /// Ткань: блика нет совсем, свет рассеивается, по краю светится ворс того же цвета.
-fn cloth(color: vec3f, in: Pixel, near: f32) -> vec4f {
-    let weave = threads(in.rest, near);
-    let worn = 0.94 + 0.12 * noise3(in.rest * 3.1);                            // окраска чуть неровная
-    let s = Surface(color * worn * (0.76 + 0.42 * weave), vec3f(0.24), vec3f(0.0), 1.0, in.masks.w, color * 0.55 + 0.012, 0.15);
+fn cloth(color: vec3f, in: Pixel, at: vec2f) -> vec4f {
+    let worn = 0.93 + 0.14 * noise3(in.rest * 3.1);                            // окраска чуть неровная
+    let s = Surface(color * worn * threads(at), vec3f(0.24), vec3f(0.0), 1.0, in.masks.w, color * 0.55 + 0.012, 0.15);
     return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
 }
 
 /// Выделанная кожа: матовая с мягким бликом, на сгибах потёртая.
 fn leather(color: vec3f, in: Pixel) -> vec4f {
-    let grain = noise3(in.rest * 46.0) * 0.6 + noise3(in.rest * 92.0) * 0.4;
+    let grain = hash3(floor(in.rest * CLOTH_PIXELS));
     let worn = smoothstep(0.52, 0.80, noise3(in.rest * 5.0));
-    let s = Surface(color * (0.82 + 0.30 * grain) * (1.0 + 0.30 * worn), vec3f(0.14), vec3f(0.032), 0.50 + 0.22 * grain + 0.12 * worn, in.masks.w, color * 0.25, 0.0);
+    let s = Surface(color * (0.84 + 0.26 * grain) * (1.0 + 0.30 * worn), vec3f(0.14), vec3f(0.032), 0.52 + 0.16 * grain + 0.12 * worn, in.masks.w, color * 0.25, 0.0);
     return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
 }
 
-/// Насколько близко камера: 1 видно нитки, 0 они мельче точки экрана.
-fn closeness(p: vec3f) -> f32 {
-    return 1.0 - smoothstep(0.20, 0.75, length(fwidth(p)) * 75.0);
-}
-
 @fragment
-fn fs_shirt(in: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    let near = closeness(in.rest);
-    let band = 1.0 - smoothstep(0.125, 0.135, in.edge);
-    let line = smoothstep(0.165, 0.172, in.edge) * (1.0 - smoothstep(0.19, 0.197, in.edge));
-    let out = cloth(mix(scene.shirt.rgb, scene.trim.rgb, max(band, line)), in, near);
+fn fs_shirt(raw: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+    let at = side_view(raw.rest) * CLOTH_PIXELS;
+    let in = snapped(raw, to_texel(at));
+    // Кайма другого цвета с вышивкой в шахматном порядке.
+    let stitch = f32(u32(abs(floor(at.x) + floor(at.y))) & 1u) * step(0.05, in.edge);
+    let trim = mix(scene.trim.rgb, mix(scene.trim.rgb, scene.shirt.rgb, 0.45), stitch);
+    let out = cloth(mix(trim, scene.shirt.rgb, step(0.15, in.edge)), in, at);
     // Изнанка в вороте и рукавах всегда в тени.
     return select(vec4f(screen(scene.shirt.rgb * 0.10), 1.0), out, front);
 }
 
 @fragment
-fn fs_trousers(in: Pixel) -> @location(0) vec4f {
-    let near = closeness(in.rest);
+fn fs_trousers(raw: Pixel) -> @location(0) vec4f {
+    let at = side_view(raw.rest) * CLOTH_PIXELS;
+    let in = snapped(raw, to_texel(at));
     let y = in.rest.y;
-    let boot = 1.0 - smoothstep(-5.56, -5.54, y);
-    var hide = scene.boots.rgb * (1.0 - 0.28 * smoothstep(-5.86, -5.84, y));    // отворот
-    hide = mix(hide, scene.boots.rgb * 0.35, 1.0 - smoothstep(-8.06, -8.04, y)); // подошва
-    return mix(cloth(scene.trousers.rgb, in, near), leather(hide, in), boot);
+    var hide = scene.boots.rgb * (1.0 - 0.28 * step(-5.85, y));                // отворот
+    hide = mix(hide, scene.boots.rgb * 0.35, 1.0 - step(-8.05, y));             // подошва
+    return select(cloth(scene.trousers.rgb, in, at), leather(hide, in), y < -5.55);
 }
 
 @fragment
-fn fs_belt(in: Pixel) -> @location(0) vec4f {
-    let buckle = step(abs(in.rest.x), 0.17) * step(0.0, in.rest.z) * (1.0 - step(abs(in.rest.x), 0.085));
+fn fs_belt(raw: Pixel) -> @location(0) vec4f {
+    let in = snapped(raw, to_texel(side_view(raw.rest) * CLOTH_PIXELS * 1.5));
+    let x = abs(in.rest.x);
+    let buckle = x < 0.17 && x > 0.085 && in.rest.z > 0.0;
     // Пряжка единственный металл: своего цвета у неё почти нет, только отражение.
     let brass = Surface(vec3f(0.10, 0.07, 0.03), vec3f(0.0), vec3f(0.78, 0.58, 0.28), 0.34, in.masks.w, vec3f(0.10), 0.0);
-    return mix(leather(scene.boots.rgb * 0.8, in), vec4f(screen(lit(brass, in.normal, in.world)), 1.0), buckle);
+    return select(leather(scene.boots.rgb * 0.8, in), vec4f(screen(lit(brass, in.normal, in.world)), 1.0), buckle);
 }
 
 // --- Пол и фон ----------------------------------------------------------------------
