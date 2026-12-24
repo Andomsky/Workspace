@@ -4,6 +4,8 @@ use genofond_core::Slider;
 use glam::Vec3;
 use serde::Deserialize;
 use std::collections::HashMap;
+use crate::blend::Blend;
+use crate::ruler::Ruler;
 use crate::tissue::Skin;
 use std::ops::Range;
 
@@ -94,6 +96,9 @@ pub struct Model {
     pub rest_normals: Vec<Vec3>,
     /// Кожа головы и ткани под ней.
     pub skin: Skin,
+    /// Основа народа по частям лица и линейка для пределов анатомии.
+    pub blend: Blend,
+    pub ruler: Ruler,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
 }
@@ -198,24 +203,27 @@ impl Model {
         let blink = r.i16s("blink");
         let (hair, beards, lashes) = read_hair(&r);
         let (rest, triangles) = (r.vectors("rest"), r.u16s("triangles"));
+        let (_, start, corners) = r.head.parts.iter().find(|p| p.0 == "skin").expect("в модели нет кожи");
+        let skin = &triangles[*start..start + corners];
+        let (bone, weight, masks) = (r.quads("bone"), r.quads("weight"), r.quads("masks"));
+        let head_bone = r.head.bones.iter().position(|b| b.0 == "head").expect("в скелете нет головы");
         Model {
+            blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
+            ruler: Ruler::new(&rest, skin, &masks, &sliders),
+            skin: Skin::new(&rest, skin),
             hair,
             beards,
             lashes,
             rest_normals: crate::shape::normals(&rest, &triangles),
-            skin: {
-                let (_, start, count) = r.head.parts.iter().find(|p| p.0 == "skin").expect("в модели нет кожи");
-                Skin::new(&rest, &triangles[*start..start + count])
-            },
             hair_bones: r.head.hair_bones,
             joints: r.head.joints,
             bones: r.head.bones.iter().map(|(n, p)| Bone { name: n.clone(), parent: usize::try_from(*p).ok() }).collect(),
             rest,
-            bone: r.quads("bone"),
-            weight: r.quads("weight"),
+            bone,
+            weight,
             offset: r.u16s("offset").iter().map(|v| *v as f32 / 1000.0).collect(),
             edge: r.u16s("edge").iter().map(|v| *v as f32 / 100.0).collect(),
-            masks: r.quads("masks"),
+            masks,
             triangles,
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
             shapes,

@@ -1,8 +1,9 @@
 //! Форма человека: где лежит каждая точка с учётом всех ползунков, возраста и роста.
 
+use crate::blend;
 use crate::model::{Hair, Model};
 use crate::tissue;
-use genofond_core::{Aging, Group, Person, Sex, Slider, units};
+use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, units};
 use glam::Vec3;
 
 /// Точки MakeHuman измеряются в десятках сантиметров.
@@ -20,6 +21,8 @@ pub struct Shape {
     pub weight_kg: f32,
     /// Во сколько раз голова крупнее нейтральной: для причёсок и ползунков лица.
     pub head_scale: f32,
+    /// Насколько подействовал каждый ползунок: меньше запрошенного, если лицо упёрлось в предел анатомии.
+    pub effect: [f32; COUNT],
 }
 
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
@@ -72,22 +75,27 @@ impl Shape {
         };
         let (fat, strong) = figure(model, p);
         let fat = fat - Aging::of(p).shrink * (0.25 + 0.30 * fat.max(0.0));
-        let [african, asian, european] = p.ancestry;
         for (sex, age, k) in mix(p) {
             let who = format!("{}-{}", SEXES[sex], AGES[age].0);
             add(format!("base-{who}"), k);
-            // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
-            add(format!("african-{who}"), k * (african - european));
-            add(format!("asian-{who}"), k * (asian - european));
             add(format!("fat-{who}"), k * fat.max(0.0));
             add(format!("thin-{who}"), k * (-fat).max(0.0));
             if age >= 2 {
                 add(format!("muscle-{who}"), k * strong);
             }
         }
+        // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
+        for (people, kind) in ["african", "asian"].into_iter().enumerate() {
+            let shares = blend::shares(p, people);
+            for (sex, age, k) in mix(p) {
+                let name = format!("{kind}-{}-{}", SEXES[sex], AGES[age].0);
+                model.blend.add(&mut points, &model.rest, &name, &model.shapes[&name], &shares, k);
+            }
+        }
+        let effect = model.ruler.effective(p, &points);
         let face = face_strength(p.age);
         for s in Slider::ALL {
-            let v = p.signed(s);
+            let v = effect[s as usize];
             let [low, high] = &model.sliders[s as usize];
             // У ползунков «нет ... много» нижней половины нет: 50 это ещё «нет».
             if AGING.contains(&s) {
@@ -108,7 +116,7 @@ impl Shape {
         let shoes = &model.triangles[model.part("trousers").start as usize..model.part("trousers").end as usize];
         let head_bone = model.bone_index("head");
         let neck = points[model.joints + 2 * head_bone];
-        let is_head: Vec<f32> = (0..points.len()).map(|i| head_share(model, i, head_bone)).collect();
+        let is_head: Vec<f32> = (0..points.len()).map(|i| head_share(&model.bone, &model.weight, i, head_bone)).collect();
         let top = skin.iter().map(|i| points[*i as usize].y).fold(f32::MIN, f32::max);
         let floor = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
         let want = height_cm * CM;
@@ -135,7 +143,7 @@ impl Shape {
         let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
         points.iter_mut().for_each(|p| p.y -= sole);
 
-        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale }
+        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale, effect }
     }
 }
 
@@ -175,7 +183,7 @@ impl Shape {
     /// Масштаб и сдвиг, которые лучше всего переводят нейтральную голову в эту.
     fn head_fit(&self, model: &Model) -> (Vec3, Vec3) {
         let head = model.bone_index("head");
-        let ids: Vec<usize> = (0..model.joints).filter(|&i| model.rest[i].y > 6.4 && head_share(model, i, head) > 0.9).collect();
+        let ids: Vec<usize> = (0..model.joints).filter(|&i| model.rest[i].y > 6.4 && head_share(&model.bone, &model.weight, i, head) > 0.9).collect();
         let n = ids.len() as f32;
         let (a, b) = ids.iter().fold((Vec3::ZERO, Vec3::ZERO), |(a, b), &i| (a + model.rest[i] / n, b + self.points[i] / n));
         let (ab, aa) = ids.iter().fold((Vec3::ZERO, Vec3::ZERO), |(ab, aa), &i| {
@@ -219,11 +227,25 @@ fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
         // Шея тоже худеет, но не проваливается: под ней мышцы и гортань.
         points[i] -= normals[i] * depth.min(0.16) * aging.shrink * 0.75 * tissue::dries(model.rest[i]);
     }
-    model.skin.settle(&young, &normals, points);
+    model.skin.settle(&young, &normals, &thinned(model, p, &normals), points);
 }
 
-fn head_share(model: &Model, point: usize, head: usize) -> f32 {
-    (0..4).filter(|&k| model.bone[point][k] as usize == head).map(|k| model.weight[point][k] as f32 / 255.0).sum()
+/// На сколько кожа худого человека уже ближе к кости, чем у обычного: столько ткани он потерял до старости.
+fn thinned(model: &Model, p: &Person, normals: &[Vec3]) -> Vec<f32> {
+    let thin = (-figure(model, p).0).max(0.0);
+    let mut moved = vec![Vec3::ZERO; normals.len()];
+    for (sex, age, k) in mix(p) {
+        let shape = &model.shapes[&format!("thin-{}-{}", SEXES[sex], AGES[age].0)];
+        model.skin.points.iter().for_each(|(i, _)| moved[*i as usize] += shape[*i as usize] * k * thin);
+    }
+    // Лоб лежит прямо на кости, поэтому его сдвиг это сдвиг всей головы.
+    let brow: Vec<usize> = model.skin.points.iter().map(|(i, _)| *i as usize).filter(|&i| model.rest[i].y > 7.7 && model.rest[i].z > 1.0).collect();
+    let whole = brow.iter().map(|&i| moved[i]).sum::<Vec3>() / brow.len().max(1) as f32;
+    moved.iter().zip(normals).map(|(m, n)| (-(*m - whole).dot(*n)).max(0.0)).collect()
+}
+
+pub(crate) fn head_share(bone: &[[u8; 4]], weight: &[[u8; 4]], point: usize, head: usize) -> f32 {
+    (0..4).filter(|&k| bone[point][k] as usize == head).map(|k| weight[point][k] as f32 / 255.0).sum()
 }
 
 /// Гладкие нормали: сумма нормалей соседних граней с весом по площади.
@@ -306,10 +328,13 @@ mod tests {
                 points[a].distance(points[b]) > young[a].distance(young[b]) * 1.6
             }).count();
             assert!(torn * 200 < model.skin.edges.len(), "слишком растянуто рёбер: {torn}");
+            // Худой уже потерял часть ткани, поэтому запас до кости у него меньше.
+            let lost = thinned(&model, &p, &normals);
             for (i, depth) in &model.skin.points {
                 let i = *i as usize;
                 let inward = (young[i] - points[i]).dot(normals[i]);
-                assert!(inward <= depth * 0.85 + 1e-3, "кожа ушла в кость на {inward}");
+                let room = (depth * 0.85 - lost[i]).max(depth * 0.10);
+                assert!(inward <= room + 1e-3, "кожа ушла в кость на {}", inward - room);
             }
         }
     }

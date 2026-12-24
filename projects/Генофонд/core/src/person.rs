@@ -1,5 +1,7 @@
 //! Персонаж: значения всех ползунков и то, что меняется при жизни.
 
+use crate::parts::Part;
+use crate::race::Race;
 use crate::sliders::{COUNT, Role, Slider};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -39,6 +41,8 @@ pub const DIFFERENCES: usize = 3;
 #[serde(default)]
 pub struct Person {
     pub name: String,
+    #[serde(skip_serializing_if = "is_human")]
+    pub race: String,
     pub sex: Sex,
     /// Возраст в годах, от 1 до `MAX_AGE`.
     pub age: f32,
@@ -47,6 +51,9 @@ pub struct Person {
     pub muscle: f32,
     /// Доли типов внешности: african, east_asian, european. В сумме 1.
     pub ancestry: [f32; 3],
+    /// Части со своей основой, не как у всего лица: например, нос от другого народа.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub bases: BTreeMap<Part, [f32; 3]>,
     pub hairstyle: String,
     pub beard: String,
     /// Цвета одежды: туника, штаны, сапоги.
@@ -59,11 +66,13 @@ impl Default for Person {
     fn default() -> Self {
         Person {
             name: String::new(),
+            race: "human".into(),
             sex: Sex::Female,
             age: 25.0,
             weight: 50.0,
             muscle: 50.0,
             ancestry: [0.0, 0.0, 1.0],
+            bases: BTreeMap::new(),
             hairstyle: "bob".into(),
             beard: "none".into(),
             clothes: [[74, 104, 140], [92, 78, 66], [70, 50, 38]],
@@ -86,14 +95,32 @@ impl Person {
         (self.get(slider) - 50.0) / 50.0
     }
 
+    pub fn race(&self) -> &'static Race {
+        Race::of(&self.race)
+    }
+
     /// Меняет одну долю внешности, остальные делят остаток в прежней пропорции.
     pub fn set_ancestry(&mut self, index: usize, share: f32) {
-        let share = share.clamp(0.0, 1.0);
-        let rest: f32 = (0..3).filter(|&i| i != index).map(|i| self.ancestry[i]).sum();
-        for i in (0..3).filter(|&i| i != index) {
-            self.ancestry[i] = if rest > 1e-4 { self.ancestry[i] / rest * (1.0 - share) } else { (1.0 - share) / 2.0 };
+        self.ancestry = with_share(self.ancestry, index, share);
+    }
+
+    /// Основа части лица: своя или как у всего лица.
+    pub fn base(&self, part: Part) -> [f32; 3] {
+        self.bases.get(&part).copied().unwrap_or(self.ancestry)
+    }
+
+    /// Даёт части свою основу. Если она такая же, как у всего лица, отдельно её не храним.
+    pub fn set_base(&mut self, part: Part, base: [f32; 3]) {
+        if base.iter().zip(self.ancestry).all(|(a, b)| (a - b).abs() < 0.005) {
+            self.bases.remove(&part);
+        } else if part.has_base() {
+            self.bases.insert(part, base);
         }
-        self.ancestry[index] = share;
+    }
+
+    /// Меняет одну долю основы у одной части.
+    pub fn set_base_share(&mut self, part: Part, index: usize, share: f32) {
+        self.set_base(part, with_share(self.base(part), index, share));
     }
 
     /// Врождённые черты, которые заметно отличаются у двух людей.
@@ -112,6 +139,18 @@ impl Person {
             self.set(s, s.info().default);
         }
     }
+}
+
+fn is_human(race: &str) -> bool {
+    race == "human"
+}
+
+fn with_share(shares: [f32; 3], index: usize, share: f32) -> [f32; 3] {
+    let share = share.clamp(0.0, 1.0);
+    let rest: f32 = (0..3).filter(|&i| i != index).map(|i| shares[i]).sum();
+    std::array::from_fn(|i| {
+        if i == index { share } else if rest > 1e-4 { shares[i] / rest * (1.0 - share) } else { (1.0 - share) / 2.0 }
+    })
 }
 
 /// В файл попадают только ползунки, которые сдвинуты с обычного значения.
@@ -173,6 +212,17 @@ mod tests {
             assert!((p.ancestry.iter().sum::<f32>() - 1.0).abs() < 1e-5, "{:?}", p.ancestry);
             assert!((p.ancestry[i] - share).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn a_part_keeps_its_own_base_until_it_matches_the_face() {
+        let mut p = Person { ancestry: [0.0, 1.0, 0.0], ..Default::default() };
+        p.set_base(Part::Nose, [1.0, 0.0, 0.0]);
+        assert_eq!((p.base(Part::Nose), p.base(Part::Mouth)), ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+        p.set_base_share(Part::Nose, 1, 1.0);
+        assert!(p.bases.is_empty(), "основа совпала с лицом, отдельная не нужна");
+        p.set_base(Part::HairColor, [1.0, 0.0, 0.0]);
+        assert!(p.bases.is_empty(), "у цвета основы нет");
     }
 
     #[test]

@@ -65,7 +65,8 @@ impl Skin {
     }
 
     /// Возвращает состарившуюся кожу в пределы: не глубже кости, не дальше, чем тянется.
-    pub fn settle(&self, young: &[Vec3], normals: &[Vec3], aged: &mut [Vec3]) {
+    /// `lost`: сколько ткани человек потерял ещё до старости, потому что худой.
+    pub fn settle(&self, young: &[Vec3], normals: &[Vec3], lost: &[f32], aged: &mut [Vec3]) {
         // Там, где кость близко, кожа почти не скользит.
         let mut loose = vec![0.0f32; aged.len()];
         self.points.iter().for_each(|(i, depth)| loose[*i as usize] = (depth / 0.16).clamp(0.12, 1.0));
@@ -85,7 +86,8 @@ impl Skin {
             for (i, depth) in &self.points {
                 let i = *i as usize;
                 let inward = (young[i] - aged[i]).dot(normals[i]);
-                aged[i] += normals[i] * (inward - depth * 0.85).max(0.0);
+                let room = (depth * 0.85 - lost[i]).max(depth * 0.10);
+                aged[i] += normals[i] * (inward - room).max(0.0);
             }
         }
     }

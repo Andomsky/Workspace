@@ -1,0 +1,134 @@
+//! Части внешности, которые передаются детям каждая сама по себе.
+//! Раздел редактора и часть это не одно и то же: в «Волосах» отдельно идут цвет, завиток, борода и седина.
+
+use crate::sliders::{Group, Slider};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Part {
+    Face,
+    Eyes,
+    Brows,
+    Nose,
+    Mouth,
+    Ears,
+    Body,
+    Height,
+    #[serde(alias = "skin")]
+    SkinTone,
+    EyeColor,
+    #[serde(alias = "hair")]
+    HairColor,
+    HairKind,
+    Beard,
+    Graying,
+    Marks,
+    Aging,
+    /// Асимметрия и рисунок родинок случайны при рождении и детям не передаются.
+    Asymmetry,
+}
+
+impl Part {
+    /// Всё, что наследуется.
+    pub const ALL: [Part; 16] = [
+        Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body, Part::Height,
+        Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Marks, Part::Aging,
+    ];
+    /// Части, у которых форма зависит от основы народа.
+    pub const WITH_BASE: [Part; 7] = [Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Face => "Лицо",
+            Part::Eyes => "Форма глаз",
+            Part::Brows => "Брови",
+            Part::Nose => "Нос",
+            Part::Mouth => "Рот",
+            Part::Ears => "Уши",
+            Part::Body => "Телосложение",
+            Part::Height => "Рост",
+            Part::SkinTone => "Тон кожи",
+            Part::EyeColor => "Цвет глаз",
+            Part::HairColor => "Цвет волос",
+            Part::HairKind => "Завиток и густота",
+            Part::Beard => "Борода",
+            Part::Graying => "Седина",
+            Part::Marks => "Веснушки и родинки",
+            Part::Aging => "Старение",
+            Part::Asymmetry => "Асимметрия",
+        }
+    }
+
+    /// К какой части относится ползунок.
+    pub fn of(slider: Slider) -> Part {
+        use Slider::*;
+        match slider {
+            Height => Part::Height,
+            SkinTone | SkinWarmth | Blush | LipColor => Part::SkinTone,
+            EyeDark | EyeGreen => Part::EyeColor,
+            HairDark | HairRed => Part::HairColor,
+            HairCurl | HairVolume => Part::HairKind,
+            BeardDensity => Part::Beard,
+            Graying => Part::Graying,
+            Freckles | Moles => Part::Marks,
+            MolePlace => Part::Asymmetry,
+            SkinAging | AgeSag | AgeDroop | AgeWrinkle => Part::Aging,
+            _ => match slider.info().group {
+                Group::Face => Part::Face,
+                Group::Eyes => Part::Eyes,
+                Group::Brows => Part::Brows,
+                Group::Nose => Part::Nose,
+                Group::Mouth => Part::Mouth,
+                Group::Ears => Part::Ears,
+                Group::Body => Part::Body,
+                Group::Asymmetry | Group::Skin | Group::Hair => Part::Asymmetry,
+            },
+        }
+    }
+
+    /// В каком разделе редактора её показывать.
+    pub fn group(self) -> Group {
+        match self {
+            Part::Face => Group::Face,
+            Part::Eyes | Part::EyeColor => Group::Eyes,
+            Part::Brows => Group::Brows,
+            Part::Nose => Group::Nose,
+            Part::Mouth => Group::Mouth,
+            Part::Ears => Group::Ears,
+            Part::Body | Part::Height => Group::Body,
+            Part::SkinTone | Part::Marks | Part::Aging => Group::Skin,
+            Part::HairColor | Part::HairKind | Part::Beard | Part::Graying => Group::Hair,
+            Part::Asymmetry => Group::Asymmetry,
+        }
+    }
+
+    pub fn has_base(self) -> bool {
+        Part::WITH_BASE.contains(&self)
+    }
+
+    pub fn sliders(self) -> impl Iterator<Item = Slider> {
+        Slider::ALL.into_iter().filter(move |s| Part::of(*s) == self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_inherited_part_has_sliders_in_its_own_section() {
+        for part in Part::ALL {
+            assert!(part.sliders().count() > 0, "{part:?}");
+            // Цвет губ стоит в разделе рта, но наследуется с тоном кожи.
+            assert!(part.sliders().filter(|s| *s != Slider::LipColor).all(|s| s.info().group == part.group()), "{part:?}");
+        }
+    }
+
+    #[test]
+    fn old_section_names_are_still_read() {
+        for (old, part) in [("\"skin\"", Part::SkinTone), ("\"hair\"", Part::HairColor), ("\"nose\"", Part::Nose), ("\"asymmetry\"", Part::Asymmetry)] {
+            assert_eq!(serde_json::from_str::<Part>(old).unwrap(), part);
+        }
+    }
+}

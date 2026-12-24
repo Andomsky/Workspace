@@ -20,9 +20,17 @@ pub fn decode(text: &str) -> Result<Person, String> {
     person.age = person.age.clamp(1.0, MAX_AGE);
     person.weight = person.weight.clamp(0.0, 100.0);
     person.muscle = person.muscle.clamp(0.0, 100.0);
-    let sum: f32 = person.ancestry.iter().map(|a| a.max(0.0)).sum();
-    person.ancestry = if sum > 1e-3 { person.ancestry.map(|a| a.max(0.0) / sum) } else { [0.0, 0.0, 1.0] };
+    person.ancestry = shares(person.ancestry);
+    person.bases.retain(|part, _| part.has_base());
+    person.bases.values_mut().for_each(|b| *b = shares(*b));
     Ok(person)
+}
+
+/// Доли из чужого кода могут быть любыми: приводим их к сумме 1.
+fn shares(v: [f32; 3]) -> [f32; 3] {
+    let v = v.map(|a| if a.is_finite() { a.max(0.0) } else { 0.0 });
+    let sum: f32 = v.iter().sum();
+    if sum > 1e-3 { v.map(|a| a / sum) } else { [0.0, 0.0, 1.0] }
 }
 
 #[cfg(test)]

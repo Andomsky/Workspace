@@ -1,10 +1,12 @@
 //! Движок «Генофонда»: из описания персонажа делает трёхмерного человека и рисует его.
 
+mod blend;
 pub mod camera;
 pub mod look;
 pub mod model;
 pub mod pose;
 pub mod render;
+mod ruler;
 pub mod shape;
 pub mod tissue;
 
