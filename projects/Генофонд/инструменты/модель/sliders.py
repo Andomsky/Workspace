@@ -86,11 +86,9 @@ SLIDERS = {
     "ear_tilt": ([("ears/@-ear-rot-backward", 0.8)], [("ears/@-ear-rot-forward", 0.8)]),
     "ear_pointed": ([("ears/@-ear-shape-round", 1.0)], [("ears/@-ear-shape-pointed", 1.0)]),
     "neck_width": ([("neck/neck-scale-horiz-decr", 0.7)], [("neck/neck-scale-horiz-incr", 0.7)]),
-    "double_chin": ([], [("neck/neck-double-incr", 1.0)]),
     "torso_length": ([("torso/torso-scale-vert-decr", 0.5)], [("torso/torso-scale-vert-incr", 0.5)]),
     "chest_depth": ([("torso/torso-scale-depth-decr", 0.7)], [("torso/torso-scale-depth-incr", 0.7)]),
     "torso_vshape": ([("torso/torso-vshape-decr", 0.8)], [("torso/torso-vshape-incr", 0.8)]),
-    "belly": ([("stomach/stomach-tone-incr", 0.8)], [("stomach/stomach-pregnant-incr", 0.45)]),
     "arm_length": ([("arms/measure-upperarm-length-decr", 0.8), ("arms/measure-lowerarm-length-decr", 0.8)],
                    [("arms/measure-upperarm-length-incr", 0.8), ("arms/measure-lowerarm-length-incr", 0.8)]),
     "hand_size": ([("hands/@-hand-scale-decr", 0.8)], [("hands/@-hand-scale-incr", 0.8)]),
@@ -118,8 +116,17 @@ SLIDERS = {
     "nape": ([("neck/neck-back-scale-depth-decr", 1.0)], [("neck/neck-back-scale-depth-incr", 1.0)]),
     "waist": ([("torso/measure-waist-circ-decr", 0.6)], [("torso/measure-waist-circ-incr", 0.6)]),
     "waist_height": ([("hip/hip-waist-down", 0.8)], [("hip/hip-waist-up", 0.8)]),
-    "thighs": ([("legs/measure-thigh-circ-decr", 0.6)], [("legs/measure-thigh-circ-incr", 0.6)]),
-    "calves": ([("legs/measure-calf-circ-decr", 0.7)], [("legs/measure-calf-circ-incr", 0.7)]),
+
+    # Полнота. Сам жир между местами делит core/src/fat.rs по маскам fat_places, здесь только то,
+    # чего простым «больше или меньше» не показать: круглый живот, складка под подбородком.
+    "belly": ([("stomach/stomach-tone-incr", 0.4)], []),
+    "sides": ([], [("stomach/stomach-tone-decr", 0.6)]),
+    "thighs": ([("legs/measure-thigh-circ-decr", 0.3)], [("legs/measure-thigh-circ-incr", 0.4)]),
+    "buttocks": ([("buttocks/buttocks-volume-decr", 1.0)], [("buttocks/buttocks-volume-incr", 1.7)]),
+    "limbs": ([("legs/measure-calf-circ-decr", 0.6)], [("legs/measure-calf-circ-incr", 1.1), ("legs/@-lowerleg-fat-incr", 1.0), ("arms/@-upperarm-fat-incr", 0.8)]),
+    "face_fat": ([], [("neck/neck-double-incr", 0.7)]),
+    "breast": ([("breast/female-young-averagemuscle-averageweight-mincup-averagefirmness", 1.0)],
+               [("breast/female-young-averagemuscle-averageweight-maxcup-averagefirmness", 0.9)]),
     "leg_stance": ([("legs/@-leg-valgus-decr", 0.8)], [("legs/@-leg-valgus-incr", 0.8)]),
     "finger_length": ([("hands/@-hand-fingers-length-decr", 0.8)], [("hands/@-hand-fingers-length-incr", 0.8)]),
     "finger_width": ([("hands/@-hand-fingers-diameter-decr", 0.8)], [("hands/@-hand-fingers-diameter-incr", 0.8)]),
@@ -206,6 +213,10 @@ BUMPS = {
     # Углы нижней челюсти.
     "jaw_width": ([((0.60, 6.60, 0.58), (0.24, 0.24, 0.42), (-0.062, 0.008, 0.000))],
                   [((0.60, 6.58, 0.55), (0.24, 0.22, 0.40), (0.058, -0.006, 0.000))]),
+    # «Пивной» живот твёрдый: круглая выпуклость с верхом под рёбрами, без складки внизу.
+    "belly": ([], [((0.00, 2.00, 1.20), (1.30, 1.45, 1.50), (0.000, 0.080, 1.000)),
+                   ((0.00, 0.25, 1.10), (1.15, 0.80, 1.20), (0.000, -0.260, 0.480)),
+                   ((0.95, 1.70, 0.75), (0.70, 1.30, 0.80), (0.300, 0.000, 0.120))]),
     "skin_aging": ([], WITHER),
     "age_sag": ([], SAG),
 }

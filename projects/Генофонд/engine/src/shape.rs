@@ -3,7 +3,7 @@
 use crate::blend;
 use crate::model::{Hair, Model};
 use crate::tissue;
-use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, units};
+use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, fat, units};
 use glam::{Vec3, Vec4};
 
 /// Точки MakeHuman измеряются в десятках сантиметров.
@@ -91,6 +91,7 @@ impl Shape {
                 add(format!("muscle-{who}"), k * strong);
             }
         }
+        place_fat(model, p, &mut points);
         // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
         for (people, kind) in ["african", "asian"].into_iter().enumerate() {
             let shares = blend::shares(p, people);
@@ -102,13 +103,18 @@ impl Shape {
         let (effect, kept) = model.ruler.effective(p, &points);
         let face = face_strength(p.age);
         for s in Slider::ALL {
-            let v = effect[s as usize];
+            // Живот, бёдра и другие места видны настолько, насколько человек полон.
+            let v = match s {
+                Slider::Breast => fat::breast(p),
+                _ if s.info().group == Group::Fat => effect[s as usize] * fat::visible(p.weight) * 0.5,
+                _ => effect[s as usize],
+            };
             let [low, high] = &model.sliders[s as usize];
             // У ползунков «нет ... много» нижней половины нет: 50 это ещё «нет».
             if AGING.contains(&s) {
                 continue;                               // старение идёт последним, поверх готового лица
             }
-            let k = v.abs() * if s.info().group == Group::Body { 1.0 } else { face };
+            let k = v.abs() * if matches!(s.info().group, Group::Body | Group::Fat) { 1.0 } else { face };
             for (i, d) in if v < 0.0 { low } else { high } {
                 points[*i as usize] += *d * k;
             }
@@ -264,6 +270,19 @@ fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
     model.skin.settle(&young, &normals, &thinned(model, p, &normals), points);
 }
 
+/// Раскладывает жир по местам: где-то его больше обычного, где-то меньше, всего столько же.
+fn place_fat(model: &Model, p: &Person, points: &mut [Vec3]) {
+    let share = |sex: &str| model.fat_volume[sex];
+    let shift = fat::shift(p, share(if p.sex == Sex::Male { "male" } else { "female" }));
+    let shapes = mix(p).map(|(sex, age, k)| (&model.shapes[&format!("fat-{}-{}", SEXES[sex], AGES[age].0)], k));
+    for (i, place) in model.fat_places.iter().enumerate() {
+        let k: f32 = place.iter().zip(shift).map(|(w, d)| *w as f32 / 255.0 * d).sum();
+        if k.abs() > 1e-3 {
+            points[i] += shapes.iter().map(|(shape, part)| shape[i] * *part).sum::<Vec3>() * k;
+        }
+    }
+}
+
 /// Центр и радиус глазного яблока вместе с роговицей.
 fn ball(model: &Model, eye: &str, points: &[Vec3]) -> (Vec3, f32) {
     let range = model.part(eye);
@@ -384,6 +403,55 @@ mod tests {
         }
     }
 
+    /// Обхват туловища на высоте `y` нейтрального тела, в сантиметрах: периметр выпуклой оболочки.
+    fn girth(model: &Model, shape: &Shape, y: f32) -> f32 {
+        let skin = model.part("skin");
+        let mut at: Vec<(f32, f32)> = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| *i as usize)
+            .filter(|&i| (model.rest[i].y - y).abs() < 0.28 && model.fat_places[i][4] < 40)
+            .map(|i| (shape.points[i].x, shape.points[i].z)).collect();
+        at.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        at.dedup();
+        let half = |points: &mut dyn Iterator<Item = &(f32, f32)>| {
+            let mut hull: Vec<(f32, f32)> = vec![];
+            for p in points {
+                while hull.len() > 1 && {
+                    let (a, b) = (hull[hull.len() - 2], hull[hull.len() - 1]);
+                    (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0) <= 0.0
+                } {
+                    hull.pop();
+                }
+                hull.push(*p);
+            }
+            hull.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f32>()
+        };
+        (half(&mut at.iter()) + half(&mut at.iter().rev())) / CM
+    }
+
+    #[test]
+    fn fat_goes_where_genes_send_it_and_its_amount_stays() {
+        let model = Model::load();
+        let skin = model.part("skin");
+        let volume = |s: &Shape| -> f32 {
+            model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3)
+                .map(|t| s.points[t[0] as usize].dot(s.points[t[1] as usize].cross(s.points[t[2] as usize])) / 6.0).sum()
+        };
+        for sex in [Sex::Female, Sex::Male] {
+            let body = |weight: f32, name: &str| {
+                let mut p = Person { sex, weight, age: 30.0, ..Default::default() };
+                genofond_core::genes::builtin().into_iter().find(|g| g.name == name).unwrap().apply(&mut p);
+                let s = Shape::new(&model, &p);
+                (girth(&model, &s, 2.4) / girth(&model, &s, -0.4), volume(&s))
+            };
+            let (belly, pear, even) = (body(80.0, "Пивной живот"), body(80.0, "Груша"), body(80.0, "Равномерно"));
+            // Границы взяты по настоящим обмерам: такие люди есть, а дальше уже карикатура.
+            assert!((1.0..1.25).contains(&belly.0) && (0.66..0.85).contains(&pear.0), "{sex:?}: живот {:.2}, груша {:.2}", belly.0, pear.0);
+            assert!(body(10.0, "Пивной живот").0 - body(10.0, "Груша").0 < 0.07, "у худых типы почти одинаковы");
+            for (name, other) in [("живот", belly), ("груша", pear)] {
+                assert!((other.1 / even.1 - 1.0).abs() < 0.07, "{sex:?} {name}: объём изменился в {:.2} раза", other.1 / even.1);
+            }
+        }
+    }
+
     #[test]
     fn weight_in_kilograms_round_trips() {
         let model = Model::load();
@@ -397,7 +465,7 @@ mod tests {
     fn every_shape_slider_moves_points() {
         use genofond_core::Slider::*;
         // Эти ползунки рисует шейдер или причёска, точек тела они не двигают.
-        let painted = [Lashes, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
+        let painted = [FatGain, MuscleGain, ObesityRisk, Lashes, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
             Blush, Freckles, Moles, MolePlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
         let model = Model::load();
         for s in Slider::ALL {

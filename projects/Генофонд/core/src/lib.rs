@@ -3,8 +3,10 @@
 
 pub mod aging;
 pub mod code;
+pub mod fat;
 pub mod genes;
 pub mod history;
+pub mod metabolism;
 pub mod parts;
 pub mod person;
 pub mod place;

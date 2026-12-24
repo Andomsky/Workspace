@@ -16,13 +16,14 @@ pub enum Group {
     Skin,
     Hair,
     Body,
+    Fat,
     Asymmetry,
 }
 
 impl Group {
-    pub const ALL: [Group; 10] = [
+    pub const ALL: [Group; 11] = [
         Group::Face, Group::Eyes, Group::Brows, Group::Nose, Group::Mouth,
-        Group::Ears, Group::Skin, Group::Hair, Group::Body, Group::Asymmetry,
+        Group::Ears, Group::Skin, Group::Hair, Group::Body, Group::Fat, Group::Asymmetry,
     ];
 
     pub fn name(self) -> &'static str {
@@ -36,6 +37,7 @@ impl Group {
             Group::Skin => "Кожа",
             Group::Hair => "Волосы",
             Group::Body => "Тело",
+            Group::Fat => "Полнота",
             Group::Asymmetry => "Асимметрия",
         }
     }
@@ -231,20 +233,28 @@ sliders! {
     NeckForward "neck_forward" Body Detail false 50 "Наклон шеи" "назад" "вперёд";
     HeadForward "head_forward" Body Detail false 50 "Посадка головы" "назад" "вперёд";
     Nape "nape" Body Detail false 50 "Загривок" "плоский" "выпирает";
-    DoubleChin "double_chin" Body Detail false 50 "Второй подбородок" "нет" "заметный";
     TorsoLength "torso_length" Body Detail false 50 "Длина туловища" "короткое" "длинное";
     ChestDepth "chest_depth" Body Detail false 50 "Глубина груди" "плоская" "бочкой";
     TorsoVshape "torso_vshape" Body Detail false 50 "Форма туловища" "прямая" "клином";
     Waist "waist" Body Detail false 50 "Талия" "узкая" "широкая";
     WaistHeight "waist_height" Body Detail false 50 "Посадка талии" "ниже" "выше";
-    Belly "belly" Body Detail false 50 "Живот" "втянут" "выпирает";
     ArmLength "arm_length" Body Detail false 50 "Длина рук" "короткие" "длинные";
     HandSize "hand_size" Body Detail false 50 "Кисти" "маленькие" "большие";
     FingerLength "finger_length" Body Detail false 50 "Длина пальцев" "короткие" "длинные";
     FingerWidth "finger_width" Body Detail false 50 "Толщина пальцев" "тонкие" "толстые";
-    Thighs "thighs" Body Detail false 50 "Бёдра" "тонкие" "полные";
-    Calves "calves" Body Detail false 50 "Икры" "тонкие" "полные";
     LegStance "leg_stance" Body Detail false 50 "Постановка ног" "дугой" "коленями внутрь";
+
+    // Полнота: куда уходит жир и как легко он набирается.
+    Belly "belly" Fat Detail true 50 "Живот" "плоский" "пивной";
+    Sides "sides" Fat Detail true 50 "Бока и спина" "подтянутые" "мягкие";
+    Thighs "thighs" Fat Detail true 50 "Бёдра" "худые" "полные";
+    Buttocks "buttocks" Fat Detail true 50 "Ягодицы" "плоские" "крупные";
+    Limbs "limbs" Fat Detail true 50 "Руки и голени" "тонкие" "полные";
+    FaceFat "face_fat" Fat Detail true 50 "Щёки и подбородок" "худые" "полные";
+    Breast "breast" Fat Detail true 50 "Грудь" "маленькая" "большая";
+    FatGain "fat_gain" Fat Detail true 50 "Набор жира" "трудно" "легко";
+    MuscleGain "muscle_gain" Fat Detail true 50 "Набор мышц" "трудно" "легко";
+    ObesityRisk "obesity_risk" Fat Detail true 0 "Склонность к ожирению" "нет" "сильная";
 
     // Асимметрия: 50 = лицо ровное
     AsymBrows "asym_brows" Asymmetry Detail false 50 "Брови" "выше справа" "выше слева";

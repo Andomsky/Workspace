@@ -7,7 +7,7 @@ use crate::widgets::{self, Change, Icon, Row, Typing};
 use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
 use genofond_core::person::{ADULT, BEARDS, DYES, HAIRSTYLES, MAX_AGE, MAX_MOLES, Mole};
 use genofond_core::random::Random;
-use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, place, units};
+use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, metabolism, place, units};
 use genofond_engine::{Framing, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 
@@ -127,7 +127,7 @@ impl App {
             self.tab = tab;
             self.placing = false;
             self.view.look_at(match tab {
-                Tab::Trait(Group::Body) => Framing::Body,
+                Tab::Trait(Group::Body | Group::Fat) => Framing::Body,
                 Tab::Trait(Group::Hair) => Framing::Bust,
                 Tab::Basics => Framing::Bust,
                 _ => Framing::Face,
@@ -262,40 +262,21 @@ impl App {
             }
             self.changed("Пол");
         }
-        let p = &self.saved.person;
-        let (age, weight, muscle, kg) = (p.age, p.weight, p.muscle, self.view.weight_kg());
-        let row = |label, ends, suffix| Row { label, ends, range: (0.0, 100.0), default: Some(50.0), suffix, shown: None, limited: false };
+        let age = self.saved.person.age;
         let suffix = units::years(age);
         let suffix = suffix.trim_start_matches(|c: char| c.is_ascii_digit());
-        if let Some(c) = widgets::row(ui, Id::unique("age"), age, Row { range: (1.0, MAX_AGE), default: None, ..row("Возраст", ("младенец", "глубокий старик"), suffix) }, &mut self.typing) {
-            let (Change::Slide(v) | Change::Typed(v)) = c;
+        let row = Row { range: (1.0, MAX_AGE), default: None, ..plain_row("Возраст", ("младенец", "глубокий старик"), suffix) };
+        if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique("age"), age, row, &mut self.typing) {
             self.saved.person.age = v.round().clamp(1.0, MAX_AGE);
             self.changed("Возраст");
         }
-        match widgets::row(ui, Id::unique("weight"), weight, Row { shown: Some(kg), ..row("Вес", ("худой", "полный"), " кг") }, &mut self.typing) {
-            Some(Change::Slide(v)) => {
-                self.saved.person.weight = v;
-                self.changed("Вес");
-            }
-            Some(Change::Typed(kg)) => {
-                let got = shape::set_weight_kg(self.view.model(), &mut self.saved.person, kg);
-                self.changed("Вес");
-                if (got - kg).abs() > 1.0 {
-                    self.say(ui.ctx(), format!("При таком росте вес может быть до {got:.0} кг"));
-                }
-            }
-            None => {}
-        }
-        if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique("muscle"), muscle, row("Мускулы", ("слабые", "сильные"), ""), &mut self.typing) {
-            self.saved.person.muscle = v.clamp(0.0, 100.0);
-            self.changed("Мускулы");
-        }
+        self.figure(ui);
         self.slider(ui, Slider::Height, false);
 
         heading(ui, "Происхождение");
         for (i, name) in PEOPLES.into_iter().enumerate() {
             let share = self.saved.person.ancestry[i] * 100.0;
-            if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique(("ancestry", i)), share, Row { default: None, ..row(name, ("", ""), "%") }, &mut self.typing) {
+            if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique(("ancestry", i)), share, Row { default: None, ..plain_row(name, ("", ""), "%") }, &mut self.typing) {
                 self.saved.person.set_ancestry(i, v / 100.0);
                 self.changed("Происхождение");
             }
@@ -322,7 +303,61 @@ impl App {
         }
     }
 
+    /// Вес и мускулы: они нужны и в «Основе», и рядом с тем, куда уходит жир.
+    fn figure(&mut self, ui: &mut Ui) {
+        let (weight, muscle, kg) = (self.saved.person.weight, self.saved.person.muscle, self.view.weight_kg());
+        match widgets::row(ui, Id::unique("weight"), weight, Row { shown: Some(kg), ..plain_row("Вес", ("худой", "полный"), " кг") }, &mut self.typing) {
+            Some(Change::Slide(v)) => {
+                self.saved.person.weight = v;
+                self.changed("Вес");
+            }
+            Some(Change::Typed(kg)) => {
+                let got = shape::set_weight_kg(self.view.model(), &mut self.saved.person, kg);
+                self.changed("Вес");
+                if (got - kg).abs() > 1.0 {
+                    self.say(ui.ctx(), format!("При таком росте вес может быть до {got:.0} кг"));
+                }
+            }
+            None => {}
+        }
+        if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique("muscle"), muscle, plain_row("Мускулы", ("слабые", "сильные"), ""), &mut self.typing) {
+            self.saved.person.muscle = v.clamp(0.0, 100.0);
+            self.changed("Мускулы");
+        }
+    }
+
+    /// Полнота: сам вес, куда уходит жир, обмен веществ и склонность к ожирению.
+    fn fat_page(&mut self, ui: &mut Ui) {
+        self.figure(ui);
+        if self.saved.person.weight < 45.0 {
+            note(ui, "У худых все типы похожи: прибавьте вес, и станет видно, куда он уходит.");
+        }
+        for part in Part::ALL.into_iter().filter(|p| p.group() == Group::Fat) {
+            heading(ui, part.name());
+            let person = &self.saved.person;
+            match part {
+                Part::Breast if person.sex == Sex::Male => note(ui, "У мужчины почти не видно, но дочерям передаётся."),
+                Part::Breast if person.age < ADULT => note(ui, "Видно с 18 лет."),
+                Part::Metabolism => note(ui, &format!("Тип: {}. От него зависит, как легко набираются жир и мышцы.", metabolism::kind(person).to_lowercase())),
+                Part::Obesity => note(ui, "Это болезнь, она передаётся отдельно от обмена веществ. В игре поднимает вес."),
+                _ => {}
+            }
+            self.genes(ui, &[part]);
+            part.sliders().for_each(|s| self.slider(ui, s, false));
+            if part == Part::Metabolism && ui.button("Вес и мускулы по обмену веществ").clicked() {
+                let p = &mut self.saved.person;
+                (p.weight, p.muscle) = metabolism::usual(p);
+                self.changed("Вес по обмену веществ");
+                self.history.close();
+            }
+        }
+        self.reset_button(ui, Group::Fat);
+    }
+
     fn trait_page(&mut self, ui: &mut Ui, group: Group) {
+        if group == Group::Fat {
+            return self.fat_page(ui);
+        }
         if group == Group::Hair {
             let styles = |list: &'static [(&str, &str)], now: &str| (list.iter().enumerate().map(|(i, s)| (i, s.1)).collect::<Vec<_>>(), list.iter().position(|s| s.0 == now).unwrap_or(0));
             let (list, now) = styles(&HAIRSTYLES, &self.saved.person.hairstyle);
@@ -368,6 +403,10 @@ impl App {
                 self.saved.precise = true;
             }
         }
+        self.reset_button(ui, group);
+    }
+
+    fn reset_button(&mut self, ui: &mut Ui, group: Group) {
         let touched = Slider::ALL.into_iter().any(|s| s.info().group == group && (self.saved.person.get(s) - s.info().default).abs() > 0.5);
         if touched && ui.button("Сбросить всё в этом разделе").clicked() {
             self.saved.person.reset(|s| s.info().group == group);
@@ -507,6 +546,11 @@ impl App {
             None => {}
         }
     }
+}
+
+/// Обычная строка ползунка от 0 до 100 с серединой в 50.
+fn plain_row<'a>(label: &'a str, ends: (&'a str, &'a str), suffix: &'a str) -> Row<'a> {
+    Row { label, ends, range: (0.0, 100.0), default: Some(50.0), suffix, shown: None, limited: false }
 }
 
 pub fn heading(ui: &mut Ui, text: &str) {

@@ -1,6 +1,7 @@
 //! Случайные числа и случайный человек. Одинаковое зерно даёт одинаковый результат
 //! на любом устройстве.
 
+use crate::metabolism;
 use crate::person::{BEARDS, DYES, HAIRSTYLES, Mole, Person, Sex};
 use crate::place::SPOTS;
 use crate::sliders::{Group, Role, Slider};
@@ -40,8 +41,6 @@ impl Random {
     pub fn person(&mut self) -> Person {
         let sex = *self.pick(&[Sex::Female, Sex::Male]);
         let mut p = Person { sex, age: self.range(18.0, 62.0).round(), ..Default::default() };
-        p.weight = self.bell(50.0, 17.0).clamp(5.0, 98.0).round();
-        p.muscle = self.bell(50.0, 17.0).clamp(5.0, 98.0).round();
         let main = (self.next() % 3) as usize;
         p.ancestry = [0.0; 3];
         p.ancestry[main] = 1.0;
@@ -57,12 +56,19 @@ impl Random {
                 _ if matches!(s, Slider::AsymSag | Slider::SkinAging | Slider::AgeSag | Slider::AgeDroop | Slider::AgeWrinkle) => 24.0,
                 (Role::Main, _) => 26.0,
                 (_, Group::Asymmetry) => 9.0,
+                (_, Group::Fat) => 17.0,
                 (Role::Color, _) => 14.0,
                 _ => 13.0,
             };
             p.set(s, self.bell(info.default, spread).round());
         }
         self.colors(&mut p);
+        // Склонность к ожирению есть у каждого восьмого. Вес складывается из обмена веществ и жизни.
+        let risk = if self.range(0.0, 1.0) < 0.12 { self.range(35.0, 100.0) } else { 0.0 };
+        p.set(Slider::ObesityRisk, risk.round());
+        let (weight, muscle) = metabolism::usual(&p);
+        p.weight = self.bell(weight, 9.0).clamp(3.0, 98.0).round();
+        p.muscle = self.bell(muscle, 8.0).clamp(3.0, 98.0).round();
         // Веснушки и родинки есть не у всех.
         let light = p.get(Slider::SkinTone) > 60.0;
         let freckles = if light && self.range(0.0, 1.0) < 0.3 { self.range(20.0, 95.0) } else { self.range(0.0, 8.0) };

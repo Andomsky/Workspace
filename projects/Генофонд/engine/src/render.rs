@@ -442,7 +442,9 @@ impl Renderer {
 /// Сначала спина чуть сутулится, у глубоких стариков скрючивается.
 fn stoop(person: &Person) -> f32 {
     let a = Aging::of(person);
-    a.sag.min(1.2) * 0.35 + a.bone * 1.25
+    // Большой живот не даёт согнуться сильно.
+    let belly = 1.0 - 0.45 * ((person.weight - 50.0) / 40.0).clamp(0.0, 1.0);
+    (a.sag.min(1.2) * 0.35 + a.bone * 1.25) * belly
 }
 
 impl Piece {

@@ -25,15 +25,23 @@ pub enum Part {
     Graying,
     Marks,
     Aging,
+    /// Куда уходит жир: живот, бока, бёдра, ягодицы, руки и голени, лицо.
+    FatPlace,
+    Breast,
+    /// Как легко набираются жир и мышцы: эктоморф, мезоморф, эндоморф.
+    Metabolism,
+    /// Склонность к ожирению как к болезни.
+    Obesity,
     /// Асимметрия и рисунок родинок случайны при рождении и детям не передаются.
     Asymmetry,
 }
 
 impl Part {
     /// Всё, что наследуется.
-    pub const ALL: [Part; 16] = [
+    pub const ALL: [Part; 20] = [
         Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body, Part::Height,
         Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Marks, Part::Aging,
+        Part::FatPlace, Part::Breast, Part::Metabolism, Part::Obesity,
     ];
     /// Части, у которых форма зависит от основы народа.
     pub const WITH_BASE: [Part; 7] = [Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body];
@@ -56,6 +64,10 @@ impl Part {
             Part::Graying => "Седина",
             Part::Marks => "Веснушки и родинки",
             Part::Aging => "Старение",
+            Part::FatPlace => "Куда уходит жир",
+            Part::Breast => "Грудь",
+            Part::Metabolism => "Обмен веществ",
+            Part::Obesity => "Склонность к ожирению",
             Part::Asymmetry => "Асимметрия",
         }
     }
@@ -74,6 +86,9 @@ impl Part {
             Freckles | Moles => Part::Marks,
             MolePlace => Part::Asymmetry,
             SkinAging | AgeSag | AgeDroop | AgeWrinkle => Part::Aging,
+            Breast => Part::Breast,
+            FatGain | MuscleGain => Part::Metabolism,
+            ObesityRisk => Part::Obesity,
             _ => match slider.info().group {
                 Group::Face => Part::Face,
                 Group::Eyes => Part::Eyes,
@@ -82,6 +97,7 @@ impl Part {
                 Group::Mouth => Part::Mouth,
                 Group::Ears => Part::Ears,
                 Group::Body => Part::Body,
+                Group::Fat => Part::FatPlace,
                 Group::Asymmetry | Group::Skin | Group::Hair => Part::Asymmetry,
             },
         }
@@ -99,6 +115,7 @@ impl Part {
             Part::Body | Part::Height => Group::Body,
             Part::SkinTone | Part::Marks | Part::Aging => Group::Skin,
             Part::HairColor | Part::HairKind | Part::Beard | Part::Graying => Group::Hair,
+            Part::FatPlace | Part::Breast | Part::Metabolism | Part::Obesity => Group::Fat,
             Part::Asymmetry => Group::Asymmetry,
         }
     }

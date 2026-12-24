@@ -225,6 +225,7 @@ def build_mesh(neutral, shapes):
     masks = dict(lips=lips, lids=lids, ears=ears)
     # Формы, на которых упрощённая сетка обязана остаться похожей.
     bodies = [N] + [N + shapes[k] for k in ("fat-male-young", "base-male-old", "base-female-child", "base-female-young", "fat-female-young")]
+    bodies.append(N + 0.9 * shapes["fat-male-old"] + 0.7 * list(slider_shapes(N, "belly"))[1])
 
     # Голова целиком. Изнанку век берём только у самого края, рот полностью: он тёмный внутри,
     # иначе между губами виден фон.
@@ -409,7 +410,7 @@ def clothes(mesh, N, bodies):
     neckline = np.where(back, np.interp(side, [0.0, 0.6, 0.95], [5.02, 5.12, 5.75]), np.interp(side, [0.0, 0.5, 0.92], [4.62, 4.76, 5.75]))
     armhole = np.interp(y, [2.5, 3.6, 4.5, 5.0, 5.4], [2.05, 1.72, 1.44, 1.34, 1.32])
     linen = {"shorts": np.minimum.reduce([1.32 - y, y + 2.02, 2.5 - side]),
-             "top": np.minimum.reduce([y - 2.62, neckline - y, armhole - side])}
+             "top": np.minimum.reduce([y - 2.86, neckline - y, armhole - side])}
     snug = drape(suit, skin, 0.5 * np.clip(from_edge / 2, 0, 1), 4, bodies)
     for name, inside in linen.items():
         # Бельё не упрощаем: от этого край становится рваным, а рисуют его редко.
@@ -568,6 +569,38 @@ def seams(neutral, place, blink):
     return arcs, np.array(points)
 
 
+def fat_places(points):
+    """Сколько каждой точке принадлежит каждому месту, где лежит жир. Порядок как в core/src/fat.rs:
+    живот, бока и спина, бёдра, ягодицы, руки и голени, лицо и шея, грудь."""
+    x, y, z = np.abs(points[:, 0]), points[:, 1], points[:, 2]
+    step = lambda a, b, v: (lambda t: t * t * (3 - 2 * t))(np.clip((v - a) / (b - a), 0, 1))
+    arm_line = np.interp(y, [1.3, 2.0, 4.0, 5.2], [2.2, 2.0, 1.75, 1.9])
+    limbs = np.maximum(step(-0.15, 0.20, x - arm_line) * step(0.4, 0.9, y), step(-3.3, -4.2, y))
+    face = step(5.55, 6.05, y) * (1 - limbs)
+    rest = 1 - limbs - face
+    back, legs = step(0.50, 0.05, z), step(0.6, -0.8, y)
+    # Ягодицы ниже пояса: прибавка выше дала бы острый козырёк вместо округлости.
+    seat = back * step(1.0, 0.0, y) * step(-1.9, -0.9, y)
+    belly = (1 - back) * step(3.8, 2.6, y) * step(-1.1, 1.0, y) * step(1.35, 0.75, x)
+    chest = (1 - back) * step(2.9, 3.6, y) * step(1.55, 1.15, x) * step(5.4, 4.9, y)
+    other = np.clip(1 - seat - belly - chest, 0, 1)
+    out = np.stack([belly * rest, other * (1 - legs) * rest, other * legs * rest, seat * rest, limbs, face, chest * rest], 1)
+    return out / out.sum(1, keepdims=True)
+
+
+def fat_volumes(neutral, shapes):
+    """Доля жира в каждом месте у обычных полных мужчин и женщин."""
+    tris = triangles(mh.quads("body"))
+    normal = np.cross(neutral[tris[:, 1]] - neutral[tris[:, 0]], neutral[tris[:, 2]] - neutral[tris[:, 0]]) / 2
+    where = fat_places(neutral)[tris].mean(1)
+    out = {}
+    for sex in SEXES:
+        grown = (shapes[f"fat-{sex}-young"][tris].mean(1) * normal).sum(1)
+        share = (where * grown[:, None]).sum(0)
+        out[sex] = [round(float(v), 3) for v in share / share.sum()]
+    return out
+
+
 def cached(name, sources, make):
     """Волосы лепятся дольше всего. Если голова и причёски не менялись, берём готовое из .cache."""
     key = hashlib.sha256(b"".join(hashlib.sha256(s).digest() for s in sources)).hexdigest()[:16]
@@ -677,6 +710,13 @@ def main():
     assert np.allclose(M.sum(1), 1), "точка модели должна быть средним точек MakeHuman"
     rest = M @ neutral
     skin = np.asarray(M @ table)
+    # Живот держится за поясницу: иначе у сутулых его верх уходит вниз со спиной и он заостряется.
+    order = [b[0] for b in bones]
+    belly = fat_places(rest)[:, 0] * 0.85
+    for upper in ("spine_02", "spine_03"):
+        moved = skin[:, order.index(upper)] * belly
+        skin[:, order.index(upper)] -= moved
+        skin[:, order.index("spine_01")] += moved
     top = np.argsort(-skin, 1)[:, :4]
     weight = np.take_along_axis(skin, top, 1)
     weight = np.rint(weight / weight.sum(1, keepdims=True) * 255)
@@ -708,6 +748,8 @@ def main():
     out.head["figure"] = FIGURE
     out.head["body"] = body_table(neutral, shapes)
     blink = sum(mh.target(f"expression/units/{kind}/eye-{side}-closure") for kind in TYPES for side in ("left", "right")) / 3
+    out.head["fat"] = fat_volumes(neutral, shapes)
+    out.array("fat_places", np.rint(fat_places(rest) * 255), "|u1")
     out.head["seams"], points = seams(neutral, mesh.skin_place, blink)
     out.array("seam_points", points, "<u2")
 
@@ -738,6 +780,7 @@ def main():
     out.head["wrinkle_map"] = [wrinkles.SPAN, wrinkles.LOW, wrinkles.HIGH]
     raw, packed = out.save(OUT)
     print("точек", mesh.count, "| треугольников", start // 3, "|", {n: c // 3 for n, _, c in out.head["parts"]})
+    print("жир по местам:", out.head["fat"])
     print("причёски:", ", ".join(f"{k} {n // 3}" for _, k, _, _, _, n in out.head["hair"]))
     print(f"форм {len(names)}, ползунков {len(SLIDERS)}, файл {packed / 1e6:.2f} МБ (без сжатия {raw / 1e6:.1f} МБ)")
 
