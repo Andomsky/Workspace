@@ -62,7 +62,7 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
             "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left),
             "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.13) * left),
             _ => match name {
-                "pelvis" => Quat::from_rotation_x(0.19 * sway_back),
+                "pelvis" => Quat::from_rotation_x(0.13 * sway_back),
                 "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back),
                 "spine_02" => Quat::from_rotation_x(0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back),
                 "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back),
