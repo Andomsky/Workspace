@@ -326,9 +326,10 @@ fn furrow(height: f32, k: f32) -> f32 {
     return max(h, 0.0) * k * min(k, 1.0) - valley;
 }
 
-fn relief(uv: vec2f, k: vec2f) -> f32 {
+/// Рельеф двух слоёв: крупные складки и мелкая сетка.
+fn relief(uv: vec2f, k: vec2f) -> vec2f {
     let t = textureSampleLevel(wrinkle_map, wrinkle_sampler, uv, 0.0);
-    return furrow(t.r, k.x) + 0.55 * furrow(t.g, k.y);
+    return vec2f(furrow(t.r, k.x), furrow(t.g, k.y));
 }
 
 /// Морщины пиксельными линиями. Возвращает сдвиг нормали и темноту линии в этом пикселе.
@@ -344,11 +345,13 @@ fn wrinkles(p: vec3f, uv: vec2f) -> vec4f {
     // Кожа по сторонам борозды наклонена: пиксель над линией светлее, под ней темнее.
     let across = relief(uv + vec2f(pixel.x, 0.0), k) - relief(uv - vec2f(pixel.x, 0.0), k);
     let down = relief(uv + vec2f(0.0, pixel.y), k) - relief(uv - vec2f(0.0, pixel.y), k);
-    let slope = vec2f(across, -down) * 0.42;
+    let slope = vec2f(across.x + 0.4 * across.y, -down.x - 0.4 * down.y) * 0.46;
     let turn = atan2(p.x, p.z - 0.45);
     let side = vec3f(cos(turn), 0.0, -sin(turn));
     let steep = slope / (1.0 + 0.6 * length(slope));
-    return vec4f(-side * steep.x - vec3f(0.0, steep.y, 0.0), smoothstep(0.12, 0.62, -deep) * 0.86);
+    // Глубокие складки тёмные, мелкая сетка едва заметна.
+    let lines = 0.52 * smoothstep(0.16, 0.95, -deep.x) + 0.20 * smoothstep(0.22, 0.90, -deep.y);
+    return vec4f(-side * steep.x - vec3f(0.0, steep.y, 0.0), lines);
 }
 
 /// Насколько точка выше (плюс) или ниже (минус) линии между губами.
@@ -428,7 +431,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         color *= mix(vec3f(1.0), vec3f(0.30, 0.19, 0.16), moles(p.xy) * step(0.3, p.z) * 0.9);
         let lines = wrinkles(p, uv);
         normal = normalize(normal + lines.xyz);
-        color *= mix(vec3f(1.0), vec3f(0.36, 0.23, 0.19), lines.w);
+        color *= mix(vec3f(1.0), vec3f(0.40, 0.29, 0.26), lines.w);
         color *= mix(vec3f(1.0), vec3f(0.70, 0.54, 0.44), age_spots(p) * (1.0 - lips) * 0.75);
         let dots = 0.55 + 0.45 * smoothstep(0.35, 0.65, noise3(p * 118.0));
         let stubble = scene.marks.w * smoothstep(-0.02, 0.09, beardline(p)) * (1.0 - lips);
