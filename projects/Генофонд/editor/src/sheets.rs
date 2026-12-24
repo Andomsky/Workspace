@@ -2,15 +2,15 @@
 
 use crate::app::{App, heading, note, plural};
 use crate::theme::{self, INK, MUTED, PANEL};
-use crate::widgets::{Icon, icon};
-use eframe::egui::{self, Align2, Id, Sense, Ui, vec2};
-use genofond_core::{Gene, Group, code, units};
+use crate::widgets::{self, Icon};
+use eframe::egui::{self, Align2, Id, Ui, vec2};
+use genofond_core::{Gene, Part, code, units};
 
 pub enum Sheet {
     History,
     Files,
-    /// Раздел и имя, которое вводят.
-    NewGene(Group, String),
+    /// Какая часть внешности и имя, которое вводят.
+    NewGene(Part, String),
 }
 
 /// Поля окна «Персонажи и код».
@@ -44,12 +44,12 @@ impl App {
                 let mut close = false;
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(title).font(theme::bold(20.0)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| close = small_icon(ui, Icon::Close, "Закрыть"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| close = widgets::small_icon(ui, Icon::Close, "Закрыть"));
                 });
                 close |= match &mut sheet {
                     Sheet::History => self.history_sheet(ui),
                     Sheet::Files => self.files_sheet(ui),
-                    Sheet::NewGene(group, name) => self.gene_sheet(ui, *group, name),
+                    Sheet::NewGene(part, name) => self.gene_sheet(ui, part, name),
                 };
                 close
             });
@@ -113,7 +113,7 @@ impl App {
                         close = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if small_icon(ui, Icon::Trash, "Удалить персонажа") {
+                        if widgets::small_icon(ui, Icon::Trash, "Удалить персонажа") {
                             remove = Some(i);
                         }
                     });
@@ -147,16 +147,16 @@ impl App {
             let mut remove = None;
             for g in &self.saved.library.genes {
                 ui.horizontal(|ui| {
-                    ui.label(format!("{}: {}", g.group.name(), g.name));
+                    ui.label(format!("{}: {}", g.part.name(), g.name));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if small_icon(ui, Icon::Trash, "Удалить ген") {
-                            remove = Some((g.group, g.name.clone()));
+                        if widgets::small_icon(ui, Icon::Trash, "Удалить ген") {
+                            remove = Some((g.part, g.name.clone()));
                         }
                     });
                 });
             }
-            if let Some((group, name)) = remove {
-                self.saved.library.remove(group, &name);
+            if let Some((part, name)) = remove {
+                self.saved.library.remove(part, &name);
             }
             if n > 0 && ui.button("Скопировать все гены").clicked() {
                 ui.ctx().copy_text(self.saved.library.to_json());
@@ -179,31 +179,28 @@ impl App {
         close
     }
 
-    fn gene_sheet(&mut self, ui: &mut Ui, group: Group, name: &mut String) -> bool {
-        note(ui, &format!("Сохранит все ползунки раздела «{}» под одним именем. Ген можно дать любому персонажу, а позже разрешить народам.", group.name()));
-        let field = ui.add(egui::TextEdit::singleline(name).hint_text("Например, римский нос").desired_width(f32::INFINITY).margin(vec2(12.0, 9.0)));
+    fn gene_sheet(&mut self, ui: &mut Ui, part: &mut Part, name: &mut String) -> bool {
+        // В одном разделе бывает несколько частей, и детям они передаются отдельно.
+        let near: Vec<(Part, &str)> = Part::ALL.into_iter().filter(|p| p.group() == part.group()).map(|p| (p, p.name())).collect();
+        if near.len() > 1 && let Some(other) = widgets::chips(ui, "gene part", &near, Some(*part)) {
+            *part = other;
+        }
+        let part = *part;
+        let base = if part.has_base() { " Вместе с основой народа, поэтому на другом человеке черта будет такой же." } else { "" };
+        note(ui, &format!("Сохранит «{}» под одним именем.{base}", part.name()));
+        let field = ui.add(egui::TextEdit::singleline(name).hint_text("Имя гена").desired_width(f32::INFINITY).margin(vec2(12.0, 9.0)));
         if name.is_empty() && !field.has_focus() {
             field.request_focus();
         }
-        let taken = self.saved.library.of(group).any(|g| g.name == name.trim());
+        let taken = self.saved.library.of(part).any(|g| g.name == name.trim());
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ready = !name.trim().is_empty();
         let label = if taken { "Заменить ген с этим именем" } else { "Сохранить ген" };
         if ready && (ui.button(label).clicked() || enter) {
-            self.saved.library.add(Gene::capture(&self.saved.person, group, name));
+            self.saved.library.add(Gene::capture(&self.saved.person, part, name));
             self.say(ui.ctx(), "Ген сохранён");
             return true;
         }
         false
     }
-}
-
-fn small_icon(ui: &mut Ui, kind: Icon, hint: &str) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
-    if r.hovered() || r.has_focus() {
-        ui.painter().rect_filled(rect, theme::ROUND, theme::RAISED);
-    }
-    icon(ui, Align2::CENTER_CENTER.anchor_size(rect.center(), vec2(17.0, 17.0)), kind, INK);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
-    r.on_hover_text(hint).clicked()
 }

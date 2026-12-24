@@ -19,6 +19,9 @@ const DEPTH: [([f32; 3], f32); 32] = [
 /// Кожа пожилых рвётся примерно при растяжении на 60%, дальше 45% не тянем. И не сжимаем больше чем вдвое.
 pub const STRETCH: (f32, f32) = (0.50, 1.45);
 
+/// Сколько раз расправляем кожу, прежде чем остановиться.
+const ROUNDS: u32 = 60;
+
 /// Толщина мягких тканей в этой точке нейтрального лица, в единицах модели (10 см).
 pub fn depth(p: Vec3) -> f32 {
     let p = Vec3::new(p.x.abs(), p.y, p.z);
@@ -70,24 +73,38 @@ impl Skin {
         // Там, где кость близко, кожа почти не скользит.
         let mut loose = vec![0.0f32; aged.len()];
         self.points.iter().for_each(|(i, depth)| loose[*i as usize] = (depth / 0.16).clamp(0.12, 1.0));
-        for _ in 0..12 {
-            for [a, b] in &self.edges {
-                let (a, b) = (*a as usize, *b as usize);
+        // Круг, в котором точка двигалась последний раз. Дальше смотрим только рёбра возле таких точек:
+        // почти вся кожа успокаивается сразу, а складкам у век нужно много кругов.
+        let mut last = vec![0u32; aged.len()];
+        for round in 1..=ROUNDS {
+            for k in 0..self.edges.len() {
+                let [a, b] = self.edges[if round % 2 == 1 { k } else { self.edges.len() - 1 - k }];
+                let (a, b) = (a as usize, b as usize);
+                if last[a].max(last[b]) + 1 < round {
+                    continue;
+                }
                 let rest = young[a].distance(young[b]).max(1e-5);
                 let (d, now) = (aged[b] - aged[a], aged[a].distance(aged[b]).max(1e-6));
                 let allowed = now.clamp(rest * STRETCH.0, rest * STRETCH.1);
                 if allowed != now {
                     let share = loose[a] / (loose[a] + loose[b]);
-                    let fix = d * ((now - allowed) / now) * 0.7;
+                    let fix = d * ((now - allowed) / now);
                     aged[a] += fix * share;
                     aged[b] -= fix * (1.0 - share);
+                    (last[a], last[b]) = (round, round);
                 }
             }
             for (i, depth) in &self.points {
                 let i = *i as usize;
+                if round > 1 && last[i] != round {
+                    continue;
+                }
                 let inward = (young[i] - aged[i]).dot(normals[i]);
                 let room = (depth * 0.85 - lost[i]).max(depth * 0.10);
-                aged[i] += normals[i] * (inward - room).max(0.0);
+                if inward > room {
+                    aged[i] += normals[i] * (inward - room);
+                    last[i] = round;
+                }
             }
         }
     }

@@ -11,7 +11,7 @@ pub mod shape;
 pub mod tissue;
 
 pub use camera::{Camera, Framing};
-pub use look::{Backdrop, Eyes};
+pub use look::{Backdrop, Eyes, Outfit};
 pub use model::Model;
 pub use pose::Motion;
 pub use render::{Frame, Renderer};

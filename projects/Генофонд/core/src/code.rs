@@ -1,6 +1,6 @@
 //! Код персонажа: короткая строка, которую можно скопировать и отправить другому.
 
-use crate::person::{MAX_AGE, Person};
+use crate::person::{MAX_AGE, MAX_MOLES, Person};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 const PREFIX: &str = "GF1.";
@@ -23,6 +23,9 @@ pub fn decode(text: &str) -> Result<Person, String> {
     person.ancestry = shares(person.ancestry);
     person.bases.retain(|part, _| part.has_base());
     person.bases.values_mut().for_each(|b| *b = shares(*b));
+    person.moles.truncate(MAX_MOLES);
+    person.moles.retain(|m| m.at.iter().all(|v| v.is_finite() && v.abs() < 12.0) && m.size.is_finite());
+    person.moles.iter_mut().for_each(|m| m.size = m.size.clamp(0.5, 12.0));
     Ok(person)
 }
 

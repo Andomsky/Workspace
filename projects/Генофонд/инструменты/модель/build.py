@@ -223,24 +223,22 @@ def build_mesh(neutral, shapes):
     body, kind = mh.quads("body"), mh.face_classes()
     lips, lids, ears = mh.uv_mask("lips"), mh.uv_mask("eyelids"), mh.uv_mask("ears")
     masks = dict(lips=lips, lids=lids, ears=ears)
+    # Формы, на которых упрощённая сетка обязана остаться похожей.
+    bodies = [N] + [N + shapes[k] for k in ("fat-male-young", "base-male-old", "base-female-child", "base-female-young", "fat-female-young")]
 
-    # Голова, шея и немного кожи под воротом. Изнанку век берём только у самого края,
-    # рот целиком: он тёмный внутри, иначе между губами виден фон.
+    # Голова целиком. Изнанку век берём только у самого края, рот полностью: он тёмный внутри,
+    # иначе между губами виден фон.
     head = kind == "head"
     head_points = set(np.unique(body[head]))
     keep = head.copy()
-    centre = N[body].mean(1)
-    keep |= (kind == "body") & (centre[:, 1] > 4.5) & inside_collar(centre, N[collar(N)[1]])
     for inner in ("eye_cavity.L", "eye_cavity.R"):
         faces = body[kind == inner]
         dist = rings(neighbours(faces), [v for v in np.unique(faces) if v in head_points])
         keep[kind == inner] = [min(dist[v] for v in f) < 2 for f in faces]
     mouth = body[kind == "mouth_cavity"]
     dist = rings(neighbours(mouth), [v for v in np.unique(mouth) if v in head_points])
-    keep |= kind == "mouth_cavity"
     masks["ao"] = np.array([np.interp(dist.get(v, 0), [0, 1, 2], [1.0, 0.35, 0.0]) for v in range(len(mh.BASE))])
     # Глубину рта собираем к его середине: иначе у стариков она прорывает впалые щёки.
-    used, local = np.unique(triangles(body[keep]), return_inverse=True)
     same = sparse.identity(len(mh.BASE), format="lil")
     rim = [v for v in dist if dist[v] == 1]
     for v, d in dist.items():
@@ -249,46 +247,113 @@ def build_mesh(neutral, shapes):
             same[v, v] = 0
             same[v, rim] = (1 - stay) / len(rim)
             same[v, v] += stay
-    mesh.add("skin", same.tocsr()[used], local.reshape(-1, 3), **{k: v[used] for k, v in masks.items()})
 
-    # Кисти: упрощаем левую и отражаем на правую.
-    flip = mh.mirror()
-    left = body[kind == "hand.L"]
-    arm = body[(kind == "body") & (centre[:, 0] > 3)]
-    dist = rings(neighbours(arm), [v for v in np.unique(arm) if v in set(np.unique(left))])
-    cuff = arm[[min(dist.get(v, 99) for v in f) < 2 for f in arm]]
-    fist = [N, N + shapes["fat-male-young"], N + shapes["base-male-old"], N + shapes["base-female-child"]]
-    small = reduce(triangles(np.vstack([left, cuff])), fist, 0.30)
-    mesh.pick("skin", small)
-    mesh.pick("skin", flip[small][:, ::-1])
+    # Тело, кисти и ступни упрощаем слева и отражаем направо. Края между ними остаются общими,
+    # и всё тело это одна сетка с головой: иначе на шее был бы виден шов.
+    flip, left = mh.mirror(), N[body].mean(1)[:, 0] > 0
+    parts = [triangles(body[keep]), reduce(triangles(mouth), bodies, 0.45)]
+    for name, ratio in (("body", 0.30), ("hand.L", 0.19), ("foot.L", 0.13)):
+        half = reduce(triangles(body[(kind == name) & left]), bodies, ratio)
+        parts += [half, flip[half][:, ::-1]]
+    used, local = np.unique(np.vstack(parts), return_inverse=True)
+    mesh.add("skin", same.tocsr()[used], local.reshape(-1, 3), **{k: v[used] for k, v in masks.items()})
 
     for side in "lr":
         mesh.pick(f"eye_{side}", triangles(mh.quads(f"helper-{side}-eye")))
 
-    clothes(mesh, N)
+    clothes(mesh, N, bodies)
     return mesh
 
 
 def collar(N):
-    """«Трико» с вырезом у основания шеи и точки самого выреза."""
+    """«Трико» с вырезом у основания шеи."""
     suit = mh.quads("helper-tights")
     neck = rings(neighbours(suit), [v for v in border(suit) if N[v, 1] > 5.5])
-    return suit[[min(neck[v] for v in f) >= 5 for f in suit]], [v for v, d in neck.items() if d == 5]
+    return suit[[min(neck[v] for v in f) >= 5 for f in suit]]
 
 
-def inside_collar(points, ring):
-    """Точки внутри выреза и чуть под его краем."""
-    centre = ring.mean(0)
-    angle = lambda p: np.arctan2(p[:, 0] - centre[0], p[:, 2] - centre[2])
-    away = lambda p: np.hypot(p[:, 0] - centre[0], p[:, 2] - centre[2])
-    order = np.argsort(angle(ring))
-    at = lambda values, p: np.interp(angle(p), angle(ring)[order], values[order], period=2 * np.pi)
-    return (points[:, 1] > at(ring[:, 1], points) - 0.17) & (away(points) < at(away(ring), points) + 0.07)
+def cut(rows, tris, inside):
+    """Режет сетку по линии inside = 0 и оставляет положительную часть. Новые точки лежат на рёбрах,
+    поэтому край получается ровным. Возвращает строки матрицы, треугольники и точки края."""
+    pairs, faces = {}, []
+
+    def on_edge(a, b):
+        key = (min(a, b), max(a, b))
+        return pairs.setdefault(key, len(inside) + len(pairs))
+
+    for tri in tris:
+        keep = [inside[v] > 0 for v in tri]
+        if all(keep):
+            faces.append(tuple(tri))
+        elif any(keep):
+            shape = []
+            for k in range(3):
+                a, b = tri[k], tri[(k + 1) % 3]
+                if inside[a] > 0:
+                    shape.append(a)
+                if (inside[a] > 0) != (inside[b] > 0):
+                    shape.append(on_edge(a, b))
+            faces += [(shape[0], shape[k], shape[k + 1]) for k in range(1, len(shape) - 1)]
+    a, b = np.array(list(pairs)).T
+    t = inside[a] / (inside[a] - inside[b])
+    new = sparse.diags(1 - t) @ rows[a] + sparse.diags(t) @ rows[b]
+    used, local = np.unique(np.array(faces), return_inverse=True)
+    return sparse.vstack([rows, new]).tocsr()[used], local.reshape(-1, 3), np.flatnonzero(used >= len(inside))
 
 
-def clothes(mesh, N):
-    """Туника, пояс, штаны и сапоги из сетки «трико» и вспомогательной юбки."""
-    suit, _ = collar(N)
+def fewer(tris, rows, bodies, ratio):
+    """Упрощает часть одежды: номера внутри части, строки матрицы, доля треугольников."""
+    small = reduce(np.asarray(tris), [rows @ b for b in bodies], ratio)
+    used, local = np.unique(small, return_inverse=True)
+    return used, local.reshape(-1, 3)
+
+
+def onto_body(N, faces):
+    """Сажает точки выкройки на кожу. Сама выкройка MakeHuman висит в 5-6 мм от тела."""
+    body = triangles(mh.quads("body"))
+    a, b, c = (N[body[:, k]] for k in range(3))
+    n = np.cross(b - a, c - a)
+    area = (n ** 2).sum(1) + 1e-12
+    ids = np.unique(faces)
+    near = cKDTree((a + b + c) / 3).query(N[ids], k=24)[1]
+    out = sparse.identity(len(N), format="lil")
+    for v, f in zip(ids, near):
+        if N[v, 1] < -5.4:                                           # сапоги держат форму сами
+            continue
+        p = N[v]
+        u = (np.cross(c[f] - b[f], p - b[f]) * n[f]).sum(1) / area[f]
+        w = (np.cross(a[f] - c[f], p - c[f]) * n[f]).sum(1) / area[f]
+        share = np.clip(np.stack([u, w, 1 - u - w], 1), 0, 1)
+        share /= share.sum(1, keepdims=True)
+        spot = a[f] * share[:, :1] + b[f] * share[:, 1:2] + c[f] * share[:, 2:]
+        k = ((spot - p) ** 2).sum(1).argmin()
+        out[v, v] = 0
+        out[v, body[f[k]]] = share[k]
+    return out.tocsr()
+
+
+def drape(faces, skin, strength, steps, bodies):
+    """Ткань натягивается через впадины, а на выпуклостях лежит прямо на теле."""
+    soft = smoothing(faces, strength, steps) @ skin
+    above = np.zeros(len(mh.BASE))
+    for shape in bodies:
+        tight = skin @ shape
+        above += ((soft @ shape - tight) * point_normals(tight, triangles(faces))).sum(1) / len(bodies)
+    bridge = np.clip(above / 0.03, 0, 1)
+    return (sparse.diags(bridge) @ soft + sparse.diags(1 - bridge) @ skin).tocsr()
+
+
+def point_normals(points, tris):
+    n = np.cross(points[tris[:, 1]] - points[tris[:, 0]], points[tris[:, 2]] - points[tris[:, 0]])
+    out = np.zeros_like(points)
+    for k in range(3):
+        np.add.at(out, tris[:, k], n)
+    return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+
+
+def clothes(mesh, N, bodies):
+    """Туника, пояс, штаны и сапоги из сетки «трико» и вспомогательной юбки. Бельё оттуда же."""
+    suit = collar(N)
     near, edge = neighbours(suit), border(suit)
     size = len(mh.BASE)
     from_edge = np.zeros(size)
@@ -299,10 +364,13 @@ def clothes(mesh, N):
     torso = (y > 0.7) | arms
     strength = np.where(torso, 0.75, 0.65) * np.clip(from_edge / 2, 0, 1)
     strength[y < -7.2] *= 0.6                                        # ступня держит форму
-    smooth = smoothing(suit, strength, 16)
-    offset = np.where(torso, np.where(arms, 0.030, 0.070), np.where(y > -2.8, 0.0, 0.040))
-    offset = np.where((y < -5.55) & ~arms, 0.105, offset)            # сапоги толще штанов
-    offset = np.where(np.abs(N[:, 0]) > 4.3, 0.085, offset)          # манжеты
+    skin = onto_body(N, suit)
+    smooth = drape(suit, skin, strength, 16, bodies)
+    # Одежда лежит на теле плотно: 4 мм на рукавах и ногах, 5 мм на груди. Ворот почти касается кожи.
+    offset = np.where(torso & ~arms, 0.050, 0.040)
+    offset = np.where(y > 4.4, offset * np.interp(from_edge, [0, 1, 2, 3], [0.40, 0.60, 0.85, 1.0]), offset)
+    offset = np.where((y < -5.55) & ~arms, 0.095, offset)            # сапоги толще штанов
+    offset = np.where(np.abs(N[:, 0]) > 4.3, 0.050, offset)          # манжеты
     centre = N[suit].mean(1)
     shirt = np.array([arms[f].any() or c[1] > 0.75 for f, c in zip(suit, centre)])
     # Между поясом и бёдрами всё закрыто подолом, эту часть не берём вовсе.
@@ -310,7 +378,9 @@ def clothes(mesh, N):
     for name, faces in (("shirt", suit[shirt]), ("trousers", suit[legs])):
         used, local = np.unique(triangles(faces), return_inverse=True)
         border_dist = arc_distance(faces, N, [v for v in edge if v in set(used)]) if name == "shirt" else np.full(size, 9.0)
-        mesh.add(name, smooth[used], local.reshape(-1, 3), offset=offset[used], edge=border_dist[used])
+        some, small = fewer(local.reshape(-1, 3), smooth[used], bodies, 0.52)
+        used = used[some]
+        mesh.add(name, smooth[used], small, offset=offset[used], edge=border_dist[used])
 
     # Подол туники: от пояса до середины бедра. Ряды юбки считаем от её верхнего края.
     skirt = mh.quads("helper-skirt")
@@ -327,12 +397,40 @@ def clothes(mesh, N):
     stick = lambda points: sparse.vstack([on_surface(p, corners, body, size) for p in points]) @ waistband
     grip = sparse.diags(np.interp(row[used], [1, 2, 3], [1.0, 0.6, 0.0]))     # верх подола прижат поясом
     smooth = (sparse.identity(len(used)) - grip) @ smooth[used] + grip @ stick(N[used])
-    mesh.add("shirt", smooth, local.reshape(-1, 3), offset=0.080 + 0.008 * (row[used] - 1), edge=fall[used])
+    mesh.add("shirt", smooth, local.reshape(-1, 3), offset=0.062 + 0.008 * (row[used] - 1), edge=fall[used])
+
+    # Бельё: короткие штаны и короткая рубаха без рукавов. Лежит прямо на коже.
+    side, back = np.abs(N[:, 0]), N[:, 2] < 0.35
+    neckline = np.where(back, np.interp(side, [0.0, 0.6, 0.95], [5.02, 5.12, 5.75]), np.interp(side, [0.0, 0.5, 0.92], [4.62, 4.76, 5.75]))
+    armhole = np.interp(y, [2.5, 3.6, 4.5, 5.0, 5.4], [2.05, 1.72, 1.44, 1.34, 1.32])
+    linen = {"shorts": np.minimum.reduce([1.32 - y, y + 2.02, 2.5 - side]),
+             "top": np.minimum.reduce([y - 2.62, neckline - y, armhole - side])}
+    snug = drape(suit, skin, 0.5 * np.clip(from_edge / 2, 0, 1), 4, bodies)
+    for name, inside in linen.items():
+        rows, tris, rim = cut(snug, triangles(suit), inside)
+        some, small = fewer(tris, rows, bodies, 0.60)
+        spots = rows @ N
+        hem = cKDTree(spots[rim]).query(spots[some])[0]
+        mesh.add(name, rows[some], small, offset=0.030, edge=hem)
 
     # Пояс лежит на тунике: каждая его точка это точка её поверхности, поэтому живот его не прорвёт.
     band = skirt[(row[skirt].min(1) == 0) & (row[skirt].max(1) == 1)]
     used, local = np.unique(triangles(band), return_inverse=True)
-    mesh.add("belt", stick(N[used]), local.reshape(-1, 3), offset=0.150)
+    mesh.add("belt", stick(N[used]), local.reshape(-1, 3), offset=0.110)
+
+
+def covered(mesh, rest, names, fade):
+    """Насколько каждая точка кожи закрыта одеждой: 0 открыта, 1 далеко от края ткани."""
+    skin = np.unique(np.vstack([t for n, t in mesh.parts if n == "skin"]))
+    cloth = np.unique(np.vstack([t for n, t in mesh.parts if n in names]))
+    faces = np.vstack([t for n, t in mesh.parts if n in names])
+    spots = np.vstack([rest[cloth], rest[faces].mean(1)])
+    edge = np.concatenate(mesh.attr["edge"])
+    to_edge = np.concatenate([edge[cloth], edge[faces].mean(1)])
+    d, i = cKDTree(spots).query(rest[skin], k=3)
+    out = np.zeros(mesh.count)
+    out[skin] = np.where(d[:, 0] < 0.42, np.clip(to_edge[i].mean(1) / fade, 0, 1), 0)
+    return out
 
 
 def on_surface(p, corners, faces, size):
@@ -523,6 +621,9 @@ def main():
     out.array("weight", weight, "|u1")
     for key, scale in (("offset", 1000), ("edge", 100)):
         out.array(key, np.clip(np.concatenate(mesh.attr[key]) * scale, 0, 65535), "<u2")
+    # Закрытую кожу движок отодвигает в глубину: если она вылезет сквозь ткань, её не будет видно.
+    cover = [covered(mesh, rest, names, 0.30) for names in (("shirt", "trousers"), ("shorts", "top"))]
+    out.array("cover", np.stack(cover, 1) * 255, "|u1")
     out.array("masks", np.clip(np.stack([np.concatenate(mesh.attr[k]) for k in ("lips", "lids", "ears", "ao")], 1) * 255, 0, 255), "|u1")
 
     out.head["figure"] = FIGURE

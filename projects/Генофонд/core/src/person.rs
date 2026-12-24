@@ -31,6 +31,17 @@ pub const DYES: [[u8; 3]; 10] = [
 ];
 
 pub const MAX_AGE: f32 = 100.0;
+/// С этого возраста персонажа можно показать в белье. Младше он всегда одет.
+pub const ADULT: f32 = 18.0;
+pub const MAX_MOLES: usize = 10;
+
+/// Родинка с точным местом: точка на теле нейтрального человека, в десятках сантиметров.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Mole {
+    pub at: [f32; 3],
+    /// Радиус в миллиметрах.
+    pub size: f32,
+}
 
 /// Насколько тон, форма или другой признак должны разойтись, чтобы это было заметно.
 pub const NOTICEABLE: f32 = 20.0;
@@ -56,6 +67,9 @@ pub struct Person {
     pub bases: BTreeMap<Part, [f32; 3]>,
     pub hairstyle: String,
     pub beard: String,
+    /// Родовые родинки: каждая на своём месте, как татуировка. Не больше `MAX_MOLES`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub moles: Vec<Mole>,
     /// Цвета одежды: туника, штаны, сапоги.
     pub clothes: [[u8; 3]; 3],
     #[serde(serialize_with = "save_values", deserialize_with = "load_values")]
@@ -75,6 +89,7 @@ impl Default for Person {
             bases: BTreeMap::new(),
             hairstyle: "bob".into(),
             beard: "none".into(),
+            moles: vec![],
             clothes: [[74, 104, 140], [92, 78, 66], [70, 50, 38]],
             values: Slider::ALL.map(|s| s.info().default),
         }

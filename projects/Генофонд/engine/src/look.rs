@@ -3,6 +3,7 @@
 use crate::camera::Camera;
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
+use genofond_core::person::ADULT;
 use genofond_core::{Aging, Person, Sex, Slider};
 use glam::{Mat4, Vec3};
 
@@ -28,6 +29,22 @@ pub struct Scene {
     gaze: [f32; 4],
     sky_top: [f32; 4],
     sky_bottom: [f32; 4],
+    moles: [[f32; 4]; 10],
+}
+
+/// Что надето. В белье бывают только взрослые, см. `Outfit::allowed`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Outfit {
+    #[default]
+    Dressed,
+    Linen,
+}
+
+impl Outfit {
+    /// Персонажи младше 18 лет всегда одеты, что бы ни попросили.
+    pub fn allowed(self, p: &Person) -> Outfit {
+        if p.age < ADULT { Outfit::Dressed } else { self }
+    }
 }
 
 /// Фон сцены, обычные sRGB-цвета.
@@ -105,7 +122,8 @@ pub struct Eyes {
 
 pub const SUN: Vec3 = Vec3::new(0.46, 0.62, 0.64);
 
-pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop) -> Scene {
+#[allow(clippy::too_many_arguments)]
+pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop, outfit: Outfit) -> Scene {
     let aging = Aging::of(p);
     let skin = skin_color(p);
     let hair = hair_color(p);
@@ -134,8 +152,8 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         lips: with(lips, (0.25 + 0.75 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
         hair: with(hair, eyes.closed),
         iris: with(iris_color(p), shape.head_scale),
-        shirt: with(shirt, 0.0),
-        trousers: with(trousers, 0.0),
+        shirt: with(shirt, (outfit == Outfit::Dressed) as u8 as f32),
+        trousers: with(trousers, (outfit == Outfit::Linen) as u8 as f32),
         boots: with(boots, 0.0),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), 0.0),
         brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle), 1.0 + 0.18 * p.signed(Slider::BrowLength)],
@@ -150,5 +168,6 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         gaze: with(gaze, 0.0),
         sky_top: with(linear(backdrop.top), 0.0),
         sky_bottom: with(linear(backdrop.bottom), 0.0),
+        moles: std::array::from_fn(|i| shape.moles.get(i).map_or([0.0, -99.0, 0.0, 0.0], |m| m.to_array())),
     }
 }

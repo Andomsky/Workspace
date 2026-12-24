@@ -5,14 +5,16 @@ use crate::theme::{self, INK, MUTED};
 use crate::view::{View, caption};
 use crate::widgets::{self, Change, Icon, Row, Typing};
 use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
-use genofond_core::person::{BEARDS, DYES, HAIRSTYLES, MAX_AGE};
+use genofond_core::person::{ADULT, BEARDS, DYES, HAIRSTYLES, MAX_AGE, MAX_MOLES, Mole};
 use genofond_core::random::Random;
-use genofond_core::{Aging, Gene, Group, History, Library, Person, Role, Sex, Slider, genes, units};
-use genofond_engine::{Framing, look, shape};
+use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, place, units};
+use genofond_engine::{Framing, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 
 /// С такой ширины окна панель стоит справа, у́же она снизу.
 pub const WIDE: f32 = 760.0;
+
+const PEOPLES: [&str; 3] = ["Негроидное", "Монголоидное", "Европеоидное"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tab {
@@ -54,6 +56,8 @@ pub struct App {
     pub files: Files,
     /// Шаг истории, с которым сравниваем. None: сравнение выключено.
     pub compare: Option<usize>,
+    /// Ждём касания кожи, чтобы поставить родинку.
+    placing: bool,
     search: String,
     typing: Typing,
     toast: Option<(String, f64)>,
@@ -71,7 +75,7 @@ impl App {
         view.prepare(&saved.person);
         App {
             history: History::new(saved.person.clone()),
-            saved, view, tab: Tab::Basics, sheet: None, files: Files::default(), compare: None,
+            saved, view, tab: Tab::Basics, sheet: None, files: Files::default(), compare: None, placing: false,
             search: String::new(), typing: None, toast: None, random: Random::new(1),
         }
     }
@@ -101,7 +105,7 @@ impl App {
             let known: Vec<String> = self.saved.people.iter().map(|p| p.name.clone()).collect();
             self.saved.people.extend(saved.people.into_iter().filter(|p| !known.contains(&p.name)));
             for gene in saved.library.genes {
-                if !self.saved.library.of(gene.group).any(|g| g.name == gene.name) {
+                if !self.saved.library.of(gene.part).any(|g| g.name == gene.name) {
                     self.saved.library.add(gene);
                 }
             }
@@ -121,6 +125,7 @@ impl App {
     fn open(&mut self, tab: Tab) {
         if self.tab != tab {
             self.tab = tab;
+            self.placing = false;
             self.view.look_at(match tab {
                 Tab::Trait(Group::Body) => Framing::Body,
                 Tab::Trait(Group::Hair) => Framing::Bust,
@@ -135,7 +140,9 @@ impl App {
     fn scene(&mut self, ui: &mut Ui, rect: Rect, frame: &eframe::Frame) {
         let state = frame.wgpu_render_state().expect("рисуем через wgpu").clone();
         let before = self.compare.map(|step| self.history.person(step).clone());
-        self.view.show(ui, &state, rect, &self.saved.person, before.as_ref());
+        if let Some(touched) = self.view.show(ui, &state, rect, &self.saved.person, before.as_ref(), self.placing) {
+            self.place_mole(ui.ctx(), touched);
+        }
 
         let (left, right, top, bottom) = (rect.left() + 32.0, rect.right() - 32.0, rect.top() + 32.0, rect.bottom() - 32.0);
         if widgets::round_button(ui, pos2(left, top), Icon::Undo, "Отменить", false, self.history.can_undo()) {
@@ -183,6 +190,20 @@ impl App {
         }
     }
 
+    /// Родинка встаёт туда, где коснулись кожи.
+    fn place_mole(&mut self, ctx: &egui::Context, at: Option<[f32; 3]>) {
+        let Some(at) = at else {
+            let hint = if self.saved.person.age < ADULT { "Здесь одежда. Коснитесь лица, шеи или кисти." } else { "Здесь одежда. Её можно сменить на бельё в «Основе»." };
+            self.say(ctx, hint);
+            return;
+        };
+        self.saved.person.moles.push(Mole { at, size: 2.4 });
+        self.placing = false;
+        self.changed("Родовая родинка");
+        self.history.close();
+        self.say(ctx, format!("Родинка: {}", place::name(at)));
+    }
+
     // --- Панель -------------------------------------------------------------------------
 
     fn panel(&mut self, ui: &mut Ui) {
@@ -220,7 +241,8 @@ impl App {
     }
 
     fn found(&mut self, ui: &mut Ui, wanted: &str) {
-        let hits: Vec<Slider> = Slider::ALL.into_iter().filter(|s| {
+        let race = self.saved.person.race();
+        let hits: Vec<Slider> = Slider::ALL.into_iter().filter(|s| race.has(*s)).filter(|s| {
             let i = s.info();
             [i.name, i.ends.0, i.ends.1, i.group.name()].iter().any(|t| t.to_lowercase().contains(wanted))
         }).collect();
@@ -242,7 +264,7 @@ impl App {
         }
         let p = &self.saved.person;
         let (age, weight, muscle, kg) = (p.age, p.weight, p.muscle, self.view.weight_kg());
-        let row = |label, ends, suffix| Row { label, ends, range: (0.0, 100.0), default: Some(50.0), suffix, shown: None };
+        let row = |label, ends, suffix| Row { label, ends, range: (0.0, 100.0), default: Some(50.0), suffix, shown: None, limited: false };
         let suffix = units::years(age);
         let suffix = suffix.trim_start_matches(|c: char| c.is_ascii_digit());
         if let Some(c) = widgets::row(ui, Id::unique("age"), age, Row { range: (1.0, MAX_AGE), default: None, ..row("Возраст", ("младенец", "глубокий старик"), suffix) }, &mut self.typing) {
@@ -271,7 +293,7 @@ impl App {
         self.slider(ui, Slider::Height, false);
 
         heading(ui, "Происхождение");
-        for (i, name) in ["Негроидное", "Монголоидное", "Европеоидное"].into_iter().enumerate() {
+        for (i, name) in PEOPLES.into_iter().enumerate() {
             let share = self.saved.person.ancestry[i] * 100.0;
             if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique(("ancestry", i)), share, Row { default: None, ..row(name, ("", ""), "%") }, &mut self.typing) {
                 self.saved.person.set_ancestry(i, v / 100.0);
@@ -281,6 +303,12 @@ impl App {
         note(ui, &format!("Тип старения: {}. Он зависит от телосложения, кожи, происхождения и генов.", Aging::kind(&self.saved.person).name()));
 
         heading(ui, "Одежда");
+        if self.saved.person.age >= ADULT {
+            let kinds = [(Outfit::Dressed, "Одет"), (Outfit::Linen, "В белье")];
+            if let Some(outfit) = widgets::chips(ui, "outfit", &kinds, Some(self.view.outfit)) {
+                self.view.outfit = outfit;
+            }
+        }
         for (i, name) in ["Туника", "Штаны", "Сапоги"].into_iter().enumerate() {
             ui.label(name);
             let current = DYES.iter().position(|c| *c == self.saved.person.clothes[i]);
@@ -311,13 +339,16 @@ impl App {
                 }
             }
         }
-        self.genes(ui, group);
         self.palettes(ui, group);
+        let parts: Vec<Part> = Part::ALL.into_iter().filter(|p| p.group() == group).collect();
+        if !parts.is_empty() {
+            self.genes(ui, &parts);
+        }
         let precise = self.saved.precise;
         // У кожи главное цвет, у остального форма.
         let order = if group == Group::Skin { [Role::Color, Role::Main, Role::Detail] } else { [Role::Main, Role::Color, Role::Detail] };
         for role in order {
-            let list: Vec<Slider> = Slider::ALL.into_iter().filter(|s| s.info().group == group && s.info().role == role && (precise || s.info().simple)).collect();
+            let list: Vec<Slider> = Slider::ALL.into_iter().filter(|s| s.info().group == group && s.info().role == role && (precise || s.info().simple) && self.saved.person.race().has(*s)).collect();
             if role == Role::Detail && precise && !list.is_empty() {
                 heading(ui, "Тонкая настройка");
             }
@@ -325,8 +356,14 @@ impl App {
                 self.slider(ui, s, false);
             }
         }
+        if group == Group::Skin {
+            self.moles(ui);
+        }
+        if let Some(part) = Part::WITH_BASE.into_iter().find(|p| p.group() == group).filter(|_| precise) {
+            self.own_base(ui, part);
+        }
         if !precise {
-            let more = Slider::ALL.iter().filter(|s| s.info().group == group && !s.info().simple).count();
+            let more = Slider::ALL.iter().filter(|s| s.info().group == group && !s.info().simple && self.saved.person.race().has(**s)).count();
             if more > 0 && ui.button(format!("Показать ещё {more} {}", plural(more, "ползунок", "ползунка", "ползунков"))).clicked() {
                 self.saved.precise = true;
             }
@@ -334,31 +371,92 @@ impl App {
         let touched = Slider::ALL.into_iter().any(|s| s.info().group == group && (self.saved.person.get(s) - s.info().default).abs() > 0.5);
         if touched && ui.button("Сбросить всё в этом разделе").clicked() {
             self.saved.person.reset(|s| s.info().group == group);
+            self.saved.person.bases.retain(|part, _| part.group() != group);
             self.changed(&format!("Сброс: {}", group.name()));
         }
     }
 
-    /// Готовые гены раздела и кнопка, которая сохраняет новый.
-    fn genes(&mut self, ui: &mut Ui, group: Group) {
+    /// Готовые гены раздела и кнопка, которая сохраняет новый. Если в разделе несколько частей,
+    /// у каждой свой ряд: детям они передаются отдельно.
+    fn genes(&mut self, ui: &mut Ui, parts: &[Part]) {
         ui.horizontal(|ui| {
-            note(ui, "Гены этой черты");
+            note(ui, if parts.len() > 1 { "Гены" } else { "Гены этой черты" });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::link(ui, "Сохранить как ген").clicked() {
-                    self.sheet = Some(Sheet::NewGene(group, String::new()));
+                    self.sheet = Some(Sheet::NewGene(parts[0], String::new()));
                 }
             });
         });
-        let all: Vec<Gene> = genes::builtin().into_iter().filter(|g| g.group == group).chain(self.saved.library.of(group).cloned()).collect();
-        let names: Vec<(usize, &str)> = all.iter().enumerate().map(|(i, g)| (i, g.name.as_str())).collect();
-        let current = all.iter().position(|g| g.matches(&self.saved.person));
-        if names.is_empty() {
-            return;
+        for part in parts {
+            let all: Vec<Gene> = genes::builtin().into_iter().filter(|g| g.part == *part).chain(self.saved.library.of(*part).cloned()).collect();
+            if all.is_empty() {
+                continue;
+            }
+            if parts.len() > 1 {
+                note(ui, part.name());
+            }
+            let names: Vec<(usize, &str)> = all.iter().enumerate().map(|(i, g)| (i, g.name.as_str())).collect();
+            let current = all.iter().position(|g| g.matches(&self.saved.person));
+            if let Some(i) = widgets::chips(ui, ("genes", part), &names, current) {
+                all[i].apply(&mut self.saved.person);
+                self.history.close();
+                self.changed(&format!("Ген: {}", all[i].name));
+                self.history.close();
+            }
         }
-        if let Some(i) = widgets::chips(ui, ("genes", group), &names, current) {
-            all[i].apply(&mut self.saved.person);
+    }
+
+    /// Родовые родинки: до десяти, у каждой своё место на теле.
+    fn moles(&mut self, ui: &mut Ui) {
+        heading(ui, "Родовые родинки");
+        note(ui, "У каждой точное место, как у татуировки. Потом они будут переходить к детям.");
+        let mut remove = None;
+        for (i, mole) in self.saved.person.moles.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(place::name(mole.at));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::small_icon(ui, Icon::Trash, "Убрать родинку") {
+                        remove = Some(i);
+                    }
+                });
+            });
+        }
+        if let Some(i) = remove {
+            self.saved.person.moles.remove(i);
+            self.changed("Родинка убрана");
             self.history.close();
-            self.changed(&format!("Ген: {}", all[i].name));
-            self.history.close();
+        }
+        if self.saved.person.moles.len() >= MAX_MOLES {
+            note(ui, "Больше десяти не бывает.");
+        } else if self.placing {
+            note(ui, "Коснитесь кожи там, где нужна родинка.");
+            if ui.button("Отмена").clicked() {
+                self.placing = false;
+            }
+        } else if ui.button("Поставить родинку").clicked() {
+            self.placing = true;
+        }
+    }
+
+    /// Основа народа у одной части: например, нос от другого народа. Соседние части подстроятся сами.
+    fn own_base(&mut self, ui: &mut Ui, part: Part) {
+        heading(ui, "Основа этой черты");
+        if self.saved.person.bases.contains_key(&part) {
+            if widgets::link(ui, "Вернуть как у всего лица").clicked() {
+                self.saved.person.bases.remove(&part);
+                self.changed("Основа черты");
+                self.history.close();
+            }
+        } else {
+            note(ui, "Сейчас как у всего лица, см. «Происхождение» в «Основе».");
+        }
+        for (i, name) in PEOPLES.into_iter().enumerate() {
+            let share = self.saved.person.base(part)[i] * 100.0;
+            let row = Row { label: name, ends: ("", ""), range: (0.0, 100.0), default: None, suffix: "%", shown: None, limited: false };
+            if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique(("base", i)), share, row, &mut self.typing) {
+                self.saved.person.set_base_share(part, i, v / 100.0);
+                self.changed("Основа черты");
+            }
         }
     }
 
@@ -392,7 +490,8 @@ impl App {
         let value = self.saved.person.get(s);
         let label = if with_group { format!("{}: {}", info.group.name(), info.name) } else { info.name.to_string() };
         let tall = (s == Slider::Height).then(|| units::height_cm(&self.saved.person));
-        let row = Row { label: &label, ends: info.ends, range: (0.0, 100.0), default: Some(info.default), suffix: if tall.is_some() { " см" } else { "" }, shown: tall };
+        let row = Row { label: &label, ends: info.ends, range: (0.0, 100.0), default: Some(info.default), suffix: if tall.is_some() { " см" } else { "" }, shown: tall,
+            limited: !self.view.full_effect(&self.saved.person, s) };
         match widgets::row(ui, Id::unique(info.id), value, row, &mut self.typing) {
             Some(Change::Typed(cm)) if tall.is_some() => {
                 let got = units::set_height_cm(&mut self.saved.person, cm);

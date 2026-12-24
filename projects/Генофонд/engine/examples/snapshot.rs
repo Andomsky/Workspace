@@ -5,7 +5,7 @@
 //! Вместо person можно дать "random": 7, тогда снимет случайного человека с этим зерном.
 
 use genofond_core::{Person, random::Random};
-use genofond_engine::{Backdrop, Eyes, Frame, Framing, Model, Motion, Renderer};
+use genofond_engine::{Backdrop, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -28,11 +28,13 @@ struct Shot {
     /// На сколько сантиметров поднять взгляд камеры.
     lift: f32,
     closed: f32,
+    /// Показать в белье. Младше 18 лет не сработает.
+    linen: bool,
 }
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), random: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0 }
+        Shot { person: Person::default(), random: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0, linen: false }
     }
 }
 
@@ -54,7 +56,8 @@ fn main() {
         camera.pitch = shot.pitch.to_radians();
         camera.distance /= shot.zoom;
         camera.target.y += shot.lift * 0.1;
-        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion::default(), eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default() };
+        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion::default(), eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
+            outfit: if shot.linen { Outfit::Linen } else { Outfit::Dressed } };
         let big = read(&device, &queue, renderer.draw(&frame));
         let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);
         image::imageops::replace(&mut out, &small, (i as u32 % sheet.columns * w) as i64, (i as u32 / sheet.columns * h) as i64);

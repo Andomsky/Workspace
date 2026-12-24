@@ -77,6 +77,8 @@ pub struct Model {
     pub edge: Vec<f32>,
     /// Губы, веки, уши и сколько света доходит до точки.
     pub masks: Vec<[u8; 4]>,
+    /// Насколько кожа закрыта одеждой и бельём: 0 открыта, 255 далеко от края ткани.
+    pub cover: Vec<[u8; 2]>,
     pub triangles: Vec<u16>,
     pub parts: Vec<(String, Range<u32>)>,
     /// Формы целиком: пол и возраст, тип внешности, полнота, мускулы.
@@ -224,6 +226,7 @@ impl Model {
             offset: r.u16s("offset").iter().map(|v| *v as f32 / 1000.0).collect(),
             edge: r.u16s("edge").iter().map(|v| *v as f32 / 100.0).collect(),
             masks,
+            cover: r.bytes("cover").chunks_exact(2).map(|c| [c[0], c[1]]).collect(),
             triangles,
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
             shapes,
@@ -243,6 +246,19 @@ impl Model {
         }
     }
 
+    /// Ближайшая точка кожи на нейтральном теле: место родинки может быть задано примерно.
+    pub fn on_skin(&self, at: Vec3) -> Vec3 {
+        let skin = self.part("skin");
+        self.triangles[skin.start as usize..skin.end as usize]
+            .chunks_exact(3)
+            .map(|t| {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|i| self.rest[i as usize]);
+                nearest_on_triangle(at, a, b, c)
+            })
+            .min_by(|a, b| a.distance_squared(at).total_cmp(&b.distance_squared(at)))
+            .unwrap_or(at)
+    }
+
     pub fn bone_index(&self, name: &str) -> usize {
         self.bones.iter().position(|b| b.name == name).unwrap_or_else(|| panic!("в скелете нет кости {name}"))
     }
@@ -250,6 +266,18 @@ impl Model {
     pub fn part(&self, name: &str) -> Range<u32> {
         self.parts.iter().find(|p| p.0 == name).unwrap_or_else(|| panic!("в модели нет части {name}")).1.clone()
     }
+}
+
+/// Ближайшая точка треугольника: проекция на плоскость или, если она мимо, на ближнее ребро.
+fn nearest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let on_edge = |a: Vec3, b: Vec3| a + (b - a) * ((p - a).dot(b - a) / (b - a).length_squared().max(1e-12)).clamp(0.0, 1.0);
+    let n = (b - a).cross(c - a);
+    let area = n.length_squared().max(1e-12);
+    let (u, v) = ((c - b).cross(p - b).dot(n) / area, (a - c).cross(p - c).dot(n) / area);
+    if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+        return a * u + b * v + c * (1.0 - u - v);
+    }
+    [on_edge(a, b), on_edge(b, c), on_edge(c, a)].into_iter().min_by(|x, y| x.distance_squared(p).total_cmp(&y.distance_squared(p))).unwrap()
 }
 
 #[cfg(test)]
@@ -264,7 +292,9 @@ mod tests {
             for t in m.triangles[range.start as usize..range.end as usize].chunks_exact(3) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.rest[i as usize]);
                 let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
-                assert!(longest < 0.9, "{name}: ребро {longest} у точки {a}");
+                // Тело упрощено сильнее головы, но длиннее 17 см ребру взяться неоткуда.
+                let limit = if a.y > 6.4 { 0.9 } else { 1.7 };
+                assert!(longest < limit, "{name}: ребро {longest} у точки {a}");
             }
         }
     }

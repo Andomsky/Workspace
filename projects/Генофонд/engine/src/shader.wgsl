@@ -9,8 +9,8 @@ struct Scene {
     lips: vec4f,       // w: сила цвета
     hair: vec4f,       // w: насколько закрыты веки
     iris: vec4f,       // w: размер точек модели относительно обычного
-    shirt: vec4f,
-    trousers: vec4f,
+    shirt: vec4f,      // w: одет
+    trousers: vec4f,   // w: в белье
     boots: vec4f,
     trim: vec4f,
     brow: vec4f,       // половина толщины, изгиб, наклон, длина
@@ -20,6 +20,7 @@ struct Scene {
     gaze: vec4f,       // взгляд в координатах головы
     sky_top: vec4f,
     sky_bottom: vec4f,
+    moles: array<vec4f, 10>, // родовые родинки: место на нейтральном теле, радиус
 };
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -42,6 +43,7 @@ struct Vertex {
     @location(5) masks: vec4f,
     @location(6) edge: f32,
     @location(7) blink: vec3f,
+    @location(8) cover: vec2f,
 };
 
 struct Pixel {
@@ -58,12 +60,24 @@ fn pose(v: Vertex) -> mat4x4f {
          + bones[v.bone.z] * v.weight.z + bones[v.bone.w] * v.weight.w;
 }
 
+/// «Ткань невидимости». Тело под одеждой целое, но закрытую кожу отодвигаем вдоль луча зрения
+/// на 3 см. На экране она остаётся на том же месте, а если вылезет сквозь ткань, ткань окажется
+/// ближе и закроет её. На контуре фигуры ткани за кожей нет, поэтому там кожу ещё и поджимаем
+/// внутрь на 4 мм. Где ткань разошлась, кожа видна как обычно.
+fn hidden(v: Vertex) -> f32 {
+    return max(v.cover.x * scene.shirt.w, v.cover.y * scene.trousers.w) * scene.iris.w;
+}
+
+fn tucked(v: Vertex) -> vec3f {
+    return v.position - v.normal * hidden(v) * 0.04;
+}
+
 @vertex
 fn vs_body(v: Vertex) -> Pixel {
     let m = pose(v);
-    let world = m * vec4f(v.position + v.blink * scene.hair.w * scene.iris.w, 1.0);
+    let world = m * vec4f(tucked(v) + v.blink * scene.hair.w * scene.iris.w, 1.0);
     var out: Pixel;
-    out.clip = scene.view_proj * world;
+    out.clip = scene.view_proj * vec4f(world.xyz + normalize(world.xyz - scene.eye.xyz) * hidden(v) * 0.30, 1.0);
     out.world = world.xyz;
     out.normal = (m * vec4f(v.normal, 0.0)).xyz;
     out.rest = v.rest;
@@ -74,7 +88,8 @@ fn vs_body(v: Vertex) -> Pixel {
 
 @vertex
 fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
-    return scene.sun_proj * pose(v) * vec4f(v.position, 1.0);
+    let world = pose(v) * vec4f(tucked(v), 1.0);
+    return scene.sun_proj * vec4f(world.xyz - normalize(SUN) * hidden(v) * 0.30, 1.0);
 }
 
 // --- Пиксельные текстуры ------------------------------------------------------------
@@ -107,9 +122,12 @@ fn side_view(p: vec3f) -> vec2f {
     return select(front, p.xz, n.y > max(n.x, n.z) * 1.4);
 }
 
-/// Развёртка головы вокруг вертикальной оси, макушка отдельно.
+/// Развёртка головы вокруг вертикальной оси. Макушка, плечи и низ подбородка почти лежат,
+/// вокруг оси пиксели на них растянулись бы, поэтому там смотрим сверху.
 fn around_head(p: vec3f) -> vec2f {
-    return select(vec2f(atan2(p.x, p.z - 0.45) * 0.95, p.y), p.xz, p.y > 8.12);
+    let n = abs(cross(dpdx(p), dpdy(p)));
+    let lies = p.y < 6.6 && n.y > length(n.xz) * 1.2;
+    return select(vec2f(atan2(p.x, p.z - 0.45) * 0.95, p.y), p.xz, p.y > 8.12 || lies);
 }
 
 /// Та же точка, но в центре пикселя текстуры.
@@ -381,7 +399,8 @@ fn age_spots(p: vec3f) -> f32 {
 @fragment
 fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
-    let in = snapped(raw, to_texel(select(side_view(raw.rest), around_head(raw.rest), head) * SKIN_PIXELS));
+    let side_uv = side_view(raw.rest);
+    let in = snapped(raw, to_texel(select(side_uv, around_head(raw.rest), head) * SKIN_PIXELS));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     var color = scene.skin.rgb;
@@ -443,6 +462,13 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let b = brow(p);
         color = mix(color, scene.hair.rgb * 0.62, b * 0.94);
         mirror *= 1.0 - b;
+    }
+    if (!face) {                                                              // тело: тот же живой тон, что у лица
+        color *= 1.0 + 0.045 * (hash(floor(side_uv * SKIN_PIXELS) + 0.5) - 0.5) + 0.06 * (noise3(p * 2.3) - 0.5);
+    }
+    for (var i = 0; i < 10; i++) {
+        let m = scene.moles[i];
+        color *= mix(vec3f(1.0), vec3f(0.30, 0.19, 0.16), step(distance(p, m.xyz), m.w) * 0.88);
     }
     // Край кожи против света просвечивает тёплым.
     let s = Surface(color, vec3f(0.42, 0.22, 0.17), vec3f(mirror), clamp(rough, 0.2, 1.0), in.masks.w, color * vec3f(0.62, 0.36, 0.30) * (1.0 - mouth), 0.0);
@@ -595,6 +621,15 @@ fn fs_shirt(raw: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4
     let out = cloth(mix(trim, scene.shirt.rgb, step(0.15, in.edge)), in, at);
     // Изнанка в вороте и рукавах всегда в тени.
     return select(vec4f(screen(scene.shirt.rgb * 0.10), 1.0), out, front);
+}
+
+/// Бельё: некрашеный лён с простым швом по краю.
+@fragment
+fn fs_linen(raw: Pixel) -> @location(0) vec4f {
+    let at = side_view(raw.rest) * CLOTH_PIXELS;
+    let in = snapped(raw, to_texel(at));
+    let seam = step(0.04, in.edge) * (1.0 - step(0.08, in.edge));
+    return cloth(vec3f(0.56, 0.50, 0.41) * (1.0 - 0.28 * seam), in, at);
 }
 
 @fragment

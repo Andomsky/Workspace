@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, TextureId, Ui, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use genofond_core::{Person, random::Random};
-use genofond_engine::{Backdrop, Camera, Eyes, Frame, Framing, Model, Motion, Renderer};
+use genofond_engine::{Backdrop, Camera, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
 use std::sync::Arc;
 
 /// Один кадр: движок и текстура, в которую он рисует.
@@ -39,6 +39,7 @@ pub struct View {
     framing: Framing,
     /// Персонаж дышит, моргает и следит за камерой.
     pub alive: bool,
+    pub outfit: Outfit,
     blink_at: f64,
     random: Random,
     started: bool,
@@ -51,7 +52,7 @@ impl View {
         View {
             now: Screen { renderer, texture: None },
             before: None,
-            camera, goal: camera, framing: Framing::Face, alive: true, blink_at: 2.0, random: Random::new(1), started: false,
+            camera, goal: camera, framing: Framing::Face, alive: true, outfit: Outfit::Dressed, blink_at: 2.0, random: Random::new(1), started: false,
         }
     }
 
@@ -67,6 +68,13 @@ impl View {
         self.framing
     }
 
+    /// Подействовал ли ползунок полностью. Ложь: лицо упёрлось в предел анатомии.
+    pub fn full_effect(&self, person: &Person, s: genofond_core::Slider) -> bool {
+        let asked = person.signed(s);
+        let got = self.now.renderer.shape().effect[s as usize];
+        asked.abs() < 0.05 || got.abs() > asked.abs() * 0.93
+    }
+
     /// Пересчитывает форму до показа, чтобы числа рядом были свежими.
     pub fn prepare(&mut self, person: &Person) {
         self.now.renderer.set_person(person);
@@ -78,7 +86,9 @@ impl View {
         self.started = false;
     }
 
-    pub fn show(&mut self, ui: &mut Ui, state: &RenderState, rect: Rect, person: &Person, before: Option<&Person>) {
+    /// Рисует сцену. `placing`: ждём касания кожи, тогда возвращает его место на нейтральном теле
+    /// (или None внутри, если коснулись одежды или фона).
+    pub fn show(&mut self, ui: &mut Ui, state: &RenderState, rect: Rect, person: &Person, before: Option<&Person>, placing: bool) -> Option<Option<[f32; 3]>> {
         let halves = if before.is_some() { 2.0 } else { 1.0 };
         let aspect = (rect.width() / halves) / rect.height().max(1.0);
         self.now.renderer.set_person(person);
@@ -93,7 +103,7 @@ impl View {
             (self.goal.yaw, self.goal.pitch) = turn;
             self.started = true;
         }
-        self.gestures(ui, rect);
+        let tap = self.gestures(ui, rect).filter(|_| placing && before.is_none());
 
         let (time, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.1)));
         let t = 1.0 - (-dt * 9.0).exp();
@@ -115,7 +125,7 @@ impl View {
         if self.framing != Framing::Body {
             camera.target.z -= 0.32 * self.now.renderer.shape().head_scale * self.camera.yaw.sin().powi(2);
         }
-        let mut frame = Frame { size, camera, motion, eyes, backdrop: Backdrop::default() };
+        let mut frame = Frame { size, camera, motion, eyes, backdrop: Backdrop::default(), outfit: self.outfit };
         match before {
             Some(old) => {
                 let (left, right) = rect.split_left_right_at_fraction(0.5);
@@ -137,9 +147,14 @@ impl View {
         if moving {
             ui.ctx().request_repaint();
         }
+        tap.map(|p| {
+            let at = [(p.x - rect.left()) / rect.width() * 2.0 - 1.0, 1.0 - (p.y - rect.top()) / rect.height() * 2.0];
+            self.now.renderer.pick(&frame, at).map(|v| v.to_array())
+        })
     }
 
-    fn gestures(&mut self, ui: &mut Ui, rect: Rect) {
+    /// Поворот, сдвиг и приближение. Возвращает место короткого касания.
+    fn gestures(&mut self, ui: &mut Ui, rect: Rect) -> Option<Pos2> {
         let r = ui.interact(rect, ui.scope_id().with("scene"), Sense::click_and_drag());
         let touch = ui.input(|i| i.multi_touch());
         let shift = |delta: egui::Vec2, camera: &mut Camera| camera.target.y += delta.y * camera.distance * 0.0011;
@@ -165,6 +180,7 @@ impl View {
         let turns = (self.goal.yaw / std::f32::consts::TAU).round() * std::f32::consts::TAU;
         self.goal.yaw -= turns;
         self.camera.yaw -= turns;
+        if r.clicked() { r.interact_pointer_pos() } else { None }
     }
 
     fn zoom(&mut self, k: f32) {

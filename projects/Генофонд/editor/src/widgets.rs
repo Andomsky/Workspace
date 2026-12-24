@@ -67,6 +67,8 @@ pub struct Row<'a> {
     pub suffix: &'a str,
     /// Что показать числом, если это не само значение ползунка: число и как его применить.
     pub shown: Option<f32>,
+    /// Лицо упёрлось в предел анатомии: дальше ползунок почти не действует.
+    pub limited: bool,
 }
 
 /// Что сделали со строкой.
@@ -200,7 +202,10 @@ pub fn row(ui: &mut Ui, id: Id, value: f32, row: Row, typing: &mut Typing) -> Op
     let p = ui.painter();
     p.line_segment([pos2(from, y), pos2(to, y)], Stroke::new(4.0, LINE));
     let base = row.default.unwrap_or(row.range.0);
-    p.line_segment([pos2(x(base), y), pos2(x(value), y)], Stroke::new(4.0, ACCENT));
+    p.line_segment([pos2(x(base), y), pos2(x(value), y)], Stroke::new(4.0, if row.limited { MUTED } else { ACCENT }));
+    if row.limited {
+        p.text(pos2(rect.center().x, rect.bottom() + 1.0), Align2::CENTER_BOTTOM, "предел анатомии", theme::text(12.0), ACCENT);
+    }
     if row.default.is_some_and(|d| d > row.range.0) {
         p.line_segment([pos2(x(base), y - 6.0), pos2(x(base), y + 6.0)], Stroke::new(2.0, MUTED));
     }
@@ -261,6 +266,17 @@ pub fn round_button(ui: &mut Ui, at: Pos2, kind: Icon, hint: &str, on: bool, ena
     focus_ring(ui, &r, 22);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, hint));
     enabled && r.clicked()
+}
+
+/// Квадратная кнопка со значком внутри списка.
+pub fn small_icon(ui: &mut Ui, kind: Icon, hint: &str) -> bool {
+    let (rect, r) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
+    if r.hovered() || r.has_focus() {
+        ui.painter().rect_filled(rect, theme::ROUND, RAISED);
+    }
+    icon(ui, Align2::CENTER_CENTER.anchor_size(rect.center(), vec2(17.0, 17.0)), kind, INK);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
+    r.on_hover_text(hint).clicked()
 }
 
 /// Значки рисуем линиями: так они чёткие в любом размере и не нужен отдельный шрифт.

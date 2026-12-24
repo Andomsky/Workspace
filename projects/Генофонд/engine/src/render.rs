@@ -1,13 +1,13 @@
 //! Рисование на видеокарте. Кадр попадает в текстуру, её показывает редактор или игра.
 
 use crate::camera::{Camera, Framing};
-use crate::look::{self, Backdrop, Eyes, Scene};
+use crate::look::{self, Backdrop, Eyes, Outfit, Scene};
 use crate::model::{Hair, Model, Wrinkles};
 use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
-use genofond_core::{Aging, Person, Slider};
-use glam::Mat4;
+use genofond_core::{Aging, Person, Sex, Slider};
+use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -35,6 +35,7 @@ struct Fixed {
     masks: [u8; 4],
     edge: f32,
     blink: [f32; 3],
+    cover: [u8; 4],
 }
 
 /// Причёска или борода на видеокарте.
@@ -69,7 +70,7 @@ pub struct Renderer {
     shadow_view: wgpu::TextureView,
     shadow_group: wgpu::BindGroup,
     shadow: wgpu::RenderPipeline,
-    parts: Vec<(wgpu::RenderPipeline, std::ops::Range<u32>)>,
+    parts: Vec<(&'static str, wgpu::RenderPipeline, std::ops::Range<u32>)>,
     hair_pipeline: wgpu::RenderPipeline,
     lash_pipeline: wgpu::RenderPipeline,
     /// Причёска и борода текущего человека.
@@ -88,6 +89,7 @@ pub struct Frame {
     pub motion: Motion,
     pub eyes: Eyes,
     pub backdrop: Backdrop,
+    pub outfit: Outfit,
 }
 
 impl Renderer {
@@ -101,7 +103,7 @@ impl Renderer {
         let moving = buffer("moving", (count * size_of::<Moving>()) as u64, wgpu::BufferUsages::VERTEX);
         let fixed: Vec<Fixed> = (0..count).map(|i| Fixed {
             rest: model.rest[i].into(), bone: model.bone[i], weight: model.weight[i], masks: model.masks[i],
-            edge: model.edge[i], blink: model.blink[i].into(),
+            edge: model.edge[i], blink: model.blink[i].into(), cover: [model.cover[i][0], model.cover[i][1], 0, 0],
         }).collect();
         let fixed = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fixed"), contents: bytemuck::cast_slice(&fixed), usage: wgpu::BufferUsages::VERTEX,
@@ -186,7 +188,7 @@ impl Renderer {
         let light = layout(&[Some(&common_layout), Some(&shadow_layout)]);
         let dark = layout(&[Some(&common_layout)]);
         let moving_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-        let fixed_attributes = wgpu::vertex_attr_array![2 => Float32x3, 3 => Uint8x4, 4 => Unorm8x4, 5 => Unorm8x4, 6 => Float32, 7 => Float32x3];
+        let fixed_attributes = wgpu::vertex_attr_array![2 => Float32x3, 3 => Uint8x4, 4 => Unorm8x4, 5 => Unorm8x4, 6 => Float32, 7 => Float32x3, 8 => Unorm8x4];
         let body = [
             Some(wgpu::VertexBufferLayout { array_stride: size_of::<Moving>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &moving_attributes }),
             Some(wgpu::VertexBufferLayout { array_stride: size_of::<Fixed>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &fixed_attributes }),
@@ -213,8 +215,9 @@ impl Renderer {
                 cache: None,
             })
         };
-        let parts = [("skin", "fs_skin"), ("eye_l", "fs_eye"), ("eye_r", "fs_eye"), ("shirt", "fs_shirt"), ("trousers", "fs_trousers"), ("belt", "fs_belt")]
-            .map(|(part, entry)| (pipeline("vs_body", Some(entry), &body, None, true), model.part(part)))
+        let parts = [("skin", "fs_skin"), ("eye_l", "fs_eye"), ("eye_r", "fs_eye"), ("shirt", "fs_shirt"), ("trousers", "fs_trousers"), ("belt", "fs_belt"),
+            ("shorts", "fs_linen"), ("top", "fs_linen")]
+            .map(|(part, entry)| (part, pipeline("vs_body", Some(entry), &body, None, true), model.part(part)))
             .into();
         let person = Person::default();
         Renderer {
@@ -295,11 +298,18 @@ impl Renderer {
         }
         let person = self.person.clone().unwrap_or_default();
         let aspect = size.0 as f32 / size.1 as f32;
-        let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop);
+        let outfit = frame.outfit.allowed(&person);
+        let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop, outfit);
         self.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         let motion = Motion { stoop: frame.motion.stoop.max(stoop(&person)), ..frame.motion };
-        let bones = pose::bones(&self.model, &self.shape, motion);
+        let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
         self.queue.write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
+        let worn = |part: &str| match part {
+            "shirt" | "trousers" | "belt" => outfit == Outfit::Dressed,
+            "shorts" => outfit == Outfit::Linen,
+            "top" => outfit == Outfit::Linen && person.sex == Sex::Female,
+            _ => true,
+        };
 
         let targets = self.targets.as_ref().unwrap();
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -311,7 +321,7 @@ impl Renderer {
             });
             self.bind_body(&mut pass);
             pass.set_pipeline(&self.shadow);
-            self.parts.iter().for_each(|(_, range)| pass.draw_indexed(range.clone(), 0, 0..1));
+            self.parts.iter().filter(|p| worn(p.0)).for_each(|(_, _, range)| pass.draw_indexed(range.clone(), 0, 0..1));
             self.pieces.iter().flatten().for_each(|p| p.draw(&mut pass));
         }
         {
@@ -328,7 +338,7 @@ impl Renderer {
             });
             self.bind_body(&mut pass);
             pass.set_bind_group(1, &self.shadow_group, &[]);
-            for (pipeline, range) in &self.parts {
+            for (_, pipeline, range) in self.parts.iter().filter(|p| worn(p.0)) {
                 pass.set_pipeline(pipeline);
                 pass.draw_indexed(range.clone(), 0, 0..1);
             }
@@ -343,6 +353,57 @@ impl Renderer {
         }
         self.queue.submit([encoder.finish()]);
         &self.targets.as_ref().unwrap().color
+    }
+
+    /// Без сапог человек стоит босиком: опускаем его на толщину подошвы.
+    fn stand(&self, bones: Vec<Mat4>, outfit: Outfit) -> Vec<Mat4> {
+        if outfit == Outfit::Dressed {
+            return bones;
+        }
+        let down = Mat4::from_translation(-Vec3::Y * self.shape.barefoot);
+        bones.into_iter().map(|b| down * b).collect()
+    }
+
+    /// Какой точки кожи коснулись. `at`: место на кадре от -1 до 1, вправо и вверх. Возвращает
+    /// точку нейтрального тела: такая же есть у любого другого человека.
+    pub fn pick(&self, frame: &Frame, at: [f32; 2]) -> Option<Vec3> {
+        let person = self.person.as_ref()?;
+        let outfit = frame.outfit.allowed(person);
+        let motion = Motion { stoop: frame.motion.stoop.max(stoop(person)), ..frame.motion };
+        let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
+        let back = frame.camera.matrix(frame.size.0 as f32 / frame.size.1.max(1) as f32).inverse();
+        let from = back.project_point3(Vec3::new(at[0], at[1], 0.0));
+        let way = (back.project_point3(Vec3::new(at[0], at[1], 1.0)) - from).normalize();
+        let place = |i: usize| -> Vec3 {
+            (0..4).map(|k| bones[self.model.bone[i][k] as usize].transform_point3(self.shape.points[i]) * (self.model.weight[i][k] as f32 / 255.0)).sum()
+        };
+        let hit = |part: &str| -> Option<(f32, Vec3)> {
+            let range = self.model.part(part);
+            self.model.triangles[range.start as usize..range.end as usize].chunks_exact(3).filter_map(|t| {
+                let ids = [t[0], t[1], t[2]].map(|i| i as usize);
+                let [a, b, c] = ids.map(place);
+                let (e1, e2) = (b - a, c - a);
+                let h = way.cross(e2);
+                let det = e1.dot(h);
+                if det.abs() < 1e-9 {
+                    return None;
+                }
+                let s = from - a;
+                let (u, q) = (s.dot(h) / det, s.cross(e1));
+                let (v, far) = (way.dot(q) / det, e2.dot(q) / det);
+                let inside = u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0;
+                inside.then(|| (far, self.model.rest[ids[0]] * (1.0 - u - v) + self.model.rest[ids[1]] * u + self.model.rest[ids[2]] * v))
+            }).min_by(|a, b| a.0.total_cmp(&b.0))
+        };
+        let skin = hit("skin")?;
+        // Одежда перед кожей: коснулись ткани, а не тела.
+        let cloth: &[&str] = match outfit {
+            Outfit::Dressed => &["shirt", "trousers"],
+            Outfit::Linen if person.sex == Sex::Female => &["shorts", "top"],
+            Outfit::Linen => &["shorts"],
+        };
+        let covered = cloth.iter().filter_map(|part| hit(part)).any(|c| c.0 < skin.0 + 0.3);
+        (!covered).then_some(skin.1)
     }
 
     fn bind_body(&self, pass: &mut wgpu::RenderPass) {
@@ -367,7 +428,7 @@ impl Piece {
             // Ресницы моргают вместе с веком, у волос на этом месте лежит направление пряди.
             let blink = if lash { (0..4).map(|k| model.blink[p.near[k] as usize] * p.pull[k]).sum() } else { p.tangent };
             Fixed { rest: p.rest.into(), bone: [bones[0], bones[1], 0, 0], weight: [hold, 255 - hold, 0, 0],
-                    masks: [along, shade, ao, 0], edge: 0.0, blink: blink.into() }
+                    masks: [along, shade, ao, 0], edge: 0.0, blink: blink.into(), cover: [0; 4] }
         }).collect();
         let mut triangles = hair.triangles.clone();
         triangles.resize(triangles.len().next_multiple_of(2), 0);

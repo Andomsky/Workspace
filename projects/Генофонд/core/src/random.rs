@@ -1,7 +1,8 @@
 //! Случайные числа и случайный человек. Одинаковое зерно даёт одинаковый результат
 //! на любом устройстве.
 
-use crate::person::{BEARDS, DYES, HAIRSTYLES, Person, Sex};
+use crate::person::{BEARDS, DYES, HAIRSTYLES, Mole, Person, Sex};
+use crate::place::SPOTS;
 use crate::sliders::{Group, Role, Slider};
 
 pub struct Random(u64);
@@ -68,6 +69,13 @@ impl Random {
         p.set(Slider::Freckles, freckles.round());
         let moles = if self.range(0.0, 1.0) < 0.45 { self.range(20.0, 90.0) } else { 0.0 };
         p.set(Slider::Moles, moles.round());
+        // Родовые родинки на своих местах: у половины людей от одной до трёх.
+        if self.range(0.0, 1.0) < 0.5 {
+            for _ in 0..1 + self.next() % 3 {
+                let at = self.pick(&SPOTS).map(|v| v);
+                p.moles.push(Mole { at: at.map(|v| v + self.range(-0.12, 0.12)), size: self.range(1.6, 3.6) });
+            }
+        }
         p.hairstyle = self.pick(&HAIRSTYLES[1..]).0.into();
         if sex == Sex::Male && self.range(0.0, 1.0) < 0.55 {
             p.beard = self.pick(&BEARDS[1..]).0.into();

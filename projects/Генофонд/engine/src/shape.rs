@@ -4,7 +4,7 @@ use crate::blend;
 use crate::model::{Hair, Model};
 use crate::tissue;
 use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, units};
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 
 /// Точки MakeHuman измеряются в десятках сантиметров.
 pub const CM: f32 = 0.1;
@@ -23,6 +23,10 @@ pub struct Shape {
     pub head_scale: f32,
     /// Насколько подействовал каждый ползунок: меньше запрошенного, если лицо упёрлось в предел анатомии.
     pub effect: [f32; COUNT],
+    /// На какой высоте над полом босые ступни: толщина подошвы сапог.
+    pub barefoot: f32,
+    /// Родовые родинки, посаженные на кожу: место на нейтральном теле и радиус.
+    pub moles: Vec<Vec4>,
 }
 
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
@@ -142,8 +146,10 @@ impl Shape {
         normals = self::normals(&points, &model.triangles);
         let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
         points.iter_mut().for_each(|p| p.y -= sole);
+        let barefoot = skin.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
 
-        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale, effect }
+        Shape { weight_kg: weight_kg(model, p, height_cm), points, normals, height_cm, head_scale: head * scale, effect, barefoot,
+            moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).collect() }
     }
 }
 
@@ -314,11 +320,13 @@ mod tests {
     fn old_skin_stays_over_the_bone_and_does_not_tear() {
         let model = Model::load();
         let mut random = Random::new(8);
-        for kind in [0.0, 50.0, 100.0] {
+        for i in 0..40 {
             let mut p = random.person();
-            p.weight = kind;
-            p.set(Slider::AsymSag, 100.0);
-            p.age = 100.0;
+            p.weight = (i * 37 % 101) as f32;
+            p.age = 100.0 - (i % 4) as f32 * 9.0;
+            if i % 2 == 0 {
+                p.set(Slider::AsymSag, 100.0);
+            }
             let mut points = Shape::new(&model, &Person { age: 30.0, ..p.clone() }).points;
             let young = points.clone();
             let normals = normals(&young, &model.triangles);
@@ -327,7 +335,7 @@ mod tests {
                 let (a, b) = (*a as usize, *b as usize);
                 points[a].distance(points[b]) > young[a].distance(young[b]) * 1.6
             }).count();
-            assert!(torn * 200 < model.skin.edges.len(), "слишком растянуто рёбер: {torn}");
+            assert!(torn * 500 < model.skin.edges.len(), "слишком растянуто рёбер: {torn}");
             // Худой уже потерял часть ткани, поэтому запас до кости у него меньше.
             let lost = thinned(&model, &p, &normals);
             for (i, depth) in &model.skin.points {
