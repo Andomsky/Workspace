@@ -32,7 +32,6 @@ struct Scene {
 const SUN = vec3f(0.46, 0.62, 0.64);
 const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
 const FILL_COLOR = vec3f(0.26, 0.30, 0.36);
-const RIM_COLOR = vec3f(0.55, 0.68, 0.85);
 
 struct Vertex {
     @location(0) position: vec3f,
@@ -107,15 +106,21 @@ fn screen(c: vec3f) -> vec3f {
     return select(1.055 * pow(x, vec3f(1.0 / 2.4)) - 0.055, x * 12.92, x <= vec3f(0.0031308));
 }
 
+/// Материал: как поверхность отвечает на свет. У кожи, волос, ткани и металла ответ разный,
+/// поэтому общих бликов и общей подсветки края нет.
 struct Surface {
     color: vec3f,
-    /// На сколько свет заходит в тень, по каналам: у кожи тень теплее.
+    /// На сколько свет заходит в тень, по каналам: у кожи тень теплее, у волос мягче.
     wrap: vec3f,
-    gloss: f32,
-    shine: f32,
+    /// Доля света, которую поверхность отражает прямо. У ткани почти 0, у металла его цвет.
+    mirror: vec3f,
+    /// Шершавость: 0 зеркало, 1 войлок. Чем больше, тем шире и слабее блик.
+    rough: f32,
     ao: f32,
-    /// Подсветка контура сзади.
-    rim: f32,
+    /// Чем светится край против света, своим цветом: ворс ткани, просвет кожи и волос.
+    edge: vec3f,
+    /// Насколько свет неба не зависит от наклона: у копны волос нет одной гладкой стороны.
+    soft: f32,
 };
 
 fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
@@ -125,13 +130,25 @@ fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let shade = shadow(world, n);
     let d = dot(n, sun);
     let key = max((vec3f(d) + s.wrap) / (1.0 + s.wrap), vec3f(0.0)) * mix(vec3f(shade), vec3f(1.0), s.wrap * 0.35);
+    let facing = max(dot(n, v), 0.0);
     let front = max(dot(n, normalize(v + vec3f(0.0, 0.25, 0.0))), 0.0);
-    let sky = mix(vec3f(0.20, 0.175, 0.165), vec3f(0.40, 0.44, 0.50), n.y * 0.5 + 0.5);
-    let rim = pow(1.0 - max(dot(n, v), 0.0), 3.5) * max(dot(n, normalize(vec3f(-0.7, 0.35, -0.55))) + 0.35, 0.0);
-    let h = normalize(sun + v);
-    let spec = pow(max(dot(n, h), 0.0), s.shine) * s.gloss * shade;
+    let sky = mix(vec3f(0.205, 0.185, 0.175), vec3f(0.40, 0.425, 0.46), n.y * (1.0 - s.soft) * 0.5 + 0.5);
     let body = s.color * (key * SUN_COLOR * 0.95 + (sky + front * FILL_COLOR) * s.ao);
-    return tone(body + vec3f(spec) + RIM_COLOR * rim * 0.55 * s.ao * s.rim);
+    // Блик солнца: чем шершавее, тем он шире и слабее.
+    let h = normalize(sun + v);
+    let close = max(dot(n, h), 0.0);
+    let across = max(dot(sun, h), 0.0);
+    let a = s.rough * s.rough * s.rough * s.rough;
+    let k = close * close * (a - 1.0) + 1.0001;
+    let glint = a / (k * k * max(across * across, 0.1) * (s.rough * 4.0 + 2.0));
+    let spec = s.mirror * min(glint, 9.0) * max(d, 0.0) * shade * SUN_COLOR;
+    // Небо отражается только в гладком: в коже сапог и в пряжке, но не в ткани.
+    let r = reflect(-v, n);
+    let smoothness = (1.0 - s.rough) * (1.0 - s.rough);
+    let around = mix(vec3f(0.12, 0.11, 0.10), vec3f(0.60, 0.66, 0.74), smoothstep(-0.35, 0.65, r.y));
+    let bent = s.mirror + (max(vec3f(1.0 - s.rough), s.mirror) - s.mirror) * pow(1.0 - facing, 5.0);
+    let edge = s.edge * pow(1.0 - facing, 3.0) * max(dot(n, normalize(vec3f(-0.7, 0.35, -0.55))) + 0.35, 0.0);
+    return tone(body + spec + around * bent * smoothness * s.ao + edge * s.ao);
 }
 
 // --- Шум ----------------------------------------------------------------------------
@@ -313,8 +330,8 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     var color = scene.skin.rgb;
-    var gloss = 0.10;
-    var shine = 26.0;
+    var mirror = 0.024;                                                       // кожа отражает около 2,5% света
+    var rough = 0.60 + 0.10 * scene.age.y;                                    // с годами суше
     var normal = normalize(in.normal);
     let side = vec2f(abs(p.x), p.y);
     let uv = unroll(p);
@@ -325,6 +342,9 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
     var mouth = 0.0;
     if (face) {
         mouth = smoothstep(0.02, 0.35, in.masks.x);
+        // Лоб, нос и верх щёк чуть жирнее, поэтому блестят сильнее остального лица.
+        let oily = spot(p.xy, vec2f(0.0, 7.08), vec2f(0.11, 0.24)) + 0.7 * spot(p.xy, vec2f(0.0, 7.80), vec2f(0.34, 0.16)) + 0.5 * spot(side, vec2f(0.40, 7.14), vec2f(0.13, 0.09));
+        rough -= 0.10 * min(oily, 1.0);
         let warm = scene.skin.w * (spot(side, vec2f(0.40, 7.00), vec2f(0.20, 0.16)) * 0.75 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.12, 0.10)) * 0.65
                  + in.masks.z * 0.55 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.25);
         color *= mix(vec3f(1.0), vec3f(1.10, 0.66, 0.62), clamp(warm, 0.0, 0.9));
@@ -348,8 +368,8 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
             tint *= mix(vec3f(1.0), vec3f(0.74, 0.58, 0.58), exp(-abs(away) / 0.030));     // внутри темнее и краснее
             color = mix(color, tint, lips * scene.lips.w);
             color *= 1.0 - 0.55 * lips * exp(-pow(away / 0.012, 2.0));         // линия между губами
-            gloss = mix(gloss, 0.42 * relief * relief / dry, lips);
-            shine = mix(shine, 64.0, lips);
+            mirror = mix(mirror, 0.040 * relief, lips);                       // губы влажные, в бороздках блика нет
+            rough = mix(rough, 0.34 * dry, lips);
         }
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p.xy) * step(0.5, p.z) * (1.0 - lips) * 0.62);
         color *= mix(vec3f(1.0), vec3f(0.30, 0.19, 0.16), moles(p.xy) * step(0.3, p.z) * 0.9);
@@ -363,12 +383,13 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
         // Кожа под причёской: чтобы между прядями не светилась лысина.
         let scalp = scene.brow_more.y * smoothstep(-0.03, 0.07, hairline(p) + 0.05 * (dots - 0.8)) * (1.0 - smoothstep(0.10, 0.35, in.masks.z));
         color = mix(color, scene.hair.rgb * 0.60, scalp * 0.92);
-        gloss *= 1.0 - max(stubble * 0.6, scalp);
+        mirror *= 1.0 - max(stubble * 0.8, scalp);
         let b = brow(p);
         color = mix(color, scene.hair.rgb * 0.62, b * 0.94);
-        gloss *= 1.0 - b;
+        mirror *= 1.0 - b;
     }
-    let s = Surface(color, vec3f(0.42, 0.22, 0.17), gloss, shine, in.masks.w, 1.0 - mouth);
+    // Край кожи против света просвечивает тёплым.
+    let s = Surface(color, vec3f(0.42, 0.22, 0.17), vec3f(mirror), clamp(rough, 0.2, 1.0), in.masks.w, color * vec3f(0.62, 0.36, 0.30) * (1.0 - mouth), 0.0);
     return vec4f(screen(lit(s, normal, in.world)), 1.0);
 }
 
@@ -392,7 +413,7 @@ fn fs_eye(in: Pixel) -> @location(0) vec4f {
     let color = mix(iris, white, smoothstep(0.585, 0.635, a));
     // Верхнее веко бросает тень на глаз.
     let lid = 1.0 - 0.62 * smoothstep(7.375, 7.445, in.rest.y) - 0.18 * smoothstep(0.10, 0.15, abs(in.rest.x - centre.x));
-    let s = Surface(color * lid, vec3f(0.35), 0.0, 1.0, 1.0, 1.0);
+    let s = Surface(color * lid, vec3f(0.35), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
     let n = normalize(in.normal);
     var out = lit(s, n, in.world);
     let v = normalize(scene.eye.xyz - in.world);
@@ -405,7 +426,7 @@ fn fs_eye(in: Pixel) -> @location(0) vec4f {
 
 @fragment
 fn fs_lash(in: Pixel) -> @location(0) vec4f {
-    let s = Surface(mix(scene.hair.rgb * 0.22, vec3f(0.018, 0.014, 0.013), 0.65), vec3f(0.2), 0.0, 1.0, 1.0, 0.3);
+    let s = Surface(mix(scene.hair.rgb * 0.22, vec3f(0.018, 0.014, 0.013), 0.65), vec3f(0.2), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
     return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
 }
 
@@ -460,51 +481,79 @@ fn fs_hair(in: HairPixel) -> @location(0) vec4f {
     let normal = normalize(n + (across * (1.0 - fuzz) + (across + t) * fuzz) * (detail - 0.5) * (0.75 - 0.45 * fuzz));
     var color = scene.hair.rgb * (0.74 + 0.40 * in.look.y) * mix(0.80, 1.12, in.look.x) * (0.72 + 0.56 * detail);
     let ao = in.look.z;
-    let surface = Surface(color * mix(0.55, 1.0, ao), vec3f(0.22), 0.0, 1.0, ao, 1.0);
+    // Копна рассеивает свет, а не отражает его, как литьё: тень мягкая, края просвечивают своим цветом.
+    let surface = Surface(color * mix(0.50, 1.0, ao), vec3f(0.55), vec3f(0.0), 1.0, ao, scene.hair.rgb * 0.75, 0.65);
     var out = lit(surface, normal, in.world);
     let v = normalize(scene.eye.xyz - in.world);
     let h = normalize(normalize(SUN) + v);
-    let along = dot(normalize(t + n * (detail - 0.5) * 0.5), h);
-    let ring = sqrt(max(1.0 - along * along, 0.0));
-    let light = max(dot(n, normalize(SUN)) + 0.25, 0.0) * shadow(in.world, n) * ao * (1.0 - 0.75 * fuzz);
-    out += (pow(ring, 90.0) * 0.045 * vec3f(1.0, 0.95, 0.88) + pow(ring, 14.0) * 0.10 * pow(scene.hair.rgb, vec3f(0.65))) * light;
+    // Блик волос тянется поперёк прядей и рвётся на отдельные волоски: у каждого свой наклон.
+    // Первый блик белый и узкий, второй шире, цвета самих волос и ближе к концам.
+    let tilt = (detail - 0.5) * 1.5 + (in.look.y - 0.5) * 0.22;
+    let first = dot(normalize(t + n * (tilt - 0.06)), h);
+    let second = dot(normalize(t + n * (tilt + 0.16)), h);
+    let thread = smoothstep(0.42, 0.86, detail);
+    let light = max(dot(n, normalize(SUN)) + 0.20, 0.0) * shadow(in.world, n) * ao * (1.0 - fuzz) * near;
+    out += (pow(max(1.0 - first * first, 0.0), 60.0) * 0.050 * thread * vec3f(1.0, 0.96, 0.90)
+          + pow(max(1.0 - second * second, 0.0), 11.0) * 0.16 * (0.35 + 0.65 * thread) * scene.hair.rgb) * light;
     return vec4f(screen(out), 1.0);
 }
 
 // --- Одежда -------------------------------------------------------------------------
 
-fn cloth(color: vec3f, in: Pixel, gloss: f32) -> vec4f {
-    let weave = 0.965 + 0.07 * noise(in.rest.xy * 34.0 + in.rest.z * 21.0);
-    let s = Surface(color * weave, vec3f(0.16), gloss, 18.0, in.masks.w, 1.0);
+/// Рисунок ниток: 0 щель, 1 нитка. Издалека переходит в ровный тон.
+fn threads(p: vec3f, near: f32) -> f32 {
+    let along = noise3(p * vec3f(150.0, 26.0, 150.0));
+    let over = noise3(p * vec3f(26.0, 150.0, 26.0) + 9.0);
+    return mix(0.55, clamp((max(along, over) - 0.30) * 1.7, 0.0, 1.0), near);
+}
+
+/// Ткань: блика нет совсем, свет рассеивается, по краю светится ворс того же цвета.
+fn cloth(color: vec3f, in: Pixel, near: f32) -> vec4f {
+    let weave = threads(in.rest, near);
+    let worn = 0.94 + 0.12 * noise3(in.rest * 3.1);                            // окраска чуть неровная
+    let s = Surface(color * worn * (0.76 + 0.42 * weave), vec3f(0.24), vec3f(0.0), 1.0, in.masks.w, color * 0.55 + 0.012, 0.15);
     return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
+}
+
+/// Выделанная кожа: матовая с мягким бликом, на сгибах потёртая.
+fn leather(color: vec3f, in: Pixel) -> vec4f {
+    let grain = noise3(in.rest * 46.0) * 0.6 + noise3(in.rest * 92.0) * 0.4;
+    let worn = smoothstep(0.52, 0.80, noise3(in.rest * 5.0));
+    let s = Surface(color * (0.82 + 0.30 * grain) * (1.0 + 0.30 * worn), vec3f(0.14), vec3f(0.032), 0.50 + 0.22 * grain + 0.12 * worn, in.masks.w, color * 0.25, 0.0);
+    return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
+}
+
+/// Насколько близко камера: 1 видно нитки, 0 они мельче точки экрана.
+fn closeness(p: vec3f) -> f32 {
+    return 1.0 - smoothstep(0.20, 0.75, length(fwidth(p)) * 75.0);
 }
 
 @fragment
 fn fs_shirt(in: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    if (!front) {                                                             // изнанка в вороте и рукавах
-        return vec4f(screen(scene.shirt.rgb * 0.10), 1.0);
-    }
+    let near = closeness(in.rest);
     let band = 1.0 - smoothstep(0.125, 0.135, in.edge);
     let line = smoothstep(0.165, 0.172, in.edge) * (1.0 - smoothstep(0.19, 0.197, in.edge));
-    return cloth(mix(scene.shirt.rgb, scene.trim.rgb, max(band, line)), in, 0.02);
+    let out = cloth(mix(scene.shirt.rgb, scene.trim.rgb, max(band, line)), in, near);
+    // Изнанка в вороте и рукавах всегда в тени.
+    return select(vec4f(screen(scene.shirt.rgb * 0.10), 1.0), out, front);
 }
 
 @fragment
 fn fs_trousers(in: Pixel) -> @location(0) vec4f {
+    let near = closeness(in.rest);
     let y = in.rest.y;
     let boot = 1.0 - smoothstep(-5.56, -5.54, y);
-    var color = mix(scene.trousers.rgb, scene.boots.rgb, boot);
-    color *= 1.0 - 0.28 * boot * smoothstep(-5.86, -5.84, y);                 // отворот
-    color = mix(color, scene.boots.rgb * 0.35, 1.0 - smoothstep(-8.06, -8.04, y)); // подошва
-    return cloth(color, in, 0.02 + 0.10 * boot);
+    var hide = scene.boots.rgb * (1.0 - 0.28 * smoothstep(-5.86, -5.84, y));    // отворот
+    hide = mix(hide, scene.boots.rgb * 0.35, 1.0 - smoothstep(-8.06, -8.04, y)); // подошва
+    return mix(cloth(scene.trousers.rgb, in, near), leather(hide, in), boot);
 }
 
 @fragment
 fn fs_belt(in: Pixel) -> @location(0) vec4f {
-    let buckle = step(abs(in.rest.x), 0.17) * step(0.0, in.rest.z);
-    let hole = step(abs(in.rest.x), 0.085);
-    let color = mix(scene.boots.rgb * 0.8, vec3f(0.62, 0.47, 0.22), buckle * (1.0 - hole));
-    return cloth(color, in, 0.10 + 0.4 * buckle * (1.0 - hole));
+    let buckle = step(abs(in.rest.x), 0.17) * step(0.0, in.rest.z) * (1.0 - step(abs(in.rest.x), 0.085));
+    // Пряжка единственный металл: своего цвета у неё почти нет, только отражение.
+    let brass = Surface(vec3f(0.10, 0.07, 0.03), vec3f(0.0), vec3f(0.78, 0.58, 0.28), 0.34, in.masks.w, vec3f(0.10), 0.0);
+    return mix(leather(scene.boots.rgb * 0.8, in), vec4f(screen(lit(brass, in.normal, in.world)), 1.0), buckle);
 }
 
 // --- Пол и фон ----------------------------------------------------------------------
