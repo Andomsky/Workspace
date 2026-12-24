@@ -292,8 +292,8 @@ fn moles(p: vec2f) -> f32 {
         var c = places[(i * 3u + shift) % 8u];
         if (((i + shift) & 1u) == 1u) { c.x = -c.x; }
         let on = clamp(count - f32(i), 0.0, 1.0);
-        let size = (0.016 + 0.009 * hash(vec2f(f32(i), f32(shift)))) * (0.4 + 0.6 * on);
-        out = max(out, (1.0 - smoothstep(size * 0.7, size, distance(p, c))) * step(0.02, on));
+        let size = 0.0145 + 0.006 * hash(vec2f(f32(i), f32(shift)));           // от одного пикселя до четырёх
+        out = max(out, step(distance(p, c), size) * step(0.02, on));          // целыми пикселями, без полутеней
     }
     return out;
 }
@@ -460,7 +460,9 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
             rough = mix(rough, 0.34 * dry, lips);
         }
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p.xy) * step(0.5, p.z) * (1.0 - lips) * 0.62);
-        color *= mix(vec3f(1.0), vec3f(0.30, 0.19, 0.16), moles(p.xy) * step(0.3, p.z) * 0.9);
+        let mole = moles(p.xy) * step(0.3, p.z);
+        color *= mix(vec3f(1.0), vec3f(0.36, 0.24, 0.20), mole);
+        mirror *= 1.0 - mole;                                                 // иначе на тёмной коже они светлеют
         let lines = wrinkles(p, uv);
         normal = normalize(normal + lines.xyz);
         color *= mix(vec3f(1.0), vec3f(0.40, 0.29, 0.26), lines.w);
@@ -481,7 +483,9 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     }
     for (var i = 0; i < 10; i++) {
         let m = scene.moles[i];
-        color *= mix(vec3f(1.0), vec3f(0.30, 0.19, 0.16), step(distance(p, m.xyz), m.w) * 0.88);
+        let mole = step(distance(p, m.xyz), m.w);
+        color *= mix(vec3f(1.0), vec3f(0.36, 0.24, 0.20), mole);
+        mirror *= 1.0 - mole;
     }
     // Край кожи против света просвечивает тёплым.
     let s = Surface(color, vec3f(0.42, 0.22, 0.17), vec3f(mirror), clamp(rough, 0.2, 1.0), in.masks.w, color * vec3f(0.62, 0.36, 0.30) * (1.0 - mouth), 0.0);

@@ -2,9 +2,10 @@
 //! на любом устройстве.
 
 use crate::metabolism;
-use crate::person::{BEARDS, DYES, HAIRSTYLES, Mole, Person, Sex};
+use crate::peoples;
+use crate::person::{DYES, Mole, Person, Sex};
 use crate::place::SPOTS;
-use crate::sliders::{Group, Role, Slider};
+use crate::sliders::Slider;
 
 pub struct Random(u64);
 
@@ -37,73 +38,87 @@ impl Random {
         &items[(self.next() % items.len() as u64) as usize]
     }
 
-    /// Случайный взрослый. Цвета согласованы с типом внешности.
+    /// Случайный взрослый: стартовый житель одного из народов, каждый четвёртый метис.
     pub fn person(&mut self) -> Person {
-        let sex = *self.pick(&[Sex::Female, Sex::Male]);
-        let mut p = Person { sex, age: self.range(18.0, 62.0).round(), ..Default::default() };
         let main = (self.next() % 3) as usize;
-        p.ancestry = [0.0; 3];
-        p.ancestry[main] = 1.0;
+        let mut ancestry = [0.0; 3];
+        ancestry[main] = 1.0;
         if self.range(0.0, 1.0) < 0.25 {
             let other = (main + 1 + (self.next() % 2) as usize) % 3;
-            let share = self.range(0.2, 0.5);
-            p.ancestry[other] = share;
-            p.ancestry[main] = 1.0 - share;
+            ancestry[other] = self.range(0.2, 0.5);
+            ancestry[main] = 1.0 - ancestry[other];
         }
-        for s in Slider::ALL {
-            let info = s.info();
-            let spread = match (info.role, info.group) {
-                _ if matches!(s, Slider::AsymSag | Slider::SkinAging | Slider::AgeSag | Slider::AgeDroop | Slider::AgeWrinkle) => 24.0,
-                (Role::Main, _) => 26.0,
-                (_, Group::Asymmetry) => 9.0,
-                (_, Group::Fat) => 17.0,
-                (Role::Color, _) => 14.0,
-                _ => 13.0,
-            };
-            p.set(s, self.bell(info.default, spread).round());
-        }
+        self.settler(ancestry)
+    }
+
+    /// Стартовый житель с такими предками.
+    pub fn settler(&mut self, ancestry: [f32; 3]) -> Person {
+        let sex = *self.pick(&[Sex::Female, Sex::Male]);
+        let mut p = Person { sex, ancestry, age: self.bell(31.0, 11.0).clamp(18.0, 78.0).round(), ..Default::default() };
+        peoples::dress(&mut p, self);
         self.colors(&mut p);
+        // Веснушки бывают у светлокожих, чаще у рыжих. Родинки есть не у всех, и их немного.
+        let chance = if p.get(Slider::SkinTone) < 72.0 { 0.0 } else { p.ancestry[2] * (0.10 + p.get(Slider::HairRed) * 0.006) };
+        let freckles = if self.range(0.0, 1.0) < chance { self.range(12.0, 60.0) } else { 0.0 };
+        p.set(Slider::Freckles, freckles.round());
+        let moles = if self.range(0.0, 1.0) < 0.26 { self.range(18.0, 45.0) } else { 0.0 };
+        p.set(Slider::Moles, moles.round());
+        p.set(Slider::MolePlace, self.range(0.0, 100.0).round());
+        // Родовые родинки на своих местах: у каждого четвёртого одна или две.
+        if self.range(0.0, 1.0) < 0.25 {
+            for _ in 0..1 + self.next() % 2 {
+                let at = *self.pick(&SPOTS);
+                p.moles.push(Mole { at: at.map(|v| v + self.range(-0.12, 0.12)), size: self.range(1.2, 2.4) });
+            }
+        }
         // Склонность к ожирению есть у каждого восьмого. Вес складывается из обмена веществ и жизни.
         let risk = if self.range(0.0, 1.0) < 0.12 { self.range(35.0, 100.0) } else { 0.0 };
         p.set(Slider::ObesityRisk, risk.round());
         let (weight, muscle) = metabolism::usual(&p);
-        p.weight = self.bell(weight, 9.0).clamp(3.0, 98.0).round();
+        p.weight = self.bell(weight, 8.0).clamp(3.0, 98.0).round();
         p.muscle = self.bell(muscle, 8.0).clamp(3.0, 98.0).round();
-        // Веснушки и родинки есть не у всех.
-        let light = p.get(Slider::SkinTone) > 60.0;
-        let freckles = if light && self.range(0.0, 1.0) < 0.3 { self.range(20.0, 95.0) } else { self.range(0.0, 8.0) };
-        p.set(Slider::Freckles, freckles.round());
-        let moles = if self.range(0.0, 1.0) < 0.45 { self.range(20.0, 90.0) } else { 0.0 };
-        p.set(Slider::Moles, moles.round());
-        // Родовые родинки на своих местах: у половины людей от одной до трёх.
-        if self.range(0.0, 1.0) < 0.5 {
-            for _ in 0..1 + self.next() % 3 {
-                let at = self.pick(&SPOTS).map(|v| v);
-                p.moles.push(Mole { at: at.map(|v| v + self.range(-0.12, 0.12)), size: self.range(1.6, 3.6) });
-            }
-        }
-        p.hairstyle = self.pick(&HAIRSTYLES[1..]).0.into();
-        if sex == Sex::Male && self.range(0.0, 1.0) < 0.55 {
-            p.beard = self.pick(&BEARDS[1..]).0.into();
-        }
+        peoples::groom(&mut p, self);
         // Туника любого цвета, штаны неяркие, сапоги кожаные.
         p.clothes = [&DYES[..], &DYES[5..], &DYES[6..9]].map(|dyes| *self.pick(dyes));
         p
     }
 
+    /// Стартовое население одного народа: `count` человек, среди которых нет двойников.
+    /// Похожего на уже созданного просто бросаем заново.
+    pub fn settlers(&mut self, count: usize, ancestry: [f32; 3]) -> Vec<Person> {
+        let mut all: Vec<Person> = Vec::with_capacity(count);
+        for _ in 0..count * 40 {
+            if all.len() == count {
+                break;
+            }
+            let new = self.settler(ancestry);
+            if !all.iter().any(|old| old.is_double(&new)) {
+                all.push(new);
+            }
+        }
+        all
+    }
+
     /// Средние цвета по долям внешности: кожа, пигменты волос и глаз, завиток.
     fn colors(&mut self, p: &mut Person) {
+        // Ползунок, середина и разброс у каждого народа. Светлые глаза и волосы почти только у европеоидов.
         let table = [
-            (Slider::SkinTone, [17.0, 70.0, 82.0], 7.0),
-            (Slider::HairDark, [97.0, 95.0, 56.0], 14.0),
-            (Slider::HairRed, [8.0, 8.0, 24.0], 14.0),
-            (Slider::EyeDark, [95.0, 92.0, 46.0], 18.0),
-            (Slider::EyeGreen, [40.0, 40.0, 38.0], 26.0),
-            (Slider::HairCurl, [90.0, 8.0, 32.0], 14.0),
+            (Slider::SkinTone, [19.0, 69.0, 82.0], [11.0, 9.0, 9.0]),
+            (Slider::SkinWarmth, [52.0, 58.0, 44.0], [9.0, 9.0, 11.0]),
+            (Slider::HairDark, [97.0, 96.0, 56.0], [4.0, 4.0, 21.0]),
+            (Slider::HairRed, [6.0, 6.0, 20.0], [4.0, 4.0, 14.0]),
+            (Slider::EyeDark, [97.0, 95.0, 42.0], [4.0, 5.0, 25.0]),
+            (Slider::EyeGreen, [40.0, 40.0, 38.0], [20.0, 20.0, 26.0]),
+            (Slider::HairCurl, [90.0, 8.0, 30.0], [7.0, 7.0, 15.0]),
         ];
-        for (slider, means, spread) in table {
-            let mean: f32 = means.iter().zip(p.ancestry).map(|(m, a)| m * a).sum();
-            p.set(slider, self.bell(mean, spread).round());
+        for (slider, means, spreads) in table {
+            let mix = |of: [f32; 3]| -> f32 { of.iter().zip(p.ancestry).map(|(m, a)| m * a).sum() };
+            p.set(slider, self.bell(mix(means), mix(spreads)).round());
+        }
+        // Настоящий рыжий встречается редко, но встречается.
+        if p.ancestry[2] > 0.6 && self.range(0.0, 1.0) < 0.05 {
+            p.set(Slider::HairRed, self.range(75.0, 98.0).round());
+            p.set(Slider::HairDark, self.range(25.0, 50.0).round());
         }
     }
 }
@@ -118,12 +133,17 @@ mod tests {
         assert_ne!(Random::new(3).person(), Random::new(4).person());
     }
 
+    /// Самый тяжёлый случай: все 5000 из одного народа и потому похожи друг на друга сильнее всего.
     #[test]
-    fn random_people_are_almost_never_doubles() {
-        let mut random = Random::new(1);
-        let people: Vec<_> = (0..400).map(|_| random.person()).collect();
-        let doubles = (0..400).flat_map(|i| (0..i).map(move |j| (i, j))).filter(|&(i, j)| people[i].is_double(&people[j])).count();
-        assert_eq!(doubles, 0, "из 79 800 пар");
+    fn each_people_has_five_thousand_without_doubles() {
+        std::thread::scope(|scope| {
+            for people in &peoples::PEOPLES {
+                scope.spawn(move || {
+                    let ancestry = std::array::from_fn(|i| (i == people.index) as u8 as f32);
+                    assert_eq!(Random::new(7).settlers(5000, ancestry).len(), 5000, "{}: не хватило непохожих", people.name);
+                });
+            }
+        });
     }
 
     #[test]

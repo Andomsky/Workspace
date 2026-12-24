@@ -8,6 +8,7 @@ pub mod genes;
 pub mod history;
 pub mod metabolism;
 pub mod parts;
+pub mod peoples;
 pub mod person;
 pub mod place;
 pub mod race;

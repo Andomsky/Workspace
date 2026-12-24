@@ -4,7 +4,7 @@ use crate::camera::Camera;
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
-use genofond_core::{Aging, Person, Sex, Slider};
+use genofond_core::{Aging, Part, Person, Sex, Slider};
 use glam::{Mat4, Vec3};
 
 /// То же, что struct Scene в shader.wgsl.
@@ -156,7 +156,8 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         trousers: with(trousers, (outfit == Outfit::Linen) as u8 as f32),
         boots: with(boots, shape.slipped),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), 0.0),
-        brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle), 1.0 + 0.18 * p.signed(Slider::BrowLength)],
+        // У монголоидов бровь у носа лежит ниже, и при том же наклоне взгляд выходил сердитым.
+        brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.050 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [
             0.045 + 0.045 * p.signed(Slider::BrowSpacing),
             if p.hairstyle == "bald" { 0.0 } else { 0.55 + 0.45 * part(Slider::HairVolume) },

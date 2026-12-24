@@ -145,7 +145,7 @@ impl Person {
 
     /// Двойники: заметно отличаются меньше трёх врождённых черт.
     pub fn is_double(&self, other: &Person) -> bool {
-        self.differences(other).len() < DIFFERENCES
+        Slider::ALL.iter().filter(|s| s.compares() && (self.get(**s) - other.get(**s)).abs() >= NOTICEABLE).take(DIFFERENCES).count() < DIFFERENCES
     }
 
     /// Возвращает черты раздела или всего человека к средним значениям.
