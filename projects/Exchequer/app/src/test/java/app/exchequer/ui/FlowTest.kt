@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -14,9 +15,12 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.exchequer.data.AppDatabase
+import app.exchequer.data.CategoryKind
 import app.exchequer.data.Ledger
 import app.exchequer.data.OpType
 import app.exchequer.data.Repository
@@ -231,5 +235,27 @@ class FlowTest {
         waitFor("Финансы"); tap("Поиск"); write("Что искать", "ХЛЕБ")
         waitFor("Хлеб бородинский")
         write("Что искать", " нет такого"); waitFor("Ничего не нашлось")
+    }
+
+    @Test fun `категории переставляются пальцем`() {
+        start()
+        tap("Добавить операцию"); tap("Настройки"); waitFor("Переместить Продукты")
+        fun drag(name: String, rows: Float) {
+            rule.onAllNodes(hasContentDescription("Переместить $name")).onFirst().performTouchInput {
+                down(center)
+                repeat(20) { moveBy(Offset(0f, rows * 64.dp.toPx() / 20)) }
+                up()
+            }
+            rule.waitForIdle()
+        }
+        fun top(n: Int) = data().categories.filter { !it.archived && it.kind == CategoryKind.EXPENSE }.take(n).map { it.name }
+        // Небольшой запас, чтобы пройти порог начала перетаскивания.
+        drag("Продукты", 2.3f)
+        rule.waitUntil(5_000) { top(1) != listOf("Продукты") }
+        assertEquals(listOf("Кафе", "Транспорт", "Продукты", "Автомобиль"), top(4))
+        drag("Автомобиль", -3.3f)
+        rule.waitUntil(5_000) { top(1) == listOf("Автомобиль") }
+        assertEquals(listOf("Автомобиль", "Кафе", "Транспорт", "Продукты"), top(4))
+        shot("reordered")
     }
 }
