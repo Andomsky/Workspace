@@ -81,7 +81,7 @@ pub struct Torso {
 struct Build {
     /// Во сколько раз он мельче взрослого.
     size: f32,
-    /// 0 у стройных: выкройка подходит как есть. 1 у полных.
+    /// 0, если живот и бёдра не раздались: выкройка подходит как есть. 1 у полных.
     stout: f32,
     belted: bool,
     /// Обхват в каждом направлении: по ремню, прибавка поясницы и бёдер против нейтрального тела.
@@ -290,7 +290,8 @@ impl Torso {
             let goal = Vec3::new(s.sin * r, goal.y, AXIS + s.cos * r);
             points[s.index] = q.lerp(goal, at(&full, s.bin) * s.share * (1.0 - ramp(0.85, 1.0, up)));
         }
-        let build = Build { size, stout: ramp(50.0, 75.0, p.weight), belted, hoop, loin, thigh, full, fold, ribs, rise: back(BELT), hem };
+        let grown = (0..BINS).map(|k| here[k].max(on(&wider, k as f32, 0.5))).fold(0.0, f32::max);
+        let build = Build { size, stout: ramp(0.15, 0.50, grown), belted, hoop, loin, thigh, full, fold, ribs, rise: back(BELT), hem };
         if belted {
             self.tighten(points, &build);
         } else {
@@ -375,7 +376,7 @@ impl Torso {
                 let waist = BELT - HALF * b.size + b.rise;
                 let even = waist + (b.hem - waist) * (BELT - HALF - s.y) / (BELT - HALF - HEM);
                 // Где ткань ещё лежит на животе, высоту задаёт он.
-                goal.y += (even - goal.y) * if b.belted { 1.0 } else { 1.0 - at(&b.full, s.bin) };
+                goal.y += (even - goal.y) * if b.belted { 1.0 } else { (1.0 - at(&b.full, s.bin)) * ramp(BELT - HALF, 0.4, s.y) };
             }
             if s.y < BELT - HALF {
                 // Припуск выкройки тот же, что у нейтральной туники, а на маленьком теле меньше.
@@ -385,12 +386,16 @@ impl Torso {
             if !b.belted {
                 // Доля пути от самого выпуклого места до подола: сколько ткани ниже него.
                 let (apex, up) = (along(sacks, s.bin, |s| s.apex().0), along(sacks, s.bin, |s| s.apex().1));
-                let from = b.fold + up.powf(1.0 / stretching(along(sacks, s.bin, |s| s.area))) * (b.ribs - b.fold);
+                let stretch = stretching(along(sacks, s.bin, |s| s.area));
+                let from = b.fold + up.powf(1.0 / stretch) * (b.ribs - b.fold);
                 if s.y < from {
                     let down = (from - s.y) / (from - HEM);
                     let fall = Vec2::new((apex.x + 0.03) * (1.0 - 0.05 * down), apex.y + (b.hem - apex.y) * down);
                     let part = at(&b.full, s.bin);
-                    goal = Vec2::new(goal.x + (fall.x.max(goal.x) - goal.x) * part, goal.y + (fall.y - goal.y) * part);
+                    // Сдвигаем от того места на животе, где ткань лежала бы: тогда в точке отрыва нет скачка.
+                    let here = if s.y > b.fold { along(sacks, s.bin, |k| k.at(((s.y - b.fold) / (b.ribs - b.fold)).powf(stretch))).y } else { goal.y };
+                    goal.x += (fall.x - goal.x).max(0.0) * part * ramp(from, from - 0.4, s.y);
+                    goal.y += (fall.y - here) * part;
                 }
             }
             // То, что ушло под подол, прижато к телу: сквозь подол оно не видно.
@@ -666,6 +671,36 @@ mod tests {
         assert!(over(&person(Sex::Male, 30.0, 45.0, 50.0)) < 0.0, "у стройного живот свисать не должен");
         let (young, old) = (over(&person(Sex::Male, 35.0, 80.0, 96.0)), over(&person(Sex::Male, 72.0, 80.0, 96.0)));
         assert!(young > -0.5 && old > young + 3.0, "живот ниже верхнего края ремня: в 35 лет на {young:.1} см, в 72 на {old:.1} см");
+    }
+
+    #[test]
+    fn cloth_without_a_belt_hangs_without_folds() {
+        let model = Model::load();
+        let mut seen = 0;
+        for age in [27.0, 45.0, 60.0, 80.0] {
+            for (weight, belly, sides) in [(99.0, 50.0, 50.0), (97.0, 70.0, 85.0), (95.0, 96.0, 45.0), (100.0, 100.0, 90.0)] {
+                let mut p = person(Sex::Male, age, weight, belly);
+                p.set(Slider::Sides, sides);
+                let shape = Shape::new(&model, &p);
+                if shape.strap.is_some() {
+                    continue;
+                }
+                seen += 1;
+                for t in ["shirt", "skirt"].iter().flat_map(|part| model.part(part)).step_by(3) {
+                    let [a, b, c] = [0, 1, 2].map(|k| model.triangles[(t + k) as usize] as usize);
+                    let middle = (model.rest[a] + model.rest[b] + model.rest[c]) / 3.0;
+                    let arms = [a, b, c].iter().any(|i| model.fat_places[*i][4] > 60);
+                    if arms || !(HEM..2.8).contains(&middle.y) {
+                        continue;
+                    }
+                    let out = Vec3::new(middle.x, 0.0, middle.z - AXIS).normalize();
+                    let faces = |points: &[Vec3]| (points[b] - points[a]).cross(points[c] - points[a]).dot(out);
+                    // Узкие полоски у краёв ремня, где три точки почти на одной линии, не в счёт.
+                    assert!(faces(&shape.points) > -0.004 || faces(&model.rest) < 0.006, "ткань завернулась: {age} лет, вес {weight}, живот {belly}, место {middle:.2}");
+                }
+            }
+        }
+        assert!(seen > 8, "людей без ремня всего {seen}");
     }
 
     #[test]
