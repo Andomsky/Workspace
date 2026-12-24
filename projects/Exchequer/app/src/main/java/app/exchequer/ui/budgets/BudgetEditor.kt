@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -68,6 +69,7 @@ import app.exchequer.ui.parts.SwitchRow
 import app.exchequer.ui.parts.TextAction
 import app.exchequer.ui.parts.recordSaver
 import app.exchequer.ui.parts.rememberCloseGuard
+import app.exchequer.ui.parts.withFont
 
 /** Создание и правка бюджета. [id] = 0: новый. */
 @Composable
@@ -180,7 +182,7 @@ fun BudgetEditor(id: Long) {
             SectionTitle("Категории расходов", Modifier.padding(top = 0.dp))
             Panel(padding = PaddingValues(vertical = 10.dp)) {
                 LazyHorizontalGrid(
-                    GridCells.Fixed(3), Modifier.fillMaxWidth().height(324.dp), contentPadding = PaddingValues(horizontal = 8.dp),
+                    GridCells.Fixed(3), Modifier.fillMaxWidth().height(324.dp.withFont()), contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     val archivedInside = data.categories.filter { it.archived && it.id in included }
                     items(data.categories(CategoryKind.EXPENSE) + archivedInside, key = { it.id }) { category ->
@@ -231,7 +233,7 @@ fun BudgetEditor(id: Long) {
 @Composable
 private fun CategoryCell(category: Category, on: Boolean, budgets: Int, onClick: () -> Unit) {
     Column(
-        Modifier.width(88.dp).height(106.dp).clip(CardShape).clickable(onClick = onClick).padding(top = 6.dp).semantics { selected = on },
+        Modifier.width(88.dp.withFont()).fillMaxHeight().clip(CardShape).clickable(onClick = onClick).padding(top = 6.dp).semantics { selected = on },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(64.dp)) {

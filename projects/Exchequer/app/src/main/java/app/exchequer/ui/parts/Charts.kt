@@ -48,7 +48,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -133,17 +132,6 @@ fun Donut(slices: List<Slice>, title: String, currency: String, modifier: Modifi
             if (slice != null) Text(percent(slice.sum.toDouble() / total), style = Ui.small, color = Ui.colors.soft)
         }
     }
-}
-
-/** Сумма, которая уменьшается, если не влезает в строку. */
-@Composable
-fun FitText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Ui.colors.text) {
-    val size = when {
-        text.length <= 11 -> style.fontSize
-        text.length <= 14 -> style.fontSize * 0.8f
-        else -> style.fontSize * 0.66f
-    }
-    Text(text, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false, modifier = modifier)
 }
 
 data class DayColumn(val date: LocalDate, val parts: List<Slice>) {

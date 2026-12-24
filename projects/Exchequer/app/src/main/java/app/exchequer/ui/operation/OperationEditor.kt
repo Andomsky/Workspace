@@ -53,10 +53,12 @@ import app.exchequer.domain.Calculator
 import app.exchequer.domain.Recurrence
 import app.exchequer.domain.interestShare
 import app.exchequer.ui.Dates
+import app.exchequer.ui.Route
 import app.exchequer.ui.Ui
 import app.exchequer.ui.actions
 import app.exchequer.ui.ledger
 import app.exchequer.ui.money
+import app.exchequer.ui.nav
 import app.exchequer.ui.parts.AccountSheet
 import app.exchequer.ui.parts.AmountSheet
 import app.exchequer.ui.parts.AskDialog
@@ -92,6 +94,7 @@ private enum class Ask { NOTHING, INTEREST, PAST }
 fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: Long = 0, onSave: (FormResult) -> Unit) {
     val data = ledger
     val actions = actions
+    val nav = nav
     val focus = LocalFocusManager.current
     val transfer = form.type == OpType.TRANSFER
     val fixed = form.type == OpType.INTEREST || form.type == OpType.ADJUSTMENT
@@ -257,14 +260,14 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
         AccountSheet(if (form.type == OpType.INCOME) "Счёт зачисления" else "Счёт списания", options, form.accountId, {
             form.accountId = it.id
             if (transfer && form.targetId != null && form.amount == 0L) field = Field.SUM
-        }, { pickSource = false })
+        }, { pickSource = false }, onCreate = { nav.go(Route.EditAccount()) })
     }
     if (pickTarget) {
         AccountSheet("Счёт зачисления", data.liveAccounts.filter { it.id != form.accountId }, form.targetId, {
             if (it.id != form.targetId) form.interest = null
             form.targetId = it.id
             if (form.accountId != null && form.amount == 0L) field = Field.SUM
-        }, { pickTarget = false })
+        }, { pickTarget = false }, onCreate = { nav.go(Route.EditAccount()) })
     }
     if (pickCategory) {
         val kind = if (form.type == OpType.INCOME) CategoryKind.INCOME else CategoryKind.EXPENSE

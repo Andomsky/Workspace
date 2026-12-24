@@ -144,11 +144,11 @@ fun ChoiceRow(text: String, hint: String?, chosen: Boolean, lead: (@Composable (
 }
 
 @Composable
-fun AccountSheet(title: String, accounts: List<Account>, chosen: Long?, onChoose: (Account) -> Unit, onClose: () -> Unit) {
+fun AccountSheet(title: String, accounts: List<Account>, chosen: Long?, onChoose: (Account) -> Unit, onClose: () -> Unit, onCreate: (() -> Unit)? = null) {
     val data = ledger
     Sheet(title, onClose) {
         if (accounts.isEmpty()) {
-            Empty("Подходящих счетов нет", "Создайте счёт на экране «Счета».")
+            Empty("Подходящих счетов нет", if (onCreate == null) "Создайте счёт на экране «Счета»." else "Создайте счёт, он сразу появится в этом списке.")
         } else {
             Panel(Modifier.weight(1f, fill = false)) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -162,6 +162,7 @@ fun AccountSheet(title: String, accounts: List<Account>, chosen: Long?, onChoose
                 }
             }
         }
+        if (onCreate != null) SoftButton("Добавить счёт", { onClose(); onCreate() }, Modifier.fillMaxWidth().padding(top = 12.dp), R.drawable.ic_plus)
     }
 }
 

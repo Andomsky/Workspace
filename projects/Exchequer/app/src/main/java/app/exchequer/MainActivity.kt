@@ -7,10 +7,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.exchequer.system.refreshSurfaces
 import app.exchequer.ui.AppFrame
 import app.exchequer.ui.AppRoot
 import app.exchequer.ui.Ui
@@ -29,7 +30,7 @@ class MainActivity : ComponentActivity() {
                 AppFrame(it, app.actions) {
                     // Тема приложения может отличаться от темы телефона: значки в строке состояния следуют за ней.
                     val dark = Ui.colors.dark
-                    SideEffect {
+                    LaunchedEffect(dark) {
                         val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                         enableEdgeToEdge(style, style)
                     }
@@ -41,7 +42,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Приложение могло пролежать открытым до следующего дня.
-        app.launch { newDay() }
+        // Приложение могло пролежать открытым до следующего дня, а уведомление в шторке могли смахнуть.
+        app.launch {
+            newDay()
+            refreshSurfaces()
+        }
     }
 }

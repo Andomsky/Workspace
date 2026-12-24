@@ -18,7 +18,8 @@ import java.time.ZoneId
 object Clock {
     const val MIDNIGHT = "app.exchequer.MIDNIGHT"
     const val MORNING = "app.exchequer.MORNING"
-    private val times = mapOf(MIDNIGHT to LocalTime.of(0, 1), MORNING to LocalTime.of(10, 0))
+    val REMIND_AT: LocalTime = LocalTime.of(10, 0)
+    private val times = mapOf(MIDNIGHT to LocalTime.of(0, 1), MORNING to REMIND_AT)
 
     fun schedule(context: Context) {
         val alarms = context.getSystemService(AlarmManager::class.java)
@@ -42,7 +43,8 @@ class ClockReceiver : BroadcastReceiver() {
         context.app.launch {
             try {
                 newDay()
-                if (intent.action == Clock.MORNING) Notices.remind(this, repository)
+                // Если в 10:00 телефон был выключен, напоминаем сразу после включения.
+                if (intent.action == Clock.MORNING || LocalTime.now() >= Clock.REMIND_AT) Notices.remind(this, repository)
                 refreshSurfaces()
             } finally {
                 pending.finish()

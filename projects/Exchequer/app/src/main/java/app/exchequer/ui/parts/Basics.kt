@@ -26,20 +26,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -51,7 +56,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.exchequer.R
 import app.exchequer.ui.Ui
 
@@ -75,15 +82,42 @@ fun Page(
 
 @Composable
 fun AppBar(title: String, left: @Composable RowScope.() -> Unit = {}, right: @Composable RowScope.() -> Unit = {}) {
-    Box(Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp)) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically, content = left)
-        Text(
-            title, style = Ui.title, color = Ui.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
-        )
-        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, content = right)
+    Layout(
+        contents = listOf(
+            { Row(verticalAlignment = Alignment.CenterVertically, content = left) },
+            { FitText(title, Ui.title) },
+            { Row(verticalAlignment = Alignment.CenterVertically, content = right) },
+        ),
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
+    ) { (lefts, titles, rights), bounds ->
+        // Заголовок по центру экрана, но если кнопкам тесно, он сдвигается и не залезает на них.
+        val free = bounds.copy(minWidth = 0, minHeight = 0)
+        val start = lefts.first().measure(free)
+        val end = rights.first().measure(free)
+        val text = titles.first().measure(free.copy(maxWidth = (bounds.maxWidth - start.width - end.width - 8.dp.roundToPx()).coerceAtLeast(0)))
+        layout(bounds.maxWidth, bounds.maxHeight) {
+            fun middle(height: Int) = (bounds.maxHeight - height) / 2
+            val last = maxOf(start.width, bounds.maxWidth - end.width - text.width)
+            start.place(0, middle(start.height))
+            text.place(((bounds.maxWidth - text.width) / 2).coerceIn(start.width, last), middle(text.height))
+            end.place(bounds.maxWidth - end.width, middle(end.height))
+        }
     }
 }
+
+/** Одна строка, которая уменьшает шрифт, если не помещается: для сумм, заголовков и переключателей. */
+@Composable
+fun FitText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Ui.colors.text, min: TextUnit = 10.sp) {
+    BasicText(
+        text, modifier, style = style.copy(color = color), maxLines = 1, softWrap = false,
+        autoSize = TextAutoSize.StepBased(minFontSize = min, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+    )
+}
+
+/** Размер, который растёт вместе с крупным шрифтом телефона, чтобы подписи под значками не резались. */
+@Composable
+@ReadOnlyComposable
+fun Dp.withFont(): Dp = this * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
 
 @Composable
 fun BackBar(title: String, onBack: () -> Unit, right: @Composable RowScope.() -> Unit = {}) =
@@ -197,12 +231,12 @@ fun <T> Segments(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Uni
         for ((value, text) in options) {
             val on = value == chosen
             Box(
-                Modifier.then(if (compact) Modifier else Modifier.weight(1f)).heightIn(min = if (compact) 34.dp else 40.dp)
+                Modifier.weight(1f, fill = !compact).heightIn(min = if (compact) 34.dp else 40.dp)
                     .clip(RoundedCornerShape(13.dp)).background(if (on) Ui.colors.card else Color.Transparent)
                     .clickable(role = Role.Tab) { onChoose(value) }.semantics { selected = on }
-                    .padding(horizontal = if (compact) 12.dp else 6.dp),
+                    .padding(horizontal = if (compact) 9.dp else 6.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(text, style = if (on) Ui.strong else Ui.medium, color = if (on) Ui.colors.text else Ui.colors.soft, maxLines = 1) }
+            ) { FitText(text, if (on) Ui.strong else Ui.medium, color = if (on) Ui.colors.text else Ui.colors.soft) }
         }
     }
 }

@@ -65,6 +65,7 @@ import app.exchequer.ui.parts.MainButton
 import app.exchequer.ui.parts.Segments
 import app.exchequer.ui.parts.StepButton
 import app.exchequer.ui.parts.TextAction
+import app.exchequer.ui.parts.withFont
 
 /** Небольшое окно поверх рабочего стола: сумма, категория, готово. Само приложение не открывается. */
 class QuickAddActivity : ComponentActivity() {
@@ -164,7 +165,7 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
             LazyRow(contentPadding = PaddingValues(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(categories, key = { it.id }) { item ->
                     Column(
-                        Modifier.width(76.dp).clip(CardShape).clickable { categoryId = item.id }.padding(vertical = 6.dp),
+                        Modifier.width(76.dp.withFont()).clip(CardShape).clickable { categoryId = item.id }.padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Badge(item.icon, item.color, 52.dp, selected = item.id == category?.id)

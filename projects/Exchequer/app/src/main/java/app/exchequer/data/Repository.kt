@@ -277,7 +277,7 @@ class Repository(private val db: AppDatabase, scope: CoroutineScope, today: Loca
         }
 
     private fun BudgetRule.sameTerms(other: BudgetRule) =
-        copy(id = 0, budgetId = 0, validFrom = LocalDate.EPOCH) == other.copy(id = 0, budgetId = 0, validFrom = LocalDate.EPOCH)
+        this == other.copy(id = id, budgetId = budgetId, validFrom = validFrom)
 
     suspend fun setBudgetArchived(budget: Budget, archived: Boolean) = dao.update(budget.copy(archived = archived))
 

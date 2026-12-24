@@ -94,7 +94,6 @@ import app.exchequer.ui.settings.DataScreen
 import app.exchequer.ui.settings.NumbersScreen
 import app.exchequer.ui.settings.WidgetScreen
 import kotlinx.coroutines.launch
-import kotlin.reflect.KClass
 
 /** Интерфейс русский независимо от языка телефона, включая системные календарь и подписи. */
 fun Context.inRussian(): Context = createConfigurationContext(Configuration(resources.configuration).apply { setLocale(Dates.ru) })
@@ -150,14 +149,7 @@ private fun Shell() {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val entry by controller.currentBackStackEntryAsState()
-    fun on(route: KClass<out Route>) = entry?.destination?.hasRoute(route) == true
-    val tab = when {
-        on(Route.Finance::class) -> Route.Finance
-        on(Route.Accounts::class) -> Route.Accounts
-        on(Route.Search::class) -> Route.Search
-        on(Route.Thanks::class) -> Route.Thanks
-        else -> null
-    }
+    val home = entry?.destination?.hasRoute<Route.Finance>() == true
     CompositionLocalProvider(LocalNav provides nav) {
         ModalNavigationDrawer(
             drawerContent = {
@@ -166,20 +158,20 @@ private fun Shell() {
                     nav.go(route)
                 }
             },
-            drawerState = drawer, gesturesEnabled = tab == Route.Finance || drawer.isOpen, scrimColor = Ui.colors.edge.copy(alpha = 0.5f),
+            drawerState = drawer, gesturesEnabled = home || drawer.isOpen, scrimColor = Ui.colors.edge.copy(alpha = 0.5f),
         ) {
-            Column(Modifier.fillMaxSize().background(Ui.colors.background)) {
+            Box(Modifier.fillMaxSize().background(Ui.colors.background)) {
                 NavHost(
-                    controller, Route.Finance, Modifier.weight(1f),
-                    enterTransition = { if (tab != null && initialState.isMain()) EnterTransition.None else slideInHorizontally(tween(260)) { it / 4 } + fadeIn(tween(200)) },
+                    controller, Route.Finance, Modifier.fillMaxSize(),
+                    enterTransition = { if (targetState.isMain() && initialState.isMain()) EnterTransition.None else slideInHorizontally(tween(260)) { it / 4 } + fadeIn(tween(200)) },
                     exitTransition = { if (targetState.isMain() && initialState.isMain()) ExitTransition.None else fadeOut(tween(160)) },
-                    popEnterTransition = { fadeIn(tween(200)) },
-                    popExitTransition = { slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(160)) },
+                    popEnterTransition = { if (targetState.isMain() && initialState.isMain()) EnterTransition.None else fadeIn(tween(200)) },
+                    popExitTransition = { if (targetState.isMain() && initialState.isMain()) ExitTransition.None else slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(160)) },
                 ) {
-                    composable<Route.Finance> { FinanceScreen { scope.launch { drawer.open() } } }
-                    composable<Route.Accounts> { AccountsScreen() }
-                    composable<Route.Search> { SearchScreen() }
-                    composable<Route.Thanks> { ThanksScreen() }
+                    composable<Route.Finance> { MainPage(Route.Finance) { FinanceScreen { scope.launch { drawer.open() } } } }
+                    composable<Route.Accounts> { MainPage(Route.Accounts) { AccountsScreen() } }
+                    composable<Route.Search> { MainPage(Route.Search) { SearchScreen() } }
+                    composable<Route.Thanks> { MainPage(Route.Thanks) { ThanksScreen() } }
                     composable<Route.Calendar> { CalendarScreen() }
                     composable<Route.Add> { it.toRoute<Route.Add>().let { r -> AddScreen(r.tab, r.toAccount) } }
                     composable<Route.NewOperation> { it.toRoute<Route.NewOperation>().let { r -> NewOperationScreen(if (r.income) OpType.INCOME else OpType.EXPENSE, r.categoryId) } }
@@ -198,7 +190,6 @@ private fun Shell() {
                     composable<Route.Appearance> { AppearanceScreen() }
                     composable<Route.DataTools> { DataScreen() }
                 }
-                if (tab != null) BottomBar(tab, nav)
             }
         }
     }
@@ -208,6 +199,15 @@ private fun kindOf(income: Boolean) = if (income) CategoryKind.INCOME else Categ
 
 private fun androidx.navigation.NavBackStackEntry.isMain() =
     listOf(Route.Finance::class, Route.Accounts::class, Route.Search::class, Route.Thanks::class).any { destination.hasRoute(it) }
+
+/** Главный экран вместе с нижней панелью: она уезжает и появляется только вместе с ним. */
+@Composable
+private fun MainPage(tab: Route, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Ui.colors.background)) {
+        Box(Modifier.weight(1f)) { content() }
+        BottomBar(tab, nav)
+    }
+}
 
 /** Поиск, финансы, большой «+», счета, благодарность. */
 @Composable

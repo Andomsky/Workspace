@@ -106,10 +106,7 @@ fun CalculatorValue(state: Calculator, currency: String, modifier: Modifier = Mo
             state.hasOperation -> money(value ?: 0, currency)
             else -> state.display(style).ifEmpty { "0" } + money(0, currency).drop(1)
         }
-        Text(
-            text, color = if ((value ?: 0) == 0L) Ui.colors.soft else Ui.colors.text, textAlign = align, maxLines = 1,
-            style = Ui.hero.copy(fontSize = if (text.length > 14) 22.sp else 28.sp), modifier = Modifier.fillMaxWidth(),
-        )
+        FitText(text, Ui.hero.copy(fontSize = 28.sp, textAlign = align), Modifier.fillMaxWidth(), color = if ((value ?: 0) == 0L) Ui.colors.soft else Ui.colors.text)
     }
 }
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.exchequer.R
 import app.exchequer.data.Account
 import app.exchequer.data.AccountType
@@ -133,8 +134,8 @@ private fun TotalsPanel(total: Totals) {
 
 @Composable
 fun Figure(title: String, sum: Long, currency: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = Ui.colors.text) {
-    Column(modifier) {
-        Text(title, style = Ui.tiny, color = Ui.colors.soft, maxLines = 1)
+    Column(modifier.padding(end = 8.dp)) {
+        FitText(title, Ui.tiny, color = Ui.colors.soft, min = 8.sp)
         FitText(money(sum, currency), Ui.strong, color = color)
     }
 }

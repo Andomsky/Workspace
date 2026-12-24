@@ -9,6 +9,8 @@ import app.exchequer.data.Keys
 import app.exchequer.data.Prefs
 import app.exchequer.data.Repository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
@@ -16,12 +18,14 @@ import java.time.LocalDate
 /** Раз в день кладёт копию в папку, которую выбрал пользователь, и хранит последние семь. */
 object AutoBackup {
     private const val KEEP = 7
+    private val lock = Mutex()
 
-    suspend fun runIfNeeded(context: Context, repository: Repository, today: LocalDate) {
+    /** Вызовов может быть несколько почти сразу (запуск, вход, будильник), копия нужна одна. */
+    suspend fun runIfNeeded(context: Context, repository: Repository, today: LocalDate) = lock.withLock {
         val tables = repository.snapshot()
         val prefs = Prefs(tables.settings.associate { it.key to it.value })
-        val folder = prefs.backupFolder ?: return
-        if (prefs.lastAutoBackup == today) return
+        val folder = prefs.backupFolder ?: return@withLock
+        if (prefs.lastAutoBackup == today) return@withLock
         val done = withContext(Dispatchers.IO) {
             try {
                 val dir = open(context, folder) ?: return@withContext false

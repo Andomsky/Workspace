@@ -11,13 +11,13 @@ ICONS = {
     "menu": "menu", "calendar": "calendar-days", "search": "search", "finance": "chart-pie", "accounts": "wallet-cards",
     "thanks": "heart", "plus": "plus", "minus": "minus", "back": "arrow-left", "close": "x", "check": "check",
     "trash": "trash-2", "edit": "pencil", "settings": "settings", "right": "chevron-right", "left": "chevron-left",
-    "down": "chevron-down", "up": "chevron-up", "drag": "move-vertical", "backspace": "delete", "reset": "rotate-cw", "repeat": "repeat",
-    "note": "notebook-pen", "pie": "chart-pie", "columns": "chart-column", "pyramid": "triangle", "bell": "bell",
+    "down": "chevron-down", "drag": "move-vertical", "backspace": "delete", "reset": "rotate-cw", "repeat": "repeat",
+    "pie": "chart-pie", "columns": "chart-column", "pyramid": "triangle", 
     "palette": "palette", "backup": "archive-restore", "table": "file-spreadsheet", "share": "share-2", "archive": "archive",
-    "info": "info", "remove": "circle-minus", "filter": "list-filter", "planned": "calendar-clock", "numbers": "hash",
+    "remove": "circle-minus", "filter": "list-filter", "planned": "calendar-clock", "numbers": "hash",
     "widget": "layout-grid", "budget": "piggy-bank", "percent": "percent", "balance": "scale", "repay": "hand-coins",
-    "arrow": "arrow-right", "sun": "sun", "moon": "moon", "phone": "smartphone", "folder": "folder-open", "download": "download",
-    "alert": "triangle-alert", "period": "calendar-range", "wallet": "wallet", "transfer": "arrow-left-right",
+    "arrow": "arrow-right", "folder": "folder-open", "download": "download",
+    "period": "calendar-range", "wallet": "wallet", "transfer": "arrow-left-right",
 }
 
 

@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -49,6 +49,7 @@ import app.exchequer.ui.parts.IconAction
 import app.exchequer.ui.parts.Page
 import app.exchequer.ui.parts.Segments
 import app.exchequer.ui.parts.TextAction
+import app.exchequer.ui.parts.withFont
 
 /** Добавление операции: выбор категории расхода или дохода либо перевод между счетами. */
 @Composable
@@ -187,7 +188,7 @@ fun EditPlanScreen(id: Long) {
 /** Сетка круглых значков категорий. [onSettings]: последним пунктом показать «Настройки». */
 @Composable
 fun CategoryGrid(categories: List<Category>, modifier: Modifier = Modifier, chosen: Long? = null, onSettings: (() -> Unit)? = null, onPick: (Category) -> Unit) {
-    LazyVerticalGrid(GridCells.Adaptive(82.dp), modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 32.dp)) {
+    LazyVerticalGrid(GridCells.Adaptive(82.dp.withFont()), modifier.fillMaxWidth(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 32.dp)) {
         items(categories, key = { it.id }) { category ->
             GridCell(category.name, { onPick(category) }) { Badge(category.icon, category.color, 62.dp, selected = category.id == chosen) }
         }
@@ -206,10 +207,10 @@ fun CategoryGrid(categories: List<Category>, modifier: Modifier = Modifier, chos
 @Composable
 private fun GridCell(name: String, onClick: () -> Unit, icon: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().height(114.dp).clip(CardShape).clickable(onClick = onClick).padding(horizontal = 3.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 114.dp).clip(CardShape).clickable(onClick = onClick).padding(horizontal = 3.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         icon()
-        Text(name, style = Ui.tiny.copy(lineHeight = Ui.tiny.lineHeight), color = Ui.colors.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        Text(name, style = Ui.tiny, color = Ui.colors.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
     }
 }
