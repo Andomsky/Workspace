@@ -1,0 +1,101 @@
+Copyright (c) 2026 Andomsky. Все права защищены. All rights reserved.
+
+Русский текст ниже основной. English translation follows it.
+
+============================================================================
+ЛИЦЕНЗИЯ
+============================================================================
+
+Репозиторий открыт для просмотра, но это не свободное программное обеспечение.
+Код, тексты и другие материалы в нём принадлежат правообладателю
+(GitHub: Andomsky).
+
+1. Что можно делать без разрешения
+
+   - Смотреть репозиторий и делать его форки на GitHub в тех пределах, которые
+     дают всем пользователям Условия использования GitHub.
+   - Использовать материалы в случаях, когда это прямо разрешает закон
+     (например, цитировать).
+
+2. Что нельзя делать без письменного разрешения правообладателя
+
+   - Копировать, изменять, публиковать, распространять или продавать материалы
+     целиком или по частям.
+   - Использовать их в своих программах, играх, сайтах и сервисах,
+     в том числе бесплатных.
+   - Обучать, дообучать, проверять и сравнивать на них модели искусственного
+     интеллекта, включать их в наборы данных, автоматически извлекать
+     и индексировать их содержимое.
+
+3. Оговорка о правах на анализ текстов и данных
+
+   Правообладатель сохраняет за собой права на воспроизведение и извлечение
+   материалов для анализа текстов и данных (text and data mining).
+   Это оговорка по статье 4(3) Директивы (ЕС) 2019/790.
+
+4. Чужие материалы
+
+   На них действуют их собственные лицензии, эта лицензия их не ограничивает:
+   - .claude/skills/grilling и .claude/skills/grill-me: изменённые скиллы
+     из mattpocock/skills, лицензия MIT;
+   - данные модели человека из MakeHuman / MPFB2: CC0 1.0;
+   - сторонние библиотеки: лицензии их авторов;
+   - документы и примеры третьих лиц в папках проектов.
+
+5. Без гарантий
+
+   Материалы предоставляются «как есть», без каких-либо гарантий.
+   Правообладатель не отвечает за убытки от их использования.
+
+6. Как получить разрешение
+
+   Откройте issue в этом репозитории и опишите, что и для чего вам нужно.
+
+============================================================================
+LICENSE (English translation)
+============================================================================
+
+This repository can be viewed, but it is not free or open source software.
+The code, texts and other materials belong to the copyright holder
+(GitHub: Andomsky).
+
+1. What you may do without permission
+
+   - View the repository and fork it on GitHub, within the limits that GitHub's
+     Terms of Service give to every user.
+   - Use the materials where the law itself expressly allows it
+     (for example, quotation).
+
+2. What you may not do without the copyright holder's written permission
+
+   - Copy, modify, publish, distribute or sell the materials, in whole
+     or in part.
+   - Use them in your own programs, games, websites or services,
+     free ones included.
+   - Train, fine-tune, evaluate or benchmark artificial intelligence models
+     on them, include them in datasets, or automatically extract or index
+     their contents.
+
+3. Reservation of rights for text and data mining
+
+   The copyright holder reserves the rights to reproduce and extract
+   the materials for the purposes of text and data mining. This is a reservation
+   under Article 4(3) of Directive (EU) 2019/790.
+
+4. Third-party materials
+
+   Their own licences apply, and this licence does not restrict them:
+   - .claude/skills/grilling and .claude/skills/grill-me: modified skills
+     from mattpocock/skills, MIT;
+   - human model data from MakeHuman / MPFB2: CC0 1.0;
+   - third-party libraries: their authors' licences;
+   - third-party documents and samples in project folders.
+
+5. No warranty
+
+   The materials are provided "as is", without warranty of any kind.
+   The copyright holder is not liable for any damages arising from their use.
+
+6. How to ask for permission
+
+   Open an issue in this repository and describe what you need and why.
