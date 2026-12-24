@@ -2,6 +2,7 @@
 
 use crate::model::Model;
 use crate::shape::Shape;
+use genofond_core::{Person, aging::Aging};
 use glam::{Mat4, Quat, Vec3};
 
 /// Что сейчас делает персонаж.
@@ -13,6 +14,17 @@ pub struct Motion {
     pub head: [f32; 2],
     /// Сутулость: 0 прямая спина, 1 согнутая, 2 скрюченная.
     pub stoop: f32,
+}
+
+/// Своя сутулость человека. Сначала спина чуть сутулится, у глубоких стариков скрючивается.
+pub fn stoop(person: &Person) -> f32 {
+    let a = Aging::of(person);
+    a.sag.min(1.2) * 0.35 + a.bone * 1.25
+}
+
+/// Матрица одной точки: смесь костей, за которыми она движется.
+pub fn blend(model: &Model, bones: &[Mat4], point: usize) -> Mat4 {
+    model.bone[point].iter().zip(model.weight[point]).fold(Mat4::ZERO, |sum, (bone, weight)| sum + bones[*bone as usize] * (weight as f32 / 255.0))
 }
 
 /// Матрицы костей: переводят точку из позы А в текущую позу.
@@ -101,9 +113,8 @@ struct Sides {
 impl Sides {
     fn new(model: &Model, shape: &Shape) -> Sides {
         let at = |name: &str| shape.points[model.joints + 2 * model.bone_index(name)];
-        let shirt = model.part("shirt");
         let (knee, elbow, belly) = (at("calf_l").y, at("lowerarm_l").x, at("spine_02").y);
-        let points = model.triangles[shirt.start as usize..shirt.end as usize].iter().map(|i| shape.points[*i as usize])
+        let points = ["shirt", "skirt"].iter().flat_map(|part| model.part(part)).map(|i| shape.points[model.triangles[i as usize] as usize])
             .filter(|p| p.y > knee && p.y < belly && p.x > 0.0 && p.x < elbow * 0.75).map(|p| (p.y, p.x)).collect();
         Sides { points, arm: 0.36 * shape.head_scale }
     }

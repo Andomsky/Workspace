@@ -8,6 +8,7 @@ use crate::blend::Blend;
 use crate::ruler::Ruler;
 use crate::seam::Seams;
 use crate::tissue::Skin;
+use crate::waist::{Layer, Torso};
 use std::ops::Range;
 
 /// Данные вшиты в программу, отдельный файл рядом не нужен.
@@ -25,7 +26,6 @@ struct Head {
     figure: HashMap<String, Vec<f32>>,
     /// Доля жира в каждом месте у обычных полных: по полу.
     fat: HashMap<String, [f32; 7]>,
-    loose: Vec<(usize, usize, usize)>,
     body: Vec<(f32, Vec<f32>)>,
     hair: Vec<(String, String, usize, usize, usize, usize)>,
     hair_bones: [u8; 2],
@@ -84,12 +84,12 @@ pub struct Model {
     /// Губы, веки, уши и сколько света доходит до точки.
     pub masks: Vec<[u8; 4]>,
     /// Насколько кожа закрыта одеждой и бельём: 0 открыта, 255 далеко от края ткани.
-    pub cover: Vec<[u8; 2]>,
+    pub cover: Vec<[u8; 3]>,
     /// Сколько точка принадлежит каждому месту, где лежит жир, см. `genofond_core::fat`.
     pub fat_places: Vec<[u8; 7]>,
     pub fat_volume: HashMap<String, [f32; 7]>,
-    /// Что сползает под большой живот: первая точка части, первая точка её второго положения, сколько их.
-    pub loose: Vec<(usize, usize, usize)>,
+    /// Туловище: живот, поясница и всё, что на них надето.
+    pub torso: Torso,
     pub triangles: Vec<u16>,
     pub parts: Vec<(String, Range<u32>)>,
     /// Формы целиком: пол и возраст, тип внешности, полнота, мускулы.
@@ -238,7 +238,11 @@ impl Model {
         let skin = &triangles[*start..start + corners];
         let (bone, weight, masks) = (r.quads("bone"), r.quads("weight"), r.quads("masks"));
         let head_bone = r.head.bones.iter().position(|b| b.0 == "head").expect("в скелете нет головы");
+        let fat_places: Vec<[u8; 7]> = r.bytes("fat_places").chunks_exact(7).map(|c| c.try_into().unwrap()).collect();
+        let corners = |name: &str| { let (_, start, count) = r.head.parts.iter().find(|p| p.0 == name).unwrap_or_else(|| panic!("в модели нет части {name}")); &triangles[*start..start + count] };
+        let layers = [(Layer::Skin, skin), (Layer::Tunic, corners("shirt")), (Layer::Skirt, corners("skirt")), (Layer::Linen, corners("shorts")), (Layer::Linen, corners("top"))];
         Model {
+            torso: Torso::new(&rest, |i| fat_places[i][4], &layers),
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler: Ruler::new(&rest, skin, &masks, &sliders),
             skin: Skin::new(&rest, skin),
@@ -257,10 +261,9 @@ impl Model {
             offset: r.u16s("offset").iter().map(|v| *v as f32 / 1000.0).collect(),
             edge: r.u16s("edge").iter().map(|v| *v as f32 / 100.0).collect(),
             masks,
-            fat_places: r.bytes("fat_places").chunks_exact(7).map(|c| c.try_into().unwrap()).collect(),
+            fat_places,
             fat_volume: r.head.fat.clone(),
-            loose: r.head.loose.clone(),
-            cover: r.bytes("cover").chunks_exact(2).map(|c| [c[0], c[1]]).collect(),
+            cover: r.bytes("cover").chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
             triangles,
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
             shapes,

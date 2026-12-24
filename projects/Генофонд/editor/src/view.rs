@@ -60,6 +60,11 @@ impl View {
         self.now.renderer.model()
     }
 
+    /// Обхват поясницы там, где носят ремень, в сантиметрах.
+    pub fn waist_cm(&self) -> f32 {
+        self.now.renderer.shape().girth_cm
+    }
+
     pub fn weight_kg(&self) -> f32 {
         self.now.renderer.shape().weight_kg
     }

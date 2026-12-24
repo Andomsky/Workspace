@@ -1,0 +1,677 @@
+//! Поясница: живот, ремень и то, что над ним свисает.
+//!
+//! Ремень это ровная петля на верху таза. Живот его не тянет и не сдвигает, петля только становится
+//! длиннее вслед за шириной поясницы. Сам живот это тяжёлый мягкий мешок (см. `sack`): он закреплён
+//! под рёбрами и у ремня и свисает поверх ремня. Объём у него тот же, что и был: ремень
+//! выдавливает жир вверх, а тяжесть тянет вниз. Если поясница шире самого длинного ремня, человек не
+//! подпоясан: живот лежит в штанах до паха, а туника висит с него прямо.
+
+use crate::model::Model;
+use crate::pose;
+use crate::sack::{POINTS, Sacks};
+use genofond_core::{Person, Sex, fat};
+use glam::{Mat4, Vec2, Vec3};
+
+/// Высота середины ремня на нейтральном теле и половина его ширины, в десятках сантиметров.
+pub const BELT: f32 = 1.42;
+pub const HALF: f32 = 0.18;
+/// Выше живота рёбра, ниже паха складки не бывает. Низ туники.
+const RIBS: f32 = 3.70;
+const GROIN: f32 = 0.0;
+const HEM: f32 = -1.36;
+/// Ось туловища: x = 0, z = AXIS. Вокруг неё меряем, насколько тело раздалось.
+const AXIS: f32 = 0.30;
+/// Самый длинный ремень, в сантиметрах. Длиннее не найти, и человек ходит без него.
+pub const LONGEST: f32 = 130.0;
+/// Какую часть живота ремень вдавливает внутрь. Остальное раздвигает поясницу вперёд.
+const SQUEEZE: f32 = 0.35;
+/// Насколько живот растекается в стороны, в шагах сглаживания.
+const SPREAD: usize = 14;
+/// Направления от живота (0) через бок до спины, через 10 градусов.
+const BINS: usize = 19;
+/// Высоты сетки нейтрального тела: от LOW через каждые STEP.
+const ROWS: usize = 34;
+const LOW: f32 = -2.0;
+const STEP: f32 = 0.2;
+/// Из скольких звеньев сделан ремень.
+const LINKS: usize = 36;
+
+type Ring = [f32; BINS];
+/// Число на каждое направление и высоту.
+type Wrap = [[f32; ROWS]; BINS];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    Skin,
+    /// Верх туники. Он заходит под подол.
+    Tunic,
+    Skirt,
+    Linen,
+}
+
+impl Layer {
+    fn tunic(self) -> bool {
+        matches!(self, Layer::Tunic | Layer::Skirt)
+    }
+}
+
+/// Точка туловища: в какую сторону от оси она смотрит и как далеко лежит у нейтрального человека.
+struct Spot {
+    index: usize,
+    layer: Layer,
+    sin: f32,
+    cos: f32,
+    bin: f32,
+    radius: f32,
+    y: f32,
+    /// 1 на туловище, 0 на руках.
+    share: f32,
+}
+
+pub struct Torso {
+    spots: Vec<Spot>,
+    /// Радиус нейтрального тела по направлениям и высотам.
+    neutral: Wrap,
+    /// Какие точки кожи лежат около каждого направления и высоты и с каким весом.
+    near: Vec<Vec<(u32, f32)>>,
+    sacks: Sacks,
+}
+
+/// Размеры человека, от которых зависит, как ляжет живот и ткань.
+struct Build {
+    /// Во сколько раз он мельче взрослого.
+    size: f32,
+    /// 0 у стройных: выкройка подходит как есть. 1 у полных.
+    stout: f32,
+    belted: bool,
+    /// Обхват в каждом направлении: по ремню, прибавка поясницы и бёдер против нейтрального тела.
+    hoop: Ring,
+    loin: Ring,
+    thigh: Ring,
+    /// Насколько в каждом направлении тело это уже живот.
+    full: Ring,
+    /// Складка под животом и верх живота на нейтральном теле.
+    fold: f32,
+    ribs: f32,
+    /// На сколько поднят пояс и на какой высоте край подола.
+    rise: f32,
+    hem: f32,
+}
+
+/// Что получилось с поясницей этого человека.
+pub struct Waist {
+    /// На сколько живот выдаётся вперёд против обычного человека, в десятках сантиметров.
+    pub belly: f32,
+    /// Обхват поясницы там, где носят ремень.
+    pub girth_cm: f32,
+    pub belted: bool,
+}
+
+/// Готовый ремень: точки, нормали и место вдоль и поперёк ремня, чтобы рисунок не тянулся.
+pub struct Strap {
+    pub points: Vec<Vec3>,
+    pub normals: Vec<Vec3>,
+    pub along: Vec<Vec3>,
+}
+
+fn ramp(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn at(ring: &Ring, bin: f32) -> f32 {
+    let k = (bin as usize).min(BINS - 2);
+    ring[k] + (ring[k + 1] - ring[k]) * (bin - k as f32)
+}
+
+/// Значение между направлениями и высотами.
+fn on(wrap: &Wrap, bin: f32, y: f32) -> f32 {
+    let row = ((y - LOW) / STEP).clamp(0.0, ROWS as f32 - 1.001);
+    let r = row as usize;
+    let level = |k: usize| wrap[k][r] + (wrap[k][r + 1] - wrap[k][r]) * row.fract();
+    let k = (bin as usize).min(BINS - 2);
+    level(k) + (level(k + 1) - level(k)) * (bin - k as f32)
+}
+
+fn smooth(ring: Ring) -> Ring {
+    std::array::from_fn(|k| (ring[k.saturating_sub(1)] + 2.0 * ring[k] + ring[(k + 1).min(BINS - 1)]) / 4.0)
+}
+
+/// Во сколько раз ребёнок такого возраста мельче взрослого: ремень, складки и припуски ткани тоже.
+pub fn size(age: f32) -> f32 {
+    0.45 + 0.55 * (age / 16.0).min(1.0)
+}
+
+/// Объём клина между осью и ломаной (x это расстояние от оси), на единицу угла.
+fn wedge(path: &[Vec2]) -> f32 {
+    path.windows(2).map(|w| (w[0].x * w[0].x + w[0].x * w[1].x + w[1].x * w[1].x) / 6.0 * (w[1].y - w[0].y)).sum()
+}
+
+impl Torso {
+    /// `arms`: насколько каждая точка принадлежит рукам и голеням, 0..255.
+    pub fn new(rest: &[Vec3], arms: impl Fn(usize) -> u8, layers: &[(Layer, &[u16])]) -> Torso {
+        let mut spots = vec![];
+        for (layer, corners) in layers {
+            let mut ids: Vec<usize> = corners.iter().map(|i| *i as usize).filter(|&i| (LOW..4.5).contains(&rest[i].y) && arms(i) < 250).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            spots.extend(ids.into_iter().map(|index| {
+                let p = rest[index];
+                let radius = p.x.hypot(p.z - AXIS).max(1e-3);
+                let (sin, cos) = (p.x / radius, (p.z - AXIS) / radius);
+                let bin = p.x.abs().atan2(p.z - AXIS).to_degrees() / 10.0;
+                Spot { index, layer: *layer, sin, cos, bin, radius, y: p.y, share: 1.0 - arms(index) as f32 / 255.0 }
+            }));
+        }
+        let skin = || spots.iter().enumerate().filter(|(_, s)| s.layer == Layer::Skin && s.share > 0.9);
+        // Окошко вокруг направления и высоты расширяем, пока в него не попадёт кожа.
+        let search = |k: usize, r: usize| (1..12).map(move |wide| {
+            let (bin, y, wide) = (k as f32, LOW + STEP * r as f32, wide as f32);
+            move |s: &Spot| ((1.0 - (s.bin - bin).abs() / (1.2 * wide)).max(0.0)) * ((1.0 - (s.y - y).abs() / (0.25 * wide)).max(0.0))
+        });
+        // Снаружи тело лежит дальше всего от оси, поэтому радиус берём у самых дальних точек.
+        let neutral = std::array::from_fn(|k| std::array::from_fn(|r| {
+            search(k, r).find_map(|weight| {
+                let far = skin().filter(|(_, s)| weight(s) > 0.25).map(|(_, s)| s.radius).fold(0.0, f32::max);
+                (far > 0.0).then_some(far)
+            }).unwrap_or(1.0)
+        }));
+        let near = (0..BINS * ROWS).map(|cell| {
+            search(cell / ROWS, cell % ROWS).find_map(|weight| {
+                let found: Vec<(u32, f32)> = skin().map(|(i, s)| (i as u32, weight(s))).filter(|f| f.1 > 0.0).collect();
+                let sum: f32 = found.iter().map(|f| f.1).sum();
+                (sum > 0.0).then(|| found.into_iter().map(|(i, w)| (i, w / sum)).collect())
+            }).unwrap_or_default()
+        }).collect();
+        Torso { spots, neutral, near, sacks: Sacks::new() }
+    }
+
+    /// Среднее по коже около каждого направления и высоты.
+    fn wrap(&self, value: impl Fn(&Spot) -> f32) -> Wrap {
+        let values: Vec<f32> = self.spots.iter().map(value).collect();
+        std::array::from_fn(|k| std::array::from_fn(|r| self.near[k * ROWS + r].iter().map(|(i, w)| values[*i as usize] * w).sum()))
+    }
+
+    /// На сколько тело раздалось против нейтрального. Меряем в долях: ребёнок меньше весь целиком.
+    fn wider(&self, points: &[Vec3]) -> Wrap {
+        let share = self.wrap(|s| (points[s.index].x * s.sin + (points[s.index].z - AXIS) * s.cos + 0.5) / (s.radius + 0.5) - 1.0);
+        std::array::from_fn(|k| std::array::from_fn(|r| (self.neutral[k][r] + 0.5) * share[k][r]))
+    }
+
+    /// Собирает живот и поясницу. `scale`: во сколько раз потом вырастет тело.
+    pub fn settle(&self, p: &Person, points: &mut [Vec3], scale: f32) -> Waist {
+        let size = size(p.age);
+        let wider = self.wider(points);
+        let higher = self.wrap(|s| points[s.index].y - s.y);
+        let ring = |wrap: &Wrap, y: f32| -> Ring { std::array::from_fn(|k| on(wrap, k as f32, y)) };
+        let back = |level: f32| (9..BINS).map(|k| on(&higher, k as f32, level)).sum::<f32>() / (BINS - 9) as f32;
+        // 1 на животе, 0 на боках и спине.
+        let front: Ring = std::array::from_fn(|k| 1.0 - ramp(4.0, 10.0, k as f32));
+
+        // Поясница раздаётся во все стороны, а спереди ремень вдавливает живот.
+        let here = ring(&wider, BELT);
+        let side = (here[8] + here[9] + here[10]) / 3.0;
+        let loin = smooth(std::array::from_fn(|k| if here[k] > 0.0 { (here[k] * (1.0 - SQUEEZE * front[k])).max(here[k].min(side)) } else { here[k] }));
+        let hoop: Ring = std::array::from_fn(|k| self.neutral_at(k, BELT) + loin[k]);
+        let outline: Vec<Vec2> = (0..2 * BINS).map(|k| {
+            let (bin, sign) = if k < BINS { (k, 1.0) } else { (2 * BINS - 1 - k, -1.0) };
+            let angle = (bin as f32 * 10.0).to_radians();
+            Vec2::new(angle.sin() * sign, angle.cos()) * hoop[bin]
+        }).collect();
+        let girth_cm = perimeter(&hull(outline)) * scale * 10.0;
+        let belted = girth_cm <= LONGEST;
+
+        // Снизу живот держится за складку: у верхнего края ремня или, без ремня, в паху.
+        let thigh = ring(&wider, -0.9);
+        let (fold, lift) = if belted { (BELT + HALF, back(BELT)) } else { (GROIN, back(GROIN)) };
+        let below: Ring = if belted { loin } else { let groin = ring(&wider, GROIN); smooth(std::array::from_fn(|k| groin[k].min(thigh[k].max(0.0) + 0.25))) };
+        let edge: Ring = std::array::from_fn(|k| self.neutral_at(k, if belted { BELT } else { GROIN }) + below[k] + if belted { 0.07 * size } else { 0.0 });
+
+        // Объём живота в каждом направлении: что было над складкой и что выдавлено из-под ремня.
+        // Большой живот висит уже не на рёбрах, а на всей груди и тянет кожу оттуда.
+        let ribs = RIBS + ramp(0.5, 1.7, on(&wider, 0.0, 2.2)) * if p.sex == Sex::Male { 0.45 } else { 0.12 };
+        let (low, high) = (((fold - LOW) / STEP).ceil() as usize, ((ribs - LOW) / STEP) as usize);
+        let ends: [(Vec2, Vec2); BINS] = std::array::from_fn(|k| (
+            Vec2::new(edge[k], fold + lift),
+            Vec2::new(self.neutral_at(k, ribs) + on(&wider, k as f32, ribs), ribs + on(&higher, k as f32, ribs)),
+        ));
+        let top: Ring = ends.map(|e| e.1.x);
+        let mut volume: Ring = std::array::from_fn(|k| {
+            let (start, end) = ends[k];
+            let mut path = vec![start];
+            path.extend((low..=high).map(|r| Vec2::new(self.neutral[k][r] + wider[k][r], LOW + STEP * r as f32 + higher[k][r])));
+            path.push(end);
+            let pressed: f32 = (0..low).filter(|r| LOW + STEP * *r as f32 > GROIN).map(|r| {
+                let (was, now) = (self.neutral[k][r] + wider[k][r], self.neutral[k][r] + below[k] + 0.08);
+                (was * was - now * now).max(0.0) / 2.0 * STEP
+            }).sum();
+            (wedge(&path) - wedge(&[start, end]) + 0.5 * pressed).max(0.0) * (1.0 - ramp(10.0, 14.0, k as f32))
+        });
+        // Содержимое мягкое и растекается: соседние места живота делят давление между собой.
+        for _ in 0..SPREAD {
+            volume = smooth(volume);
+        }
+        let firm = fat::firmness(p);
+        // Ниже подола живот не достаёт: до середины бедра ему не дают опуститься сами ноги.
+        let hem = HEM + back(HEM);
+        let sacks: Vec<Sack> = (0..BINS).map(|k| Sack::new(&self.sacks, ends[k].0, ends[k].1, volume[k], firm, hem + 0.45)).collect();
+        // Живот и бока это одна кривая, на спине остаётся обычная форма. У стройных живота нет вовсе.
+        let fat = ramp(0.03, 0.10, sacks[..7].iter().map(|s| s.area).fold(0.0, f32::max));
+        let full: Ring = std::array::from_fn(|k| fat * (1.0 - ramp(8.0, 13.0, k as f32)));
+
+        // Без ремня верх штанов лежит на животе ровно, на своей высоте, а низ живота внутри них.
+        let level = BELT + HALF + back(BELT);
+        let own = (BELT + HALF - fold) / (ribs - fold);
+        let brim: Ring = std::array::from_fn(|k| sacks[k].crossing(level));
+        for s in self.spots.iter().filter(|s| s.y > fold && s.y < ribs) {
+            let mut q = points[s.index];
+            let up = (s.y - fold) / (ribs - fold);
+            let (area, now) = (along(&sacks, s.bin, |s| s.area), at(&brim, s.bin));
+            // Внизу кожа тянется сильнее, поэтому пупок остаётся спереди.
+            let stretch = |up: f32| up.powf(stretching(area));
+            let place = if belted || s.layer.tunic() {
+                stretch(up)
+            } else if up < own {
+                now * (up / own).powf(0.85)
+            } else {
+                now + (1.0 - now) * (up - own) / (1.0 - own)
+            };
+            if !belted && !s.layer.tunic() {
+                let near = 1.0 - ramp(0.0, 0.8, (s.y - BELT - HALF).abs());
+                q.y += (s.y + level - BELT - HALF - q.y) * near * s.share;
+            }
+            // Изгиб талии остаётся там, где он есть. Рельеф мышц под жиром не виден, а пупок виден.
+            let chord = |bin: f32| { let (a, b) = (at(&edge, bin), at(&top, bin)); a + (b - a) * up };
+            let dent = (self.neutral(s.bin, s.y) + on(&wider, s.bin, s.y) - chord(s.bin)).min(0.0);
+            let navel = s.sin.abs() * s.radius < 0.22 && (1.75..2.30).contains(&s.y);
+            let relief = size * (s.radius - self.neutral(s.bin, s.y)).clamp(-0.15, 0.30) * if navel { 1.0 } else { 1.0 - 0.8 * ramp(0.04, 0.16, area) };
+            let goal = along(&sacks, s.bin, |s| s.at(place));
+            let r = goal.x + dent + relief;
+            let goal = Vec3::new(s.sin * r, goal.y, AXIS + s.cos * r);
+            points[s.index] = q.lerp(goal, at(&full, s.bin) * s.share * (1.0 - ramp(0.85, 1.0, up)));
+        }
+        let build = Build { size, stout: ramp(50.0, 75.0, p.weight), belted, hoop, loin, thigh, full, fold, ribs, rise: back(BELT), hem };
+        if belted {
+            self.tighten(points, &build);
+        } else {
+            self.flatten(points, &below, size);
+        }
+        self.drape(points, &sacks, &build);
+        let belly = sacks[..4].iter().map(|s| s.apex().0.x).fold(0.0, f32::max) - self.neutral(0.0, 2.2);
+        Waist { belly: belly.max(0.0), belted, girth_cm }
+    }
+
+    fn neutral(&self, bin: f32, y: f32) -> f32 {
+        on(&self.neutral, bin, y)
+    }
+
+    fn neutral_at(&self, k: usize, y: f32) -> f32 {
+        on(&self.neutral, k as f32, y)
+    }
+
+    /// Затягивает ремень: под ним ткань и тело лежат ровной полосой, выше и ниже выпирают.
+    fn tighten(&self, points: &mut [Vec3], b: &Build) {
+        for s in self.spots.iter().filter(|s| s.y > -1.2 && s.y < BELT + HALF + 1.5) {
+            let q = points[s.index];
+            let out = q.x * s.sin + (q.z - AXIS) * s.cos;
+            let hoop = at(&b.hoop, s.bin);
+            let away = (s.y - BELT).abs() - HALF;
+            let level = BELT + (s.y - BELT) * b.size + b.rise;
+            let (r, y) = if away <= 0.0 {
+                (if s.layer.tunic() { hoop } else { out.min(hoop - 0.03 * b.size) }, level)
+            } else if s.y > BELT {
+                let sack = at(&b.full, s.bin);
+                (out.min(hoop + (1.4 + 8.0 * sack) * away * b.size), q.y + (level - q.y) * (1.0 - ramp(0.0, 1.5, away)) * (1.0 - sack))
+            } else {
+                (out.min(self.trousers(s, b, out, away)), q.y + (level - q.y) * (1.0 - ramp(0.0, 1.4, away)))
+            };
+            points[s.index] = Vec3::new(q.x + s.sin * (r - out) * s.share, q.y + (y - q.y) * s.share, q.z + s.cos * (r - out) * s.share);
+        }
+    }
+
+    /// Низ живота под ремнём прижат штанами: у ремня он не шире поясницы, а к паху сходит на бёдра.
+    fn trousers(&self, s: &Spot, b: &Build, out: f32, away: f32) -> f32 {
+        let loose = b.size * (s.radius - self.neutral(s.bin, s.y)).clamp(0.0, 0.5);
+        let (loin, thigh) = (at(&b.loin, s.bin), at(&b.thigh, s.bin).max(0.0));
+        let grown = loin + (thigh - loin).min(0.0) * ramp(0.0, 1.5, away);
+        let flat = self.neutral(s.bin, s.y) + loose + grown + 0.02 * b.size;
+        let front = b.stout * (1.0 - ramp(6.0, 9.0, s.bin)) * (1.0 - ramp(1.4, 2.4, away));
+        (at(&b.hoop, s.bin) + 0.9 * away * b.size + loose).min(out + (flat - out).min(0.0) * front)
+    }
+
+    /// Под складкой в паху тело не толще бёдер: весь живот уже лежит в мешке над ней.
+    fn flatten(&self, points: &mut [Vec3], below: &Ring, size: f32) {
+        for s in self.spots.iter().filter(|s| s.y > -1.2 && s.y <= GROIN) {
+            let q = points[s.index];
+            let out = q.x * s.sin + (q.z - AXIS) * s.cos;
+            let loose = size * (s.radius - self.neutral(s.bin, s.y)).clamp(0.0, 0.5);
+            let flat = self.neutral(s.bin, s.y) + loose + at(below, s.bin);
+            let change = (flat - out).min(0.0) * (1.0 - ramp(6.0, 9.0, s.bin)) * (1.0 - ramp(0.4, 1.2, -s.y)) * s.share;
+            points[s.index] += Vec3::new(s.sin, 0.0, s.cos) * change;
+        }
+    }
+
+    /// Туника падает отвесно с самого широкого места: под живот и под ягодицы ткань не затекает.
+    /// Без ремня она висит так от самого живота, с ремнём от ремня. Край подола ровный.
+    fn drape(&self, points: &mut [Vec3], sacks: &[Sack], b: &Build) {
+        let wider = self.wider(points);
+        // Самое широкое место от ремня до этой высоты: у этого тела и у нейтрального.
+        let widest = |value: &dyn Fn(usize, usize) -> f32| -> Wrap {
+            let mut out = [[0.0; ROWS]; BINS];
+            let mut far = [0.0f32; BINS];
+            for r in (0..ROWS).rev().filter(|r| LOW + STEP * (*r as f32) < BELT - HALF + STEP) {
+                far = std::array::from_fn(|k| far[k].max(value(k, r)));
+                let even = smooth(smooth(far));
+                (0..BINS).for_each(|k| out[k][r] = even[k]);
+            }
+            out
+        };
+        let (body, still) = (widest(&|k, r| self.neutral[k][r] + wider[k][r]), widest(&|k, r| self.neutral[k][r]));
+        for s in self.spots.iter().filter(|s| s.layer.tunic()) {
+            let q = points[s.index];
+            let out = q.x * s.sin + (q.z - AXIS) * s.cos;
+            let mut goal = Vec2::new(out, q.y);
+            if s.layer == Layer::Skirt && s.y < BELT - HALF {
+                let waist = BELT - HALF * b.size + b.rise;
+                let even = waist + (b.hem - waist) * (BELT - HALF - s.y) / (BELT - HALF - HEM);
+                // Где ткань ещё лежит на животе, высоту задаёт он.
+                goal.y += (even - goal.y) * if b.belted { 1.0 } else { 1.0 - at(&b.full, s.bin) };
+            }
+            if s.y < BELT - HALF {
+                // Припуск выкройки тот же, что у нейтральной туники, а на маленьком теле меньше.
+                let (body, still) = (on(&body, s.bin, s.y), on(&still, s.bin, s.y));
+                goal.x += (body + (s.radius - still) * b.size - goal.x).max(0.0) * b.stout;
+            }
+            if !b.belted {
+                // Доля пути от самого выпуклого места до подола: сколько ткани ниже него.
+                let (apex, up) = (along(sacks, s.bin, |s| s.apex().0), along(sacks, s.bin, |s| s.apex().1));
+                let from = b.fold + up.powf(1.0 / stretching(along(sacks, s.bin, |s| s.area))) * (b.ribs - b.fold);
+                if s.y < from {
+                    let down = (from - s.y) / (from - HEM);
+                    let fall = Vec2::new((apex.x + 0.03) * (1.0 - 0.05 * down), apex.y + (b.hem - apex.y) * down);
+                    let part = at(&b.full, s.bin);
+                    goal = Vec2::new(goal.x + (fall.x.max(goal.x) - goal.x) * part, goal.y + (fall.y - goal.y) * part);
+                }
+            }
+            // То, что ушло под подол, прижато к телу: сквозь подол оно не видно.
+            let under = b.size * match (s.layer, b.belted) {
+                (Layer::Tunic, true) => 0.08 * (1.0 - ramp(BELT - HALF, BELT + 0.1, s.y)),
+                (Layer::Tunic, false) => 0.05 * (1.0 - ramp(0.8, BELT, s.y)),
+                _ => 0.0,
+            };
+            let away = goal.x - under - out;
+            points[s.index] = Vec3::new(q.x + s.sin * away * s.share, q.y + (goal.y - q.y) * s.share, q.z + s.cos * away * s.share);
+        }
+    }
+
+    /// Ткань ниже пояса висит отвесно и в позе: таз наклонён, ноги расставлены, а подол тянет только
+    /// его вес. Сквозь бёдра он не проходит. Сдвигаем точки так, чтобы кости поставили их куда надо.
+    /// `scale` здесь и у ремня: рост тела и размер человека вместе.
+    pub fn hang(&self, model: &Model, bones: &[Mat4], points: &mut [Vec3], scale: f32, belted: bool) {
+        let pelvis = bones[model.bone_index("pelvis")];
+        let band = || self.spots.iter().filter(|s| s.layer.tunic() && s.share > 0.9 && (s.y - BELT).abs() < HALF);
+        let level = band().map(|s| points[s.index].y - (s.y - BELT) * scale).sum::<f32>() / band().count().max(1) as f32;
+        for s in self.spots.iter().filter(|s| s.layer == Layer::Skirt || !belted && s.layer == Layer::Tunic && s.y < BELT + HALF) {
+            let p = points[s.index];
+            // Откуда висит: спереди и с боков от пояса, сзади от ягодиц.
+            let from = level - (HALF + 0.55 * ramp(9.0, 13.0, s.bin)) * scale;
+            let from = Vec3::new(p.x, p.y.max(from), p.z);
+            let shift = pelvis.transform_point3(from) - from;
+            // Край подола ровный: наклон таза ткань поглощает, пока падает.
+            let down = ramp(BELT - HALF, HEM, s.y);
+            let hung = p + Vec3::new(shift.x, shift.y * (1.0 - down), shift.z);
+            let own = pose::blend(model, bones, s.index);
+            let legs = own.transform_point3(p);
+            let out = Vec3::new(s.sin, 0.0, s.cos);
+            let goal = hung + out * (legs - hung).dot(out).max(0.0) * ramp(5.0, 8.0, s.bin);
+            points[s.index] = own.inverse().transform_point3(goal);
+        }
+    }
+
+    /// Ремень поверх готовой туники: натянутая петля вокруг неё, ровная и одной ширины.
+    pub fn strap(&self, points: &[Vec3], scale: f32) -> Strap {
+        let band: Vec<&Spot> = self.spots.iter().filter(|s| s.layer.tunic() && s.share > 0.9 && (s.y - BELT).abs() < HALF + 0.08).collect();
+        let level = band.iter().map(|s| points[s.index].y - (s.y - BELT) * scale).sum::<f32>() / band.len() as f32;
+        let line = hull(band.iter().map(|s| Vec2::new(points[s.index].x, points[s.index].z)).collect());
+        let length = perimeter(&line);
+        // Обходим петлю от позвоночника: тогда пряжка приходится ровно на середину живота.
+        let n = line.len();
+        let back = (0..n).filter(|&k| line[k].x * line[(k + 1) % n].x <= 0.0).min_by(|a, b| line[*a].y.total_cmp(&line[*b].y)).unwrap_or(0);
+        let (a, b) = (line[back], line[(back + 1) % n]);
+        let first = a.lerp(b, if (a.x - b.x).abs() > 1e-5 { a.x / (a.x - b.x) } else { 0.5 });
+        let path: Vec<Vec2> = std::iter::once(first).chain((1..=n).map(|k| line[(back + k) % n])).chain([first]).collect();
+        let walk = |mut distance: f32| {
+            for w in path.windows(2) {
+                let d = w[0].distance(w[1]);
+                if distance <= d {
+                    return w[0].lerp(w[1], distance / d.max(1e-6));
+                }
+                distance -= d;
+            }
+            first
+        };
+        let stations: Vec<Vec2> = (0..=LINKS).map(|k| walk(length * k as f32 / LINKS as f32)).collect();
+        let (gap, thick, half) = (0.015 * scale, 0.035 * scale, HALF * scale);
+        let mut strap = Strap { points: vec![], normals: vec![], along: vec![] };
+        for k in 0..=LINKS {
+            let (before, after) = (stations[if k == 0 { LINKS - 1 } else { k - 1 }], stations[if k == LINKS { 1 } else { k + 1 }]);
+            let along = (after - before).normalize_or(Vec2::X);
+            let mut out = Vec2::new(along.y, -along.x);
+            if out.dot(stations[k] - Vec2::new(0.0, AXIS * scale)) < 0.0 {
+                out = -out;
+            }
+            let u = length * (k as f32 / LINKS as f32 - 0.5);
+            let mut add = |far: f32, v: f32, normal: Vec3| {
+                let at = stations[k] + out * far;
+                strap.points.push(Vec3::new(at.x, level + v, at.y));
+                strap.normals.push(normal);
+                strap.along.push(Vec3::new(u, v, 0.0) / scale);
+            };
+            let face = Vec3::new(out.x, 0.0, out.y);
+            add(gap + thick, half, face);
+            add(gap + thick, -half, face);
+            for side in [1.0, -1.0] {                                          // верхний и нижний торцы
+                add(gap + thick, half * side, Vec3::Y * side);
+                add(-gap, half * side, Vec3::Y * side);
+            }
+        }
+        strap
+    }
+}
+
+/// Треугольники ремня: лицо и два торца между соседними звеньями.
+pub fn strap_triangles() -> Vec<u16> {
+    (0..LINKS as u16).flat_map(|k| [0u16, 2, 4].into_iter().flat_map(move |face| {
+        let (a, b) = (k * 6 + face, (k + 1) * 6 + face);
+        [a, a + 1, b + 1, a, b + 1, b]
+    })).collect()
+}
+
+/// Внизу большого живота кожа растянута сильнее: доля высоты возводится в эту степень.
+fn stretching(area: f32) -> f32 {
+    1.0 - 0.45 * ramp(0.05, 0.25, area)
+}
+
+/// Живот в одном направлении: точки кожи от складки до рёбер. x это расстояние от оси.
+struct Sack {
+    skin: [Vec2; POINTS],
+    /// Площадь живота в долях квадрата его высоты.
+    area: f32,
+}
+
+impl Sack {
+    /// Живот такого объёма между складкой и рёбрами. Ниже `floor` он не опускается.
+    fn new(shapes: &Sacks, fold: Vec2, ribs: Vec2, volume: f32, firm: f32, floor: f32) -> Sack {
+        let hanging = Self::filled(shapes, fold, ribs, volume, firm);
+        if hanging.lowest() >= floor {
+            return hanging;
+        }
+        let (mut low, mut high) = (firm, 1.6);
+        for _ in 0..7 {
+            let middle = 0.5 * (low + high);
+            if Self::filled(shapes, fold, ribs, volume, middle).lowest() < floor { low = middle } else { high = middle }
+        }
+        Self::filled(shapes, fold, ribs, volume, high)
+    }
+
+    /// Наполняет кожу такой тугости до нужного объёма.
+    fn filled(shapes: &Sacks, fold: Vec2, ribs: Vec2, volume: f32, firm: f32) -> Sack {
+        let height = (ribs.y - fold.y).max(0.5);
+        let build = |area: f32| {
+            // Чем больше живот, тем он тяжелее, а кожа та же: крупный оттянут вниз и у молодого.
+            let firm = (firm - 0.42 * (area * height * height - 0.5).max(0.0)).max(-0.8);
+            shapes.at(area, firm).map(|q| Vec2::new(fold.x + (ribs.x - fold.x) * q.y.clamp(0.0, 1.0) + height * q.x.max(-0.01), fold.y + height * q.y))
+        };
+        let flat = wedge(&[fold, ribs]);
+        // Чем дальше от оси, тем шире клин, поэтому нужную площадь ищем делением пополам.
+        let (mut low, mut high) = (0.0, 0.95);
+        for _ in 0..9 {
+            let middle = 0.5 * (low + high);
+            if wedge(&build(middle)) - flat < volume { low = middle } else { high = middle }
+        }
+        Sack { skin: build(low), area: low }
+    }
+
+    fn lowest(&self) -> f32 {
+        self.skin.iter().map(|q| q.y).fold(f32::MAX, f32::min)
+    }
+
+    fn at(&self, up: f32) -> Vec2 {
+        let x = up.clamp(0.0, 0.9999) * (POINTS - 1) as f32;
+        self.skin[x as usize].lerp(self.skin[x as usize + 1], x.fract())
+    }
+
+    /// Самое выпуклое место и его доля от складки до рёбер.
+    fn apex(&self) -> (Vec2, f32) {
+        let k = (0..POINTS).max_by(|a, b| self.skin[*a].x.total_cmp(&self.skin[*b].x)).expect("точки есть");
+        (self.skin[k], k as f32 / (POINTS - 1) as f32)
+    }
+
+    /// Где кожа, если идти от рёбер вниз, опускается до этой высоты.
+    fn crossing(&self, y: f32) -> f32 {
+        let k = (0..POINTS - 1).rev().find(|k| self.skin[*k].y <= y).unwrap_or(0);
+        let (a, b) = (self.skin[k].y, self.skin[k + 1].y);
+        (k as f32 + ((y - a) / (b - a).max(1e-4)).clamp(0.0, 1.0)) / (POINTS - 1) as f32
+    }
+}
+
+/// Что-то о животе между двумя соседними направлениями.
+fn along<T: std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(sacks: &[Sack], bin: f32, what: impl Fn(&Sack) -> T) -> T {
+    let k = (bin as usize).min(BINS - 2);
+    let share = bin - k as f32;
+    what(&sacks[k]) * (1.0 - share) + what(&sacks[k + 1]) * share
+}
+
+/// Выпуклая оболочка: по ней ложится всё натянутое.
+fn hull(mut points: Vec<Vec2>) -> Vec<Vec2> {
+    points.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).expect("точки конечные"));
+    points.dedup();
+    let half = |points: &mut dyn Iterator<Item = &Vec2>| {
+        let mut out: Vec<Vec2> = vec![];
+        for p in points {
+            while out.len() > 1 && (out[out.len() - 1] - out[out.len() - 2]).perp_dot(*p - out[out.len() - 1]) <= 0.0 {
+                out.pop();
+            }
+            out.push(*p);
+        }
+        out.pop();
+        out
+    };
+    let mut out = half(&mut points.iter());
+    out.extend(half(&mut points.iter().rev()));
+    out
+}
+
+fn perimeter(line: &[Vec2]) -> f32 {
+    (0..line.len()).map(|k| line[k].distance(line[(k + 1) % line.len()])).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shape::Shape;
+    use genofond_core::Slider;
+
+    fn person(sex: Sex, age: f32, weight: f32, belly: f32) -> Person {
+        let mut p = Person { sex, age, weight, ..Default::default() };
+        p.set(Slider::Belly, belly);
+        p
+    }
+
+    /// Люди с ремнём: от худого ребёнка до полного старика.
+    fn belted() -> Vec<Person> {
+        let mut all = vec![person(Sex::Male, 9.0, 30.0, 50.0), person(Sex::Female, 12.0, 90.0, 60.0)];
+        for sex in [Sex::Male, Sex::Female] {
+            for (age, weight, belly) in [(25.0, 5.0, 50.0), (30.0, 60.0, 90.0), (45.0, 80.0, 96.0), (70.0, 78.0, 96.0), (90.0, 50.0, 70.0)] {
+                all.push(person(sex, age, weight, belly));
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn the_belt_is_a_level_loop_and_its_pattern_never_stretches() {
+        let model = Model::load();
+        for p in belted() {
+            let shape = Shape::new(&model, &p);
+            let strap = shape.strap.as_ref().expect("ремень есть");
+            let (first, half) = (strap.points[0].y, (strap.points[0].y - strap.points[1].y) / 2.0);
+            for (link, at) in strap.points.chunks(6).zip(strap.along.chunks(6)) {
+                assert!((link[0].y - first).abs() < 1e-3 && (link[0].y - link[1].y - 2.0 * half).abs() < 1e-3, "ремень не ровный");
+                assert!((at[0].y - strap.along[0].y).abs() < 1e-4);
+            }
+            // Вдоль и поперёк рисунок одного масштаба, снаружи он длиннее только на толщину кожи.
+            let size = half / strap.along[0].y;
+            for (link, at) in strap.points.chunks(6).collect::<Vec<_>>().windows(2).zip(strap.along.chunks(6).collect::<Vec<_>>().windows(2)) {
+                let (real, drawn) = (link[0][5].distance(link[1][5]), (at[1][5].x - at[0][5].x) * size);
+                assert!((real / drawn - 1.0).abs() < 0.12, "рисунок растянут в {:.2} раза у {:?} {} лет", real / drawn, p.sex, p.age);
+            }
+        }
+    }
+
+    #[test]
+    fn a_belly_lengthens_the_belt_but_does_not_move_it() {
+        let model = Model::load();
+        for sex in [Sex::Male, Sex::Female] {
+            let of = |belly: f32| {
+                let shape = Shape::new(&model, &person(sex, 45.0, 72.0, belly));
+                let hips = shape.points[model.joints + 2 * model.bone_index("pelvis")].y;
+                (shape.strap.as_ref().expect("ремень есть").points[0].y - hips, shape.girth_cm)
+            };
+            let (flat, big) = (of(5.0), of(100.0));
+            assert!((flat.0 - big.0).abs() < 0.10, "{sex:?}: живот сдвинул ремень на {:.1} см", (flat.0 - big.0) * 10.0);
+            assert!((2.0..25.0).contains(&(big.1 - flat.1)), "{sex:?}: обхват {:.0} и {:.0}", flat.1, big.1);
+        }
+    }
+
+    #[test]
+    fn a_heavy_belly_lies_over_the_belt_and_cloth_stays_under_it() {
+        let model = Model::load();
+        let torso = &model.torso;
+        let over = |p: &Person| {
+            let shape = Shape::new(&model, p);
+            let strap = shape.strap.as_ref().expect("ремень есть");
+            let loop_: Vec<Vec2> = hull(strap.points.iter().map(|q| Vec2::new(q.x, q.z)).collect());
+            for s in torso.spots.iter().filter(|s| s.layer.tunic() && s.share > 0.9 && (s.y - BELT).abs() < HALF + 0.01) {
+                let q = Vec2::new(shape.points[s.index].x, shape.points[s.index].z);
+                let out = (0..loop_.len()).map(|k| -(loop_[(k + 1) % loop_.len()] - loop_[k]).normalize_or_zero().perp_dot(q - loop_[k])).fold(f32::MIN, f32::max);
+                assert!(out < 0.02, "ткань вылезла из-под ремня на {:.1} мм", out * 100.0);
+            }
+            let top = strap.points[0].y;
+            let front = strap.points.iter().map(|q| q.z).fold(f32::MIN, f32::max);
+            let lowest = torso.spots.iter().filter(|s| s.layer == Layer::Skin && s.y > BELT + HALF + 0.05 && s.y < RIBS && s.bin < 3.0)
+                .map(|s| shape.points[s.index]).filter(|q| q.z > front).map(|q| q.y).fold(f32::MAX, f32::min);
+            (top - lowest) * 10.0
+        };
+        assert!(over(&person(Sex::Male, 30.0, 45.0, 50.0)) < 0.0, "у стройного живот свисать не должен");
+        let (young, old) = (over(&person(Sex::Male, 35.0, 80.0, 96.0)), over(&person(Sex::Male, 72.0, 80.0, 96.0)));
+        assert!(young > -0.5 && old > young + 3.0, "живот ниже верхнего края ремня: в 35 лет на {young:.1} см, в 72 на {old:.1} см");
+    }
+
+    #[test]
+    fn no_belt_is_long_enough_for_the_hugest() {
+        let model = Model::load();
+        let shape = Shape::new(&model, &person(Sex::Male, 45.0, 100.0, 80.0));
+        assert!(shape.girth_cm > LONGEST && shape.strap.is_none());
+    }
+}

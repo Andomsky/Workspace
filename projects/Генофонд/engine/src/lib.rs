@@ -7,9 +7,11 @@ pub mod model;
 pub mod pose;
 pub mod render;
 mod ruler;
+mod sack;
 mod seam;
 pub mod shape;
 pub mod tissue;
+mod waist;
 
 pub use camera::{Camera, Framing};
 pub use look::{Backdrop, Eyes, Outfit};
@@ -17,3 +19,4 @@ pub use model::Model;
 pub use pose::Motion;
 pub use render::{Frame, Renderer};
 pub use shape::Shape;
+pub use waist::LONGEST as LONGEST_BELT;

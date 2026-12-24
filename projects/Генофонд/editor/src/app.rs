@@ -8,7 +8,7 @@ use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
 use genofond_core::person::{ADULT, BEARDS, DYES, HAIRSTYLES, MAX_AGE, MAX_MOLES, Mole};
 use genofond_core::random::Random;
 use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, metabolism, place, units};
-use genofond_engine::{Framing, Outfit, look, shape};
+use genofond_engine::{Framing, LONGEST_BELT, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 
 /// С такой ширины окна панель стоит справа, у́же она снизу.
@@ -332,6 +332,12 @@ impl App {
         if self.saved.person.weight < 45.0 {
             note(ui, "У худых все типы похожи: прибавьте вес, и станет видно, куда он уходит.");
         }
+        let waist = self.view.waist_cm();
+        note(ui, &if waist > LONGEST_BELT {
+            format!("Обхват пояса {waist:.0} см. Ремни длиннее {LONGEST_BELT:.0} см не делают, поэтому живот лежит в штанах, а туника висит свободно.")
+        } else {
+            format!("Обхват пояса {waist:.0} см.")
+        });
         for part in Part::ALL.into_iter().filter(|p| p.group() == Group::Fat) {
             heading(ui, part.name());
             let person = &self.saved.person;

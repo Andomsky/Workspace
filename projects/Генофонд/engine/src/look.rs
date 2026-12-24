@@ -154,8 +154,8 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         iris: with(iris_color(p), shape.head_scale),
         shirt: with(shirt, (outfit == Outfit::Dressed) as u8 as f32),
         trousers: with(trousers, (outfit == Outfit::Linen) as u8 as f32),
-        boots: with(boots, shape.slipped),
-        trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), 0.0),
+        boots: with(boots, ((shape.belly - 0.4) / 1.0).clamp(0.0, 1.0)),
+        trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), (outfit == Outfit::Linen && p.sex == Sex::Female) as u8 as f32),
         // У монголоидов бровь у носа лежит ниже, и при том же наклоне взгляд выходил сердитым.
         brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.050 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [

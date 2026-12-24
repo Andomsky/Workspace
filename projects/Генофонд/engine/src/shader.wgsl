@@ -10,9 +10,9 @@ struct Scene {
     hair: vec4f,       // w: насколько закрыты веки
     iris: vec4f,       // w: размер точек модели относительно обычного
     shirt: vec4f,      // w: одет
-    trousers: vec4f,   // w: в белье
-    boots: vec4f,      // w: насколько пояс сполз под живот
-    trim: vec4f,
+    trousers: vec4f,   // w: в коротких штанах
+    boots: vec4f,      // w: насколько велик живот
+    trim: vec4f,       // w: в короткой рубахе
     brow: vec4f,       // половина толщины, изгиб, наклон, длина
     brow_more: vec4f,  // промежуток, закраска кожи под волосами, завиток, пушистость
     marks: vec4f,      // веснушки, родинки, рисунок родинок, щетина
@@ -44,7 +44,7 @@ struct Vertex {
     @location(5) masks: vec4f,
     @location(6) edge: f32,
     @location(7) tangent: vec3f,
-    @location(8) cover: vec3f,      // закрыто одеждой, закрыто бельём, живот
+    @location(8) cover: vec4f,      // закрыто одеждой, короткими штанами, короткой рубахой; w: живот
     @location(9) closing: vec3f,
     @location(10) closed_normal: vec4f,
 };
@@ -56,6 +56,9 @@ struct Pixel {
     @location(2) rest: vec3f,
     @location(3) masks: vec4f,
     @location(4) edge: f32,
+    /// Точка на теле этого человека до позы. По ней идёт сетка пикселей: на большом животе их
+    /// больше, а не каждый крупнее.
+    @location(5) local: vec3f,
 };
 
 fn pose(v: Vertex) -> mat4x4f {
@@ -66,16 +69,14 @@ fn pose(v: Vertex) -> mat4x4f {
 /// «Ткань невидимости». Тело под одеждой целое, но закрытую кожу отодвигаем вдоль луча зрения
 /// на 3 см. На экране она остаётся на том же месте, а если вылезет сквозь ткань, ткань окажется
 /// ближе и закроет её. На контуре фигуры ткани за кожей нет, поэтому там кожу ещё и поджимаем
-/// внутрь на 4 мм, а большой живот на 2 см: на крутом изгибе ткань срезает угол сильнее.
+/// внутрь на 6 мм, а большой живот на 2 см: на крутом изгибе ткань срезает угол сильнее.
 /// Где ткань разошлась, кожа видна как обычно.
 fn hidden(v: Vertex) -> f32 {
-    return max(v.cover.x * scene.shirt.w, v.cover.y * scene.trousers.w) * scene.iris.w;
+    return max(v.cover.x * scene.shirt.w, max(v.cover.y * scene.trousers.w, v.cover.z * scene.trim.w)) * scene.iris.w;
 }
 
 fn tucked(v: Vertex) -> vec3f {
-    // Под свисшим животом тело закрыто со всех сторон: прячем его глубже.
-    let fold = smoothstep(0.9, 0.3, v.rest.y) * smoothstep(-1.3, -0.8, v.rest.y) * smoothstep(0.3, 0.7, v.rest.z);
-    return v.position - v.normal * hidden(v) * (0.04 + (0.16 * v.cover.z + 0.45 * fold) * scene.boots.w);
+    return v.position - v.normal * hidden(v) * (0.06 + 0.14 * v.cover.w * scene.boots.w);
 }
 
 @vertex
@@ -87,6 +88,7 @@ fn vs_body(v: Vertex) -> Pixel {
     out.world = world.xyz;
     out.normal = (m * vec4f(mix(v.normal, v.closed_normal.xyz, scene.hair.w), 0.0)).xyz;
     out.rest = v.rest;
+    out.local = v.position;
     out.masks = v.masks;
     out.edge = v.edge;
     return out;
@@ -105,6 +107,8 @@ fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
 /// Сколько пикселей текстуры в 10 сантиметрах: 2 мм на коже, 4 мм на ткани и волосах.
 const SKIN_PIXELS = 50.0;
 const CLOTH_PIXELS = 25.0;
+/// Ремень узкий, а на нём строчка и пряжка: пиксель 3 мм.
+const BELT_PIXELS = 33.0;
 /// Глаз мелкий, но на нём держится взгляд: пиксель 1 мм. Ресницы под стать глазу.
 const EYE_PIXELS = 100.0;
 /// Один вид ресниц в данные/ресницы.png, в точках.
@@ -142,12 +146,13 @@ fn around_head(p: vec3f) -> vec2f {
 fn snapped(raw: Pixel, at: vec2f) -> Pixel {
     // На крутом месте (ноздря, край века) центр пикселя может оказаться далеко за изгибом.
     // Дальше полутора пикселей кожи не уходим, иначе он возьмёт чужой свет.
-    let step = length(dpdx(raw.rest) * at.x + dpdy(raw.rest) * at.y);
+    let step = length(dpdx(raw.local) * at.x + dpdy(raw.local) * at.y);
     let o = at * min(1.0, 0.032 / max(step, 1e-5));
     var p = raw;
     p.world += dpdx(raw.world) * o.x + dpdy(raw.world) * o.y;
     p.normal += dpdx(raw.normal) * o.x + dpdy(raw.normal) * o.y;
     p.rest += dpdx(raw.rest) * o.x + dpdy(raw.rest) * o.y;
+    p.local += dpdx(raw.local) * o.x + dpdy(raw.local) * o.y;
     p.masks = clamp(raw.masks + dpdx(raw.masks) * o.x + dpdy(raw.masks) * o.y, vec4f(0.0), vec4f(1.0));
     p.edge += dpdx(raw.edge) * o.x + dpdy(raw.edge) * o.y;
     return p;
@@ -413,7 +418,7 @@ fn age_spots(p: vec3f) -> f32 {
 @fragment
 fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
-    let side_uv = side_view(raw.rest);
+    let side_uv = side_view(raw.local);
     let head_uv = around_head(raw.rest);
     let in = snapped(raw, to_texel(select(side_uv, head_uv, head) * SKIN_PIXELS));
     let p = in.rest;
@@ -643,7 +648,7 @@ fn cloth(color: vec3f, in: Pixel, at: vec2f) -> vec4f {
 
 /// Выделанная кожа: матовая с мягким бликом, на сгибах потёртая.
 fn leather(color: vec3f, in: Pixel) -> vec4f {
-    let grain = hash3(floor(in.rest * CLOTH_PIXELS));
+    let grain = hash3(floor(in.local * CLOTH_PIXELS));
     let worn = smoothstep(0.52, 0.80, noise3(in.rest * 5.0));
     let s = Surface(color * (0.84 + 0.26 * grain) * (1.0 + 0.30 * worn), vec3f(0.14), vec3f(0.032), 0.52 + 0.16 * grain + 0.12 * worn, in.masks.w, color * 0.25, 0.0);
     return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
@@ -651,7 +656,7 @@ fn leather(color: vec3f, in: Pixel) -> vec4f {
 
 @fragment
 fn fs_shirt(raw: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4f {
-    let at = side_view(raw.rest) * CLOTH_PIXELS;
+    let at = side_view(raw.local) * CLOTH_PIXELS;
     let in = snapped(raw, to_texel(at));
     // Кайма другого цвета с вышивкой в шахматном порядке.
     let stitch = f32(u32(abs(floor(at.x) + floor(at.y))) & 1u) * step(0.05, in.edge);
@@ -664,7 +669,7 @@ fn fs_shirt(raw: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4
 /// Бельё: некрашеный лён с простым швом по краю.
 @fragment
 fn fs_linen(raw: Pixel) -> @location(0) vec4f {
-    let at = side_view(raw.rest) * CLOTH_PIXELS;
+    let at = side_view(raw.local) * CLOTH_PIXELS;
     let in = snapped(raw, to_texel(at));
     let seam = step(0.04, in.edge) * (1.0 - step(0.08, in.edge));
     return cloth(vec3f(0.56, 0.50, 0.41) * (1.0 - 0.28 * seam), in, at);
@@ -672,7 +677,7 @@ fn fs_linen(raw: Pixel) -> @location(0) vec4f {
 
 @fragment
 fn fs_trousers(raw: Pixel) -> @location(0) vec4f {
-    let at = side_view(raw.rest) * CLOTH_PIXELS;
+    let at = side_view(raw.local) * CLOTH_PIXELS;
     let in = snapped(raw, to_texel(at));
     let y = in.rest.y;
     var hide = scene.boots.rgb * (1.0 - 0.28 * step(-5.85, y));                // отворот
@@ -680,14 +685,22 @@ fn fs_trousers(raw: Pixel) -> @location(0) vec4f {
     return select(cloth(scene.trousers.rgb, in, at), leather(hide, in), y < -5.55);
 }
 
+/// Ремень. rest.x это место вдоль ремня от пряжки, rest.y поперёк, в десятках сантиметров:
+/// у кого поясница шире, у того ремень длиннее, а пряжка, строчка и дырочки те же.
 @fragment
 fn fs_belt(raw: Pixel) -> @location(0) vec4f {
-    let in = snapped(raw, to_texel(side_view(raw.rest) * CLOTH_PIXELS * 1.5));
-    let x = abs(in.rest.x);
-    let buckle = x < 0.17 && x > 0.085 && in.rest.z > 0.0;
+    let in = snapped(raw, to_texel(raw.rest.xy * BELT_PIXELS));
+    let u = in.rest.x;
+    let v = abs(in.rest.y);
+    let stitch = step(0.115, v) * step(v, 0.150) * step(0.5, fract(u * 6.5));
+    let hole = step(v, 0.022) * step(abs(fract((u - 0.40) / 0.26) - 0.5) * 0.26, 0.022) * step(0.40, u) * step(u, 1.70);
+    let tail = step(-0.95, u) * step(u, -0.91);                                // свободный конец лежит поверх
+    let hide = scene.boots.rgb * 0.8 * (1.0 + 0.55 * stitch) * (1.0 - 0.75 * hole) * (1.0 - 0.45 * tail);
     // Пряжка единственный металл: своего цвета у неё почти нет, только отражение.
-    let brass = Surface(vec3f(0.10, 0.07, 0.03), vec3f(0.0), vec3f(0.78, 0.58, 0.28), 0.34, in.masks.w, vec3f(0.10), 0.0);
-    return select(leather(scene.boots.rgb * 0.8, in), vec4f(screen(lit(brass, in.normal, in.world)), 1.0), buckle);
+    let frame = abs(u) < 0.24 && !(abs(u) < 0.165 && v < 0.105);
+    let pin = v < 0.022 && u > -0.05 && u < 0.24;
+    let brass = Surface(vec3f(0.10, 0.07, 0.03), vec3f(0.0), vec3f(0.78, 0.58, 0.28), 0.34, 1.0, vec3f(0.10), 0.0);
+    return select(leather(hide, in), vec4f(screen(lit(brass, in.normal, in.world)), 1.0), frame || pin);
 }
 
 // --- Пол и фон ----------------------------------------------------------------------

@@ -1,8 +1,10 @@
 //! Форма человека: где лежит каждая точка с учётом всех ползунков, возраста и роста.
 
 use crate::blend;
+use crate::pose::{self, Motion};
 use crate::model::{Hair, Model};
 use crate::tissue;
+use crate::waist::{self, Strap};
 use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, fat, units};
 use glam::{Vec3, Vec4};
 
@@ -30,10 +32,12 @@ pub struct Shape {
     /// Куда сдвинуть точки, чтобы закрыть глаза, и какими станут нормали.
     pub closing: Vec<Vec3>,
     pub closed_normals: Vec<Vec3>,
-    /// На сколько живот выдаётся вперёд, в десятках сантиметров: от него зависит осанка.
+    /// На сколько живот выдаётся за ремень, в десятках сантиметров: от него зависит осанка.
     pub belly: f32,
-    /// Насколько пояс сполз под живот: 0 на талии, 1 внизу.
-    pub slipped: f32,
+    /// Обхват поясницы там, где носят ремень.
+    pub girth_cm: f32,
+    /// Ремень. Его нет, если поясница шире самого длинного ремня.
+    pub strap: Option<Strap>,
 }
 
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
@@ -128,7 +132,6 @@ impl Shape {
         }
         model.seams.close_lips(&mut points);
         model.seams.part_lids(&mut points);
-        let (belly, slipped) = hang_belly(model, p, &mut points);
 
         // Рост: масштабируем тело целиком, голова меняется слабее туловища.
         let height_cm = units::height_cm(p);
@@ -148,6 +151,7 @@ impl Shape {
             scale = want / ((top - neck.y) * BIG_HEAD * scale.powf(-KEEP) + neck.y - floor);
         }
         let head = BIG_HEAD * scale.powf(-KEEP);
+        let waist = model.torso.settle(p, &mut points, scale);
         for (p, share) in points.iter_mut().zip(&is_head) {
             let k = 1.0 + (head - 1.0) * share;
             *p = (neck + (*p - neck) * k - Vec3::Y * floor) * scale;
@@ -159,22 +163,23 @@ impl Shape {
         for i in 0..points.len() {
             points[i] += normals[i] * model.offset[i] * scale * thickness;
         }
-        for &(first, second, count) in &model.loose {
-            for k in 0..count {
-                points[first + k] += normals[first + k] * (model.offset[second + k] - model.offset[first + k]) * slipped * scale * thickness;
-            }
-        }
         normals = self::normals(&points, &model.triangles);
         let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
         points.iter_mut().for_each(|p| p.y -= sole);
         let barefoot = skin.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
 
+        let strap = waist.belted.then(|| model.torso.strap(&points, scale * waist::size(p.age)));
+
         let closing = model.seams.close_eyes(&points, ["eye_l", "eye_r"].map(|eye| ball(model, eye, &points)));
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        Shape { weight_kg: weight_kg(model, p, height_cm), belly, slipped, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, kept, barefoot,
-            moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).collect() }
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, kept, barefoot,
+            moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).collect() };
+        let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
+        model.torso.hang(model, &bones, &mut shape.points, scale * waist::size(p.age), waist.belted);
+        shape.normals = self::normals(&shape.points, &model.triangles);
+        shape
     }
 }
 
@@ -291,33 +296,6 @@ fn place_fat(model: &Model, p: &Person, points: &mut [Vec3]) {
             points[i] += shapes.iter().map(|(shape, part)| shape[i] * *part).sum::<Vec3>() * k;
         }
     }
-}
-
-/// Живот провисает под своим весом: чем дальше точка выдалась вперёд, тем ниже она опускается,
-/// поэтому большой живот сам складывается фартуком. Пояс и край белья сползают под него.
-/// Возвращает, на сколько живот выдавался вперёд и насколько сполз пояс.
-fn hang_belly(model: &Model, p: &Person, points: &mut [Vec3]) -> (f32, f32) {
-    let out = |i: usize, points: &[Vec3]| ((points[i].z - model.rest[i].z) * model.fat_places[i][0] as f32 / 255.0).max(0.0);
-    let skin = model.part("skin");
-    let belly = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| out(*i as usize, points)).fold(0.0, f32::max);
-    let hang = fat::hang(p) * 0.85;
-    if hang > 0.0 {
-        for i in 0..points.len() {
-            // Верх живота держится под рёбрами и остаётся круглым, тяжесть собирается внизу.
-            let y = model.rest[i].y;
-            let low = if y < 2.0 { 1.25 - 0.40 * ((y - 0.9) / 1.1).max(0.0) } else { (0.85 - 0.45 * (y - 2.0) / 0.8).max(0.10) };
-            let drop = out(i, points) * hang * low;
-            points[i] -= Vec3::new(0.0, drop, drop * 0.15);
-        }
-    }
-    let t = ((belly - 0.75) / 0.50).clamp(0.0, 1.0);
-    let slipped = t * t * (3.0 - 2.0 * t);
-    for &(first, second, count) in &model.loose {
-        for k in 0..count {
-            points[first + k] = points[first + k].lerp(points[second + k], slipped);
-        }
-    }
-    (belly, slipped)
 }
 
 /// Центр и радиус глазного яблока вместе с роговицей.
@@ -440,14 +418,22 @@ mod tests {
         }
     }
 
-    /// Обхват туловища на высоте `y` нейтрального тела, в сантиметрах: периметр выпуклой оболочки.
-    fn girth(model: &Model, shape: &Shape, y: f32) -> f32 {
+    /// Обхват туловища натянутой лентой на этой высоте над тазом, в сантиметрах. Руки не в счёт.
+    fn tape(model: &Model, shape: &Shape, above: f32) -> f32 {
+        let height = shape.points[model.joints + 2 * model.bone_index("pelvis")].y + above * CM;
+        let arm = |i: u16| model.fat_places[i as usize][4] > 40 && model.rest[i as usize].x.abs() > 1.6 && model.rest[i as usize].y > -1.0;
         let skin = model.part("skin");
-        let mut at: Vec<(f32, f32)> = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| *i as usize)
-            .filter(|&i| (model.rest[i].y - y).abs() < 0.28 && model.fat_places[i][4] < 40)
-            .map(|i| (shape.points[i].x, shape.points[i].z)).collect();
+        let mut at: Vec<(f32, f32)> = vec![];
+        for t in model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3).filter(|t| !t.iter().any(|i| arm(*i))) {
+            for k in 0..3 {
+                let (a, b) = (shape.points[t[k] as usize], shape.points[t[(k + 1) % 3] as usize]);
+                if (a.y - height) * (b.y - height) < 0.0 {
+                    let cut = a.lerp(b, (height - a.y) / (b.y - a.y));
+                    at.push((cut.x, cut.z));
+                }
+            }
+        }
         at.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        at.dedup();
         let half = |points: &mut dyn Iterator<Item = &(f32, f32)>| {
             let mut hull: Vec<(f32, f32)> = vec![];
             for p in points {
@@ -464,6 +450,12 @@ mod tests {
         (half(&mut at.iter()) + half(&mut at.iter().rev())) / CM
     }
 
+    /// Талия к бёдрам: талию меряем посередине между рёбрами и тазом, бёдра в самом широком месте.
+    fn waist_to_hips(model: &Model, shape: &Shape) -> f32 {
+        let hips = (-4..5).map(|k| tape(model, shape, 2.0 * k as f32)).fold(0.0, f32::max);
+        tape(model, shape, 19.0) / hips
+    }
+
     #[test]
     fn fat_goes_where_genes_send_it_and_its_amount_stays() {
         let model = Model::load();
@@ -477,14 +469,39 @@ mod tests {
                 let mut p = Person { sex, weight, age: 30.0, ..Default::default() };
                 genofond_core::genes::builtin().into_iter().find(|g| g.name == name).unwrap().apply(&mut p);
                 let s = Shape::new(&model, &p);
-                (girth(&model, &s, 2.4) / girth(&model, &s, -0.4), volume(&s))
+                (waist_to_hips(&model, &s), volume(&s))
             };
             let (belly, pear, even) = (body(80.0, "Пивной живот"), body(80.0, "Груша"), body(80.0, "Равномерно"));
             // Границы взяты по настоящим обмерам: такие люди есть, а дальше уже карикатура.
-            assert!((1.0..1.25).contains(&belly.0) && (0.66..0.85).contains(&pear.0), "{sex:?}: живот {:.2}, груша {:.2}", belly.0, pear.0);
+            assert!((0.90..1.16).contains(&belly.0) && (0.66..0.84).contains(&pear.0), "{sex:?}: живот {:.2}, груша {:.2}", belly.0, pear.0);
             assert!(body(10.0, "Пивной живот").0 - body(10.0, "Груша").0 < 0.07, "у худых типы почти одинаковы");
             for (name, other) in [("живот", belly), ("груша", pear)] {
                 assert!((other.1 / even.1 - 1.0).abs() < 0.07, "{sex:?} {name}: объём изменился в {:.2} раза", other.1 / even.1);
+            }
+        }
+    }
+
+    /// Расчёт для KNOWLEDGE.md: `cargo test --release -p genofond-engine -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "это замер, а не проверка"]
+    fn spread_of_waists() {
+        let model = Model::load();
+        for sex in [Sex::Female, Sex::Male] {
+            for weight in [10.0, 50.0, 90.0] {
+                let all: Vec<f32> = (0..160).map(|seed| {
+                    let mut p = genofond_core::random::Random::new(seed).person();
+                    (p.sex, p.weight, p.age) = (sex, weight, p.age.max(20.0));
+                    waist_to_hips(&model, &Shape::new(&model, &p))
+                }).collect();
+                let mean = all.iter().sum::<f32>() / all.len() as f32;
+                let spread = (all.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt();
+                println!("{sex:?}, вес {weight}: талия к бёдрам {mean:.2} ±{spread:.2}");
+            }
+            for name in ["Пивной живот", "Груша"] {
+                let mut p = Person { sex, weight: 80.0, age: 30.0, ..Default::default() };
+                genofond_core::genes::builtin().into_iter().find(|g| g.name == name).unwrap().apply(&mut p);
+                let s = Shape::new(&model, &p);
+                println!("{sex:?}, {name}, {:.0} кг: {:.2}, живот {:.0} см, ремень {:.0} см", s.weight_kg, waist_to_hips(&model, &s), tape(&model, &s, 19.0), s.girth_cm);
             }
         }
     }

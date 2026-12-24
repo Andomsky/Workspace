@@ -86,6 +86,12 @@ pub fn hang(p: &Person) -> f32 {
     (size.powf(0.9) * (0.40 + 0.60 * loose) * firm + 1.1 * (size - 0.6).max(0.0)) * skin
 }
 
+/// Насколько туго кожа держит живот: 1 как мяч, около 0 он уже оттянут вниз, −0,8 висит мешком.
+pub fn firmness(p: &Person) -> f32 {
+    let hang = hang(p);
+    (0.22 - 1.5 * hang / (1.0 + 0.55 * hang)).max(-0.8)
+}
+
 /// Сколько от ползунка груди видно на теле. Только у взрослых женщин.
 pub fn breast(p: &Person) -> f32 {
     if p.sex != Sex::Female || p.age < ADULT {
