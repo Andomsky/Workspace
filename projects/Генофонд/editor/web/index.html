@@ -52,6 +52,7 @@ async function start() {
 
 // Персонажи и гены хранятся в личном хранилище того, кто открыл страницу. Если его нет,
 // остаётся память браузера: её ведёт сам редактор.
+const tidy = text => text && JSON.stringify(JSON.parse(text));       // одинаковая запись чисел
 async function remember(reloaded) {
   const [db, user] = await Promise.all([window.claude?.use?.("db"), window.claude?.use?.("user")]);
   const id = await user?.id();
@@ -65,7 +66,7 @@ async function remember(reloaded) {
     load(stored);
   }
   const timer = setInterval(async () => {
-    const now = state();
+    const now = tidy(state());
     if (!now || now === stored || busy) return;
     busy = true;
     try {
@@ -82,7 +83,7 @@ let first = "";
 try {
   await start();
   await ready;
-  first = state();
+  first = tidy(state());
   const hot = window.claude?.hot;
   hot?.snapshot?.(() => ({ saved: state() }));
   let reloaded = false;

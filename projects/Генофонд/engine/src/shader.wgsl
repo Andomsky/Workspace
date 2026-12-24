@@ -317,8 +317,10 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
     var normal = normalize(in.normal);
     let side = vec2f(abs(p.x), p.y);
     let uv = unroll(p);
+    // Производные считаем до любых условий: иначе браузер с WebGPU не примет шейдер.
     let dx = dpdx(uv);
     let dy = dpdy(uv);
+    let grain = fwidth(p.x);
     var mouth = 0.0;
     if (face) {
         mouth = smoothstep(0.02, 0.35, in.masks.x);
@@ -333,7 +335,7 @@ fn fs_skin(in: Pixel) -> @location(0) vec4f {
         if (lips > 0.0) {
             let away = from_mouth_line(p.xy);
             // Издалека бороздки мельче пикселя: гасим их, чтобы не рябило.
-            let near = 1.0 - smoothstep(0.35, 1.1, fwidth(p.x) * 120.0);
+            let near = 1.0 - smoothstep(0.35, 1.1, grain * 120.0);
             let dry = 1.0 + 0.8 * scene.age.y;                                 // с годами губы суше
             let relief = mix(0.72, lip_relief(p.xy), near);
             let e = 0.0022;
