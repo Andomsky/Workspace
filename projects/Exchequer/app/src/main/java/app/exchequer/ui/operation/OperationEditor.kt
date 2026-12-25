@@ -170,10 +170,10 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
             }
             if (source != null && target != null) {
                 Panel {
-                    SumRow(if (twoCurrencies) "Списать" else "Сумма", form.sum, source.currency, field == Field.SUM) { open(Field.SUM) }
+                    SumRow(if (twoCurrencies) "Списать" else "Сумма", form.sum, { form.sum = it }, source.currency, field == Field.SUM) { open(Field.SUM) }
                     if (twoCurrencies) {
                         Divider()
-                        SumRow("Зачислить", form.credited, target.currency, field == Field.CREDITED) { open(Field.CREDITED) }
+                        SumRow("Зачислить", form.credited, { form.credited = it }, target.currency, field == Field.CREDITED) { open(Field.CREDITED) }
                     }
                 }
                 Panel {
@@ -204,9 +204,12 @@ fun ColumnScope.OperationEditor(form: OperationForm, mode: FormMode, editedId: L
                             style = Ui.small, color = Ui.colors.text, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp),
                         )
                     }
+                    val editable = form.type != OpType.ADJUSTMENT
                     CalculatorValue(
                         form.sum, source?.currency ?: data.currency,
-                        Modifier.weight(1f).clip(CardShape).clickable(enabled = form.type != OpType.ADJUSTMENT, onClickLabel = "Ввести сумму") { open(Field.SUM) }.padding(8.dp),
+                        if (editable) ({ form.sum = it; if (field != Field.SUM) open(Field.SUM) }) else null,
+                        Modifier.weight(1f).clip(CardShape).clickable(enabled = editable, onClickLabel = "Ввести сумму") { open(Field.SUM) }.padding(horizontal = 8.dp, vertical = 14.dp),
+                        active = field == Field.SUM,
                     )
                 }
             }
@@ -368,14 +371,14 @@ private fun NoteField(form: OperationForm, onStart: () -> Unit, onDone: () -> Un
 }
 
 @Composable
-private fun SumRow(title: String, state: Calculator, currency: String, active: Boolean, onClick: () -> Unit) {
+private fun SumRow(title: String, state: Calculator, onChange: (Calculator) -> Unit, currency: String, active: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(if (active) Ui.colors.inset.copy(alpha = 0.5f) else Color.Transparent).clickable(onClickLabel = "Ввести сумму", onClick = onClick)
             .heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, style = Ui.medium, color = Ui.colors.soft)
-        CalculatorValue(state, currency, Modifier.weight(1f).padding(start = 12.dp))
+        CalculatorValue(state, currency, { onChange(it); if (!active) onClick() }, Modifier.weight(1f).padding(start = 12.dp), active)
     }
 }
 

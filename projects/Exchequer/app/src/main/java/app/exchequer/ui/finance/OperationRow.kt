@@ -29,19 +29,20 @@ import app.exchequer.ui.money
 import app.exchequer.ui.nav
 import app.exchequer.ui.parts.Badge
 import app.exchequer.ui.parts.IconDisc
+import app.exchequer.ui.parts.MovedBadge
 import app.exchequer.ui.parts.RepaidBadge
 
 /**
  * Операция в списках. Серые в сумму дня не входят: это переводы и корректировки.
- * [seenFrom]: счёт, глазами которого смотрим (в его карточке), от него зависит знак перевода.
- * Там погашение остаётся среди переводов, поэтому тоже серое.
+ * [seenFrom]: счёт, глазами которого смотрим (в его карточке). Для него полученный перевод это приход,
+ * отправленный расход, и в сумму входят оба. [mixed]: в списке вперемешку и доходы, и расходы, тогда расходы красные.
  */
 @Composable
-fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: Boolean = false, showIcon: Boolean = true, seenFrom: Long? = null, indent: Dp = 16.dp) {
+fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: Boolean = false, showIcon: Boolean = true, seenFrom: Long? = null, mixed: Boolean = false, indent: Dp = 16.dp) {
     val data = ledger
     val nav = nav
     val spent = operation.isSpending || (seenFrom == null && data.isOwnRepayment(operation))
-    val counted = spent || operation.type == OpType.INCOME
+    val counted = spent || operation.type == OpType.INCOME || (seenFrom != null && operation.isTransferLike)
     val category = data.category(operation.categoryId)
     val account = data.account(operation.accountId)
     val incoming = seenFrom != null && operation.toAccountId == seenFrom
@@ -56,7 +57,7 @@ fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: 
                     category != null -> Badge(category.icon, category.color, 38.dp)
                     operation.type == OpType.ADJUSTMENT -> IconDisc(R.drawable.ic_balance)
                     operation.type == OpType.REPAYMENT -> RepaidBadge(38.dp)
-                    else -> IconDisc(R.drawable.ic_transfer)
+                    else -> MovedBadge(38.dp)
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -92,7 +93,8 @@ fun OperationRow(operation: Operation, modifier: Modifier = Modifier, showDate: 
             style = Ui.tabular(Ui.medium), maxLines = 1,
             color = when {
                 !counted -> Ui.colors.soft
-                operation.type == OpType.INCOME -> Ui.colors.income
+                operation.type == OpType.INCOME || incoming -> Ui.colors.income
+                mixed -> Ui.colors.expense
                 else -> Ui.colors.text
             },
         )

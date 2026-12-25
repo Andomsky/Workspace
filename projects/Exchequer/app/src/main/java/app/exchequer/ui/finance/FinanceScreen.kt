@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ import app.exchequer.data.title
 import app.exchequer.domain.BudgetView
 import app.exchequer.domain.CategorySum
 import app.exchequer.domain.DateRange
+import app.exchequer.domain.MOVED_GROUP
 import app.exchequer.domain.NEWEST_FIRST
 import app.exchequer.domain.REPAID_GROUP
 import app.exchequer.domain.byCategory
@@ -60,6 +62,7 @@ import app.exchequer.ui.Ui
 import app.exchequer.ui.accounts.AccountLine
 import app.exchequer.ui.actions
 import app.exchequer.ui.budgets.BudgetBadge
+import app.exchequer.ui.budgets.heirNames
 import app.exchequer.ui.ledger
 import app.exchequer.ui.money
 import app.exchequer.ui.nav
@@ -72,15 +75,21 @@ import app.exchequer.ui.parts.Divider
 import app.exchequer.ui.parts.Donut
 import app.exchequer.ui.parts.Empty
 import app.exchequer.ui.parts.IconAction
+import app.exchequer.ui.parts.Movable
+import app.exchequer.ui.parts.MovedBadge
 import app.exchequer.ui.parts.Panel
 import app.exchequer.ui.parts.Progress
 import app.exchequer.ui.parts.Pyramid
+import app.exchequer.ui.parts.Reorder
 import app.exchequer.ui.parts.RepaidBadge
 import app.exchequer.ui.parts.Segments
 import app.exchequer.ui.parts.Slice
 import app.exchequer.ui.parts.SoftButton
 import app.exchequer.ui.parts.UsageRing
+import app.exchequer.ui.parts.holdToMove
 import app.exchequer.ui.parts.percent
+import app.exchequer.ui.parts.rememberReorder
+import app.exchequer.ui.parts.swapped
 import java.time.LocalDate
 
 /** Главный экран: период, график и подробности под ним. */
@@ -106,6 +115,17 @@ fun FinanceScreen(openMenu: () -> Unit) {
     val byBudgets = data.prefs.chartByBudgets && kind == CategoryKind.EXPENSE
     val filtered = hiddenAccounts.isNotEmpty() || hiddenCategories.isNotEmpty()
     val tab = data.prefs.financeTab
+    // Дни всегда раскрыты. Свёрнутые вручную помнятся, пока не сменится вкладка, период или доходы с расходами.
+    var closed by rememberSaveable(tab, kind, shift) { mutableStateOf(longArrayOf()) }
+    val list = rememberLazyListState()
+    // Порядок бюджетов меняется сразу под пальцем, а в базу пишется, когда карточку отпустили.
+    val stored = budgets.map { it.budget.id }
+    var order by remember(stored) { mutableStateOf(stored) }
+    val reorder = rememberReorder(
+        list, listOf(order.map(::budgetKey)),
+        onMove = { a, b -> order = order.swapped(a, b, ::budgetKey) },
+        onDone = { actions.act { reorderBudgets(order) } },
+    )
 
     Column {
         AppBar(
@@ -113,7 +133,7 @@ fun FinanceScreen(openMenu: () -> Unit) {
             left = { IconAction(R.drawable.ic_menu, "Меню", openMenu) },
             right = { IconAction(R.drawable.ic_calendar, "Календарь списаний и начислений", { nav.go(Route.Calendar) }) },
         )
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+        LazyColumn(Modifier.weight(1f), list, PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             item(key = "period") {
                 PeriodBar(shift, { shift = it })
                 Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.Center) {
@@ -171,9 +191,9 @@ fun FinanceScreen(openMenu: () -> Unit) {
                 )
             }
             when (tab) {
-                FinanceTab.BUDGETS -> budgetRows(budgets, period)
+                FinanceTab.BUDGETS -> budgetRows(order.mapNotNull { id -> budgets.firstOrNull { it.budget.id == id } }, period, reorder)
                 FinanceTab.CATEGORIES -> categoryRows(sums, currency, kind)
-                FinanceTab.DAYS -> dayRows(shown, kind, currency)
+                FinanceTab.DAYS -> dayRows(shown, kind, currency, closed) { closed = closed.toggled(it) }
             }
         }
     }
@@ -226,20 +246,30 @@ private fun chartIcon(kind: ChartKind) = when (kind) {
     ChartKind.PYRAMID -> R.drawable.ic_pyramid
 }
 
-/** Не больше [limit] частей: мелкие категории складываются в «Остальные». Погашение долгов видно всегда. */
+/** Не больше [limit] частей: мелкие категории складываются в «Остальные». Погашение долгов и переводы видно всегда. */
 fun Ledger.slices(sums: List<CategorySum>, limit: Int, colors: Palette): List<Slice> {
-    val (repaid, own) = sums.partition { it.categoryId == REPAID_GROUP }
-    val room = limit - repaid.size
+    val (special, own) = sums.partition { it.categoryId < 0 }
+    val room = limit - special.size
     val head = if (own.size <= room) own else own.take(room - 1)
     val tail = own.drop(head.size)
-    return (head + repaid).sortedByDescending { it.sum }.map { slice(it.categoryId, it.sum, colors) } +
+    return (head + special).sortedByDescending { it.sum }.map { slice(it.categoryId, it.sum, colors) } +
         if (tail.isEmpty()) emptyList() else listOf(Slice("Остальные", colors.soft, tail.sumOf { it.sum }))
 }
 
 private fun Ledger.slice(categoryId: Long, sum: Long, colors: Palette): Slice {
-    if (categoryId == REPAID_GROUP) return Slice(AccountLine.REPAID.title, colors.repaid, sum)
-    val category = category(categoryId)
-    return Slice(category?.title ?: "Без категории", Color(category?.color ?: 0xFF9A9087.toInt()), sum)
+    val color = when (categoryId) {
+        REPAID_GROUP -> colors.repaid
+        MOVED_GROUP -> colors.moved
+        else -> Color(category(categoryId)?.color ?: 0xFF9A9087.toInt())
+    }
+    return Slice(groupTitle(categoryId), color, sum)
+}
+
+/** Название статьи: категории или условной, вроде «Переводов». */
+fun Ledger.groupTitle(id: Long): String = when (id) {
+    REPAID_GROUP -> AccountLine.REPAID.title
+    MOVED_GROUP -> "Переводы"
+    else -> category(id)?.title ?: "Без категории"
 }
 
 /** Порядок категорий внутри столбиков одинаковый: снизу самая затратная за весь период. */
@@ -285,7 +315,9 @@ fun BudgetView.main(today: LocalDate): Pair<Long, Long> =
 /** День, неделя и свои N дней показываются отдельно от расчётного периода. */
 private val BudgetView.hasOwnCycle: Boolean get() = rule.cycle == Cycle.DAY || rule.cycle == Cycle.WEEK || rule.cycle == Cycle.CUSTOM
 
-private fun LazyListScope.budgetRows(views: List<BudgetView>, period: DateRange) {
+private fun budgetKey(id: Long): Any = "budget-$id"
+
+private fun LazyListScope.budgetRows(views: List<BudgetView>, period: DateRange, reorder: Reorder) {
     if (views.isEmpty()) {
         item(key = "no-budgets") {
             val nav = nav
@@ -297,36 +329,44 @@ private fun LazyListScope.budgetRows(views: List<BudgetView>, period: DateRange)
         }
         return
     }
-    items(views, key = { "budget-${it.budget.id}" }) { view ->
-        val data = ledger
-        val nav = nav
-        val currency = view.budget.currency
-        val style = data.prefs.numberStyle
-        val (spent, limit) = view.main(data.today)
-        val running = data.today in period
-        val label = when {
-            !view.hasOwnCycle || !running -> null
-            view.rule.cycle == Cycle.DAY -> "Сегодня"
-            view.rule.cycle == Cycle.WEEK -> "Эта неделя"
-            else -> "${Dates.day(view.cycle.range.start)} – ${Dates.day(view.cycle.range.end)}"
-        }
-        Panel(Modifier.padding(bottom = 10.dp), PaddingValues(14.dp), onClick = { nav.go(Route.EditBudget(view.budget.id)) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BudgetBadge(view.categories, 48.dp)
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(view.budget.name, style = Ui.strong, color = Ui.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text((if (label != null) "$label: " else "") + "${style.format(spent)} из ${money(limit, currency)}", style = Ui.body, color = Ui.colors.text)
-                }
-                Text(percent(usage(spent, limit).toDouble()), style = Ui.strong, color = if (spent > limit) Ui.colors.expense else Ui.colors.text)
+    items(views, key = { budgetKey(it.budget.id) }) { view -> Movable(reorder, budgetKey(view.budget.id)) { BudgetCard(view, period, reorder) } }
+}
+
+@Composable
+private fun BudgetCard(view: BudgetView, period: DateRange, reorder: Reorder) {
+    val data = ledger
+    val nav = nav
+    val currency = view.budget.currency
+    val style = data.prefs.numberStyle
+    val (spent, limit) = view.main(data.today)
+    val running = data.today in period
+    val label = when {
+        !view.hasOwnCycle || !running -> null
+        view.rule.cycle == Cycle.DAY -> "Сегодня"
+        view.rule.cycle == Cycle.WEEK -> "Эта неделя"
+        else -> "${Dates.day(view.cycle.range.start)} – ${Dates.day(view.cycle.range.end)}"
+    }
+    Panel(Modifier.padding(bottom = 10.dp), PaddingValues(14.dp), Modifier.holdToMove(reorder, budgetKey(view.budget.id)), onClick = { nav.go(Route.EditBudget(view.budget.id)) }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BudgetBadge(view.categories, 48.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(view.budget.name, style = Ui.strong, color = Ui.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text((if (label != null) "$label: " else "") + "${style.format(spent)} из ${money(limit, currency)}", style = Ui.body, color = Ui.colors.text)
             }
-            Progress(usage(spent, limit), Modifier.padding(top = 10.dp))
-            val notes = buildList {
-                if (label != null) add("За период: ${style.format(view.periodSpent)} из ${money(view.periodLimit, currency)}")
-                if (view.rule.cycle == Cycle.YEAR) add("За год: ${style.format(view.cycle.spent)} из ${money(view.cycle.limit, currency)}")
-                if (view.rule.carryOver && view.cycle.carryIn != 0L) add("Перенос: ${money(view.cycle.carryIn, currency, plus = true)}")
-            }
-            if (notes.isNotEmpty()) Text(notes.joinToString("  ·  "), style = Ui.small, color = Ui.colors.soft, modifier = Modifier.padding(top = 8.dp))
+            Text(percent(usage(spent, limit).toDouble()), style = Ui.strong, color = if (spent > limit) Ui.colors.expense else Ui.colors.text)
         }
+        Progress(usage(spent, limit), Modifier.padding(top = 10.dp))
+        val heirs = data.heirNames(view.budget, view.rule)
+        val only = heirs?.takeIf { view.rule.passTo.size == 1 }
+        val notes = buildList {
+            if (label != null) add("За период: ${style.format(view.periodSpent)} из ${money(view.periodLimit, currency)}")
+            if (view.rule.cycle == Cycle.YEAR) add("За год: ${style.format(view.cycle.spent)} из ${money(view.cycle.limit, currency)}")
+            if (view.cycle.carryIn != 0L) add("Перенос: ${money(view.cycle.carryIn, currency, plus = true)}")
+            if (view.received > 0) add("Получено: ${money(view.received, currency, plus = true)}")
+            if (view.passed > 0) add("Передано" + (if (only != null) " в «$only»" else "") + ": ${money(view.passed, currency)}")
+            else if (heirs != null && running) add(if (only != null) "Остаток уйдёт в «$only»" else "Остаток уйдёт: $heirs")
+        }
+        if (notes.isNotEmpty()) Text(notes.joinToString("  ·  "), style = Ui.small, color = Ui.colors.soft, modifier = Modifier.padding(top = 8.dp))
     }
 }
 
@@ -335,35 +375,38 @@ private fun LazyListScope.categoryRows(sums: List<CategorySum>, currency: String
         item(key = "no-categories") { NothingYet(kind) }
         return
     }
-    items(sums, key = { "category-${it.categoryId}" }) { CategoryBlock(it, currency) }
+    items(sums, key = { "category-${it.categoryId}" }) { CategoryBlock(it, currency, Modifier.animateItem()) }
 }
 
-/** Строка категории, которая раскрывается в список операций. */
+/** Строка статьи, которая раскрывается в список операций. [seenFrom]: счёт, в карточке которого она стоит. [tone]: цвет суммы, если рядом и доходы, и расходы. */
 @Composable
-fun CategoryBlock(sum: CategorySum, currency: String, showCount: Boolean = false) {
+fun CategoryBlock(sum: CategorySum, currency: String, modifier: Modifier = Modifier, seenFrom: Long? = null, tone: Color? = null) {
     val data = ledger
-    val repaid = sum.categoryId == REPAID_GROUP
     val category = data.category(sum.categoryId)
     var open by rememberSaveable(sum.categoryId) { mutableStateOf(false) }
-    Panel(Modifier.padding(bottom = 8.dp)) {
+    Panel(modifier.padding(bottom = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (repaid) RepaidBadge(44.dp) else Badge(category?.icon ?: "coins", category?.color ?: 0, 44.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(if (repaid) AccountLine.REPAID.title else category?.title ?: "Без категории", style = Ui.medium, color = Ui.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val count = app.exchequer.ui.plural(sum.operations.size, "операция", "операции", "операций")
-                Text(if (showCount) "$count  ·  ${percent(sum.share)}" else percent(sum.share), style = Ui.small, color = Ui.colors.soft)
+            when (sum.categoryId) {
+                REPAID_GROUP -> RepaidBadge(44.dp)
+                MOVED_GROUP -> MovedBadge(44.dp)
+                else -> Badge(category?.icon ?: "coins", category?.color ?: 0, 44.dp)
             }
-            Text(money(sum.sum, currency), style = Ui.tabular(Ui.strong), color = Ui.colors.text)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(data.groupTitle(sum.categoryId), style = Ui.medium, color = Ui.colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val count = app.exchequer.ui.plural(sum.operations.size, "операция", "операции", "операций")
+                Text(if (seenFrom != null) "$count  ·  ${percent(sum.share)}" else percent(sum.share), style = Ui.small, color = Ui.colors.soft)
+            }
+            Text(money(sum.sum, currency), style = Ui.tabular(Ui.strong), color = tone ?: Ui.colors.text)
             Expander(open)
         }
         AnimatedVisibility(open) {
             Column {
                 for (operation in sum.operations) {
                     Divider(70.dp)
-                    OperationRow(operation, showDate = true, showIcon = false, indent = 70.dp)
+                    OperationRow(operation, showDate = true, showIcon = false, seenFrom = seenFrom, mixed = tone != null, indent = 70.dp)
                 }
             }
         }
@@ -376,7 +419,7 @@ fun Expander(open: Boolean) {
     Icon(painterResource(R.drawable.ic_down), if (open) "Свернуть" else "Развернуть", Modifier.size(18.dp).rotate(if (open) 180f else 0f), tint = Ui.colors.soft)
 }
 
-private fun LazyListScope.dayRows(operations: List<Operation>, kind: CategoryKind, currency: String) {
+private fun LazyListScope.dayRows(operations: List<Operation>, kind: CategoryKind, currency: String, closed: LongArray, onToggle: (LocalDate) -> Unit) {
     // Переводы и корректировки видны вместе с расходами, но в сумму дня не входят.
     val days = operations.filter { it.isOf(kind) || (kind == CategoryKind.EXPENSE && !it.isSpending && !it.isOf(CategoryKind.INCOME)) }
         .groupBy { it.date }.toSortedMap(reverseOrder())
@@ -384,30 +427,47 @@ private fun LazyListScope.dayRows(operations: List<Operation>, kind: CategoryKin
         item(key = "no-days") { NothingYet(kind) }
         return
     }
-    val newest = days.firstKey()
-    items(days.entries.toList(), key = { "day-${it.key}" }) { (date, list) -> DayBlock(date, list, kind, currency, date == newest) }
+    items(days.entries.toList(), key = { "day-${it.key}" }) { (date, list) ->
+        val data = ledger
+        DayBlock(date, list, date.toEpochDay() !in closed, { onToggle(date) }, Modifier.animateItem()) {
+            Text(money(list.filter { data.groupOf(it, kind) != null }.sumOf { it.amount }, currency), style = Ui.tabular(Ui.strong), color = Ui.colors.text)
+        }
+    }
 }
 
+/** Свернуть или развернуть день: список хранит только свёрнутые. */
+fun LongArray.toggled(date: LocalDate): LongArray =
+    date.toEpochDay().let { day -> if (day in this) filter { it != day }.toLongArray() else this + day }
+
+/** День со всеми операциями. [sums]: итоги в заголовке справа. */
 @Composable
-private fun DayBlock(date: LocalDate, operations: List<Operation>, kind: CategoryKind, currency: String, openAtStart: Boolean) {
-    var open by rememberSaveable(date.toString(), kind.name) { mutableStateOf(openAtStart) }
+fun DayBlock(
+    date: LocalDate,
+    operations: List<Operation>,
+    open: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    seenFrom: Long? = null,
+    mixed: Boolean = false,
+    sums: @Composable () -> Unit,
+) {
     val data = ledger
     val sorted = remember(operations) { operations.sortedWith(NEWEST_FIRST) }
-    Panel(Modifier.padding(bottom = 8.dp)) {
+    Panel(modifier.padding(bottom = 8.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 52.dp).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 52.dp).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(Dates.day(date, data.today), style = Ui.strong, color = Ui.colors.text)
             Text("  ${Dates.weekday(date)}", style = Ui.small, color = Ui.colors.soft, modifier = Modifier.weight(1f))
-            Text(money(operations.filter { data.groupOf(it, kind) != null }.sumOf { it.amount }, currency), style = Ui.tabular(Ui.strong), color = Ui.colors.text)
+            sums()
             Expander(open)
         }
         AnimatedVisibility(open) {
             Column {
                 for (operation in sorted) {
                     Divider(66.dp)
-                    OperationRow(operation)
+                    OperationRow(operation, seenFrom = seenFrom, mixed = mixed)
                 }
             }
         }

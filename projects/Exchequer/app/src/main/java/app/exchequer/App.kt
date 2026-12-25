@@ -2,20 +2,20 @@ package app.exchequer
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import app.exchequer.data.AppDatabase
 import app.exchequer.data.Repository
 import app.exchequer.system.AutoBackup
 import app.exchequer.system.Clock
 import app.exchequer.system.Notices
-import app.exchequer.system.TodayWidget
+import app.exchequer.system.drawSurfaces
 import app.exchequer.system.spentToday
 import app.exchequer.ui.Actions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -36,11 +36,16 @@ class App : Application() {
             repository.prepare()
             newDay()
             // Виджет и уведомление в шторке обновляются, когда меняется то, что на них написано.
-            repository.ledger.filterNotNull().map { it.spentToday() to it.prefs.shade }.distinctUntilChanged().collect { (today, shade) ->
-                TodayWidget.update(this@App, today)
-                Notices.showQuick(this@App, today, shade)
-            }
+            repository.ledger.filterNotNull()
+                .distinctUntilChangedBy { listOf(it.spentToday(), it.prefs.shade, it.prefs.colorTheme, it.prefs.theme) }
+                .collect(::drawSurfaces)
         }
+    }
+
+    /** Телефон перешёл на тёмную тему или обратно: до Android 12 виджет сам этого не замечает. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        repository.ledger.value?.let(::drawSurfaces)
     }
 
     /** Исполняет наступившие операции и делает автокопию. Безопасно вызывать сколько угодно раз в день. */

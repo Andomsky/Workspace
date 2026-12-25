@@ -43,7 +43,10 @@ import app.exchequer.data.Category
 import app.exchequer.data.CategoryKind
 import app.exchequer.data.Currencies
 import app.exchequer.data.Cycle
+import app.exchequer.data.Ledger
 import app.exchequer.data.title
+import app.exchequer.domain.effectOf
+import app.exchequer.domain.sharedWith
 import app.exchequer.ui.Dates
 import app.exchequer.ui.Ui
 import app.exchequer.ui.actions
@@ -80,7 +83,12 @@ fun BudgetEditor(id: Long) {
     val plan = data.engine.plans.firstOrNull { it.budget.id == id }
     val terms = plan?.rules?.last()
     val budgetBefore = remember { plan?.budget ?: Budget(name = "", currency = data.currency, startDate = data.period.start) }
-    val ruleBefore = remember { terms?.rule ?: BudgetRule(budgetId = 0, validFrom = data.today, amount = 0, cycle = Cycle.MONTH) }
+    val ruleBefore = remember {
+        // Получатели остатка в нынешнем порядке бюджетов: при равных долях копейки идут верхнему.
+        val order = data.engine.plans.map { it.budget.id }
+        terms?.rule?.let { it.copy(passTo = it.passTo.sortedBy { share -> order.indexOf(share.budgetId) }) }
+            ?: BudgetRule(budgetId = 0, validFrom = data.today, amount = 0, cycle = Cycle.MONTH)
+    }
     val includedBefore = remember { terms?.included.orEmpty() }
     val excludedBefore = remember { terms?.excluded.orEmpty() }
 
@@ -96,12 +104,14 @@ fun BudgetEditor(id: Long) {
     var pickStart by remember { mutableStateOf(false) }
     var pickEnd by remember { mutableStateOf(false) }
     var pickCurrency by remember { mutableStateOf(false) }
+    var pickReceivers by remember { mutableStateOf(false) }
+    var nobody by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
 
     // Категории без бюджета на сегодня, не считая этого: их и подхватывает тумблер.
     val free = remember(data, id) { data.engine.unassigned(data.today, except = id.takeIf { it != 0L }) }
     val finished = budget.endDate?.let { it < data.today } == true
-    val ready = budget.name.isNotBlank() && rule.amount > 0 && (included.isNotEmpty() || rule.allUnselected)
+    val ready = budget.name.isNotBlank() && (rule.amount > 0 || rule.onlyReceived) && (included.isNotEmpty() || rule.allUnselected)
     val changed = budget != budgetBefore || rule != ruleBefore || included != includedBefore || excluded != excludedBefore
 
     fun save() {
@@ -111,6 +121,10 @@ fun BudgetEditor(id: Long) {
     }
 
     val close = rememberCloseGuard(changed, ready, ::save, nav::back)
+
+    val receivers = remember(data, id, budget.currency) { data.engine.receivers(id, budget.currency) }
+    val givers = remember(data, id) { if (id == 0L) emptyList() else data.engine.givers(id) }
+    val giverNames = givers.joinToString { "«${it.budget.name}»" }
 
     /** Нажатие по категории: выбрать, снять или убрать из автоматически подхваченных. */
     fun toggle(category: Category) {
@@ -137,10 +151,19 @@ fun BudgetEditor(id: Long) {
         )
     }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Panel(padding = PaddingValues(16.dp), onClick = { editSum = true }) {
-                Text("Лимит на ${rule.perAccusative}", style = Ui.small, color = Ui.colors.soft)
-                FitText(money(rule.amount, budget.currency), Ui.hero, color = if (rule.amount == 0L) Ui.colors.soft else Ui.colors.text)
-                Text("Нажмите, чтобы изменить", style = Ui.tiny, color = Ui.colors.soft)
+            if (rule.onlyReceived) {
+                val got = remember(data, id) { plan?.let { data.engine.view(it, data.period) }?.cycle?.let { it.carryIn + it.received } ?: 0 }
+                Panel(padding = PaddingValues(16.dp)) {
+                    Text("Сейчас накоплено из остатков", style = Ui.small, color = Ui.colors.soft)
+                    FitText(money(got, budget.currency), Ui.hero, color = if (got == 0L) Ui.colors.soft else Ui.colors.text)
+                    Text("Своего лимита нет, расходы бюджета ещё не вычтены", style = Ui.tiny, color = Ui.colors.soft)
+                }
+            } else {
+                Panel(padding = PaddingValues(16.dp), onClick = { editSum = true }) {
+                    Text("Лимит на ${rule.perAccusative}", style = Ui.small, color = Ui.colors.soft)
+                    FitText(money(rule.amount, budget.currency), Ui.hero, color = if (rule.amount == 0L) Ui.colors.soft else Ui.colors.text)
+                    Text("Нажмите, чтобы изменить", style = Ui.tiny, color = Ui.colors.soft)
+                }
             }
             Panel {
                 SwitchRow(
@@ -166,18 +189,16 @@ fun BudgetEditor(id: Long) {
                     DaysRow("Обновлять через, дней", rule.customDays) { rule = rule.copy(customDays = it) }
                 }
                 Divider()
-                FieldRow("Дата начала", icon = R.drawable.ic_calendar, value = Dates.full(budget.startDate), onClick = { pickStart = true })
+                FieldRow("Дата начала", icon = R.drawable.ic_calendar, value = Dates.full(budget.startDate), hint = "Раньше этого дня бюджет ничего не считает", onClick = { pickStart = true })
                 Divider()
-                SwitchRow("Дата окончания", budget.endDate != null, { on -> if (on) pickEnd = true else budget = budget.copy(endDate = null) })
+                SwitchRow(
+                    "Дата окончания", budget.endDate != null, { on -> if (on) pickEnd = true else budget = budget.copy(endDate = null) },
+                    hint = "После неё бюджет перестанет считать траты и уйдёт в «Не действуют». Без даты он бессрочный",
+                )
                 budget.endDate?.let {
                     Divider()
                     FieldRow("Последний день", value = Dates.full(it), onClick = { pickEnd = true })
                 }
-                Divider()
-                SwitchRow(
-                    "Перенос бюджета", rule.carryOver, { rule = rule.copy(carryOver = it) },
-                    hint = "Остаток прибавится к следующему периоду, перерасход вычтется из него",
-                )
             }
             SectionTitle("Категории расходов", Modifier.padding(top = 0.dp))
             Panel(padding = PaddingValues(vertical = 10.dp)) {
@@ -199,10 +220,48 @@ fun BudgetEditor(id: Long) {
                     hint = "Сами добавятся категории, которых нет ни в одном активном бюджете. Лишние снимите нажатием",
                 )
             }
+            SectionTitle("Остаток и перерасход", Modifier.padding(top = 0.dp))
+            Panel {
+                SwitchRow(
+                    "Перенос остатка", rule.carryOver, { on -> rule = rule.copy(carryOver = on).sharedWith() },
+                    hint = if (rule.carryOver && rule.passTo.isNotEmpty()) "Доля «Себе» прибавится ${rule.cycle.toNext}" else "Неистраченное прибавится ${rule.cycle.toNext}",
+                )
+                Divider()
+                SwitchRow(
+                    "Передавать остаток", rule.passTo.isNotEmpty(),
+                    { on -> if (!on) rule = rule.copy(passTo = emptyList()) else if (receivers.isEmpty()) nobody = true else pickReceivers = true },
+                    hint = "Неистраченное уйдёт одному или нескольким бюджетам, как только период закончится",
+                )
+                if (rule.passTo.isNotEmpty()) {
+                    Divider()
+                    val own = if (rule.allUnselected) included + (free - excluded) else included
+                    ShareRows(budget, rule, own, { rule = rule.copy(passTo = it) }) { if (receivers.isEmpty()) nobody = true else pickReceivers = true }
+                }
+                Divider()
+                SwitchRow(
+                    "Вычитать перерасход", rule.carryDebt, { rule = rule.copy(carryDebt = it) },
+                    hint = "Потраченное сверх лимита вычтется ${rule.cycle.fromNext}",
+                )
+            }
+            Panel {
+                SwitchRow(
+                    "Только на остатках", rule.onlyReceived,
+                    // Полученное обычно хотят копить. Не нужно: перенос можно выключить.
+                    { on -> rule = rule.copy(onlyReceived = on, carryOver = rule.carryOver || on && rule.passTo.isEmpty()) },
+                    hint = "Своего лимита нет: бюджет живёт на том, что передали другие",
+                )
+                if (giverNames.isNotEmpty() || rule.onlyReceived) {
+                    Divider()
+                    Text(
+                        if (giverNames.isNotEmpty()) "Сюда передают остаток: $giverNames" else "Пока сюда никто не передаёт. Откройте другой бюджет, включите «Передавать остаток» и выберите этот.",
+                        style = Ui.small, color = if (giverNames.isNotEmpty()) Ui.colors.soft else Ui.colors.warning, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            }
             Panel { InputRow("Примечание", budget.note, { budget = budget.copy(note = it) }, placeholder = "Необязательно", singleLine = false, maxLength = 500, style = Ui.body) }
             if (plan != null) {
                 Text(
-                    "Новые условия действуют с текущего периода. Прошлые периоды считаются по старым.",
+                    data.whenApplies(ruleBefore, rule, budgetBefore, budget),
                     style = Ui.small, color = Ui.colors.soft, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
                 TextAction("Удалить бюджет", { deleting = true }, Modifier.fillMaxWidth(), color = Ui.colors.expense)
@@ -216,14 +275,28 @@ fun BudgetEditor(id: Long) {
     if (pickStart) DateDialog(budget.startDate, { budget = budget.copy(startDate = it, endDate = budget.endDate?.takeIf { end -> end >= it }) }, { pickStart = false })
     if (pickEnd) DateDialog(budget.endDate ?: data.period.end, { budget = budget.copy(endDate = it) }, { pickEnd = false }, min = budget.startDate)
     if (pickCurrency) {
-        ChoiceSheet("Валюта бюджета", data.currencies, budget.currency, { "$it ${Currencies.symbol(it)}" }, { budget = budget.copy(currency = it) }, { pickCurrency = false })
+        ChoiceSheet("Валюта бюджета", data.currencies, budget.currency, { "$it ${Currencies.symbol(it)}" }, {
+            // Остатки ходят только внутри одной валюты.
+            if (it != budget.currency) rule = rule.copy(passTo = emptyList())
+            budget = budget.copy(currency = it)
+        }, { pickCurrency = false })
+    }
+    if (pickReceivers) {
+        ReceiversSheet(receivers, rule.passTo.map { it.budgetId }, { rule = rule.sharedWith(it) }, { pickReceivers = false })
+    }
+    if (nobody) {
+        AskDialog(
+            "Передавать пока некому", "Создайте ещё один бюджет в этой же валюте. Бюджеты, которые сами передают остаток этому, не подходят: деньги ходили бы по кругу.",
+            yes = "Понятно", no = null, onYes = { nobody = false }, onNo = { nobody = false },
+        )
     }
     if (deleting && plan != null) {
         AskDialog(
-            "Удалить бюджет «${plan.budget.name}»?", "Он уйдёт в архив, операции не изменятся. Вернуть его можно в конце списка бюджетов.",
+            "Удалить бюджет «${plan.budget.name}»?", "Он уйдёт в архив, операции не изменятся. Вернуть его можно в конце списка бюджетов." +
+                if (giverNames.isEmpty()) "" else "\n\nСюда передают остаток: $giverNames. После удаления этот бюджет его не получит.",
             yes = "Удалить", danger = true, onNo = { deleting = false },
             onYes = {
-                actions.act { setBudgetArchived(plan.budget, true) }
+                actions.act { setBudgetArchived(plan.budget, true, data.billing) }
                 nav.back()
             },
         )
@@ -248,6 +321,35 @@ private fun CategoryCell(category: Category, on: Boolean, budgets: Int, onClick:
         Text(category.title, style = Ui.tiny, color = if (on) Ui.colors.text else Ui.colors.soft, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp, vertical = 3.dp))
     }
 }
+
+/** С какого дня подействует правка. */
+private fun Ledger.whenApplies(ruleBefore: BudgetRule, rule: BudgetRule, budgetBefore: Budget, budget: Budget): String {
+    if (budget.startDate != budgetBefore.startDate) return "Дата начала другая: бюджет будет посчитан заново с ${Dates.full(budget.startDate)}."
+    val effect = effectOf(ruleBefore, rule, budget.startDate, today, billing)
+    val terms = Dates.full(effect.terms)
+    return if (effect.terms == effect.remainder) "Новые условия действуют с $terms. Всё, что было раньше, считается по старым."
+    else "Новый лимит и категории действуют с $terms, остаток и перерасход считаются с ${Dates.full(effect.remainder)}. Прошлые расчётные периоды не меняются."
+}
+
+/** «Неистраченное прибавится…»: словами того периода, который выбран. */
+private val Cycle.toNext: String
+    get() = when (this) {
+        Cycle.DAY -> "к следующему дню"
+        Cycle.WEEK -> "к следующей неделе"
+        Cycle.MONTH -> "к следующему месяцу"
+        Cycle.YEAR -> "к следующему году"
+        Cycle.CUSTOM -> "к следующему отрезку"
+    }
+
+/** «Потраченное сверх лимита вычтется…» */
+private val Cycle.fromNext: String
+    get() = when (this) {
+        Cycle.DAY -> "из следующего дня"
+        Cycle.WEEK -> "из следующей недели"
+        Cycle.MONTH -> "из следующего месяца"
+        Cycle.YEAR -> "из следующего года"
+        Cycle.CUSTOM -> "из следующего отрезка"
+    }
 
 private val BudgetRule.perAccusative: String
     get() = when (cycle) {

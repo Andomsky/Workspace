@@ -97,7 +97,7 @@ fun CalendarScreen() {
                     if (list.isEmpty()) Empty("В этот день операций нет", "Выберите другой день: под датами видны списания и начисления.")
                     list.forEachIndexed { i, operation ->
                         if (i > 0) Divider(66.dp)
-                        OperationRow(operation)
+                        OperationRow(operation, mixed = true)
                     }
                 }
             }

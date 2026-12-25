@@ -10,6 +10,7 @@ import app.exchequer.data.CategoryKind
 import app.exchequer.data.Cycle
 import app.exchequer.data.OpType
 import app.exchequer.data.Operation
+import app.exchequer.data.Share
 import java.time.LocalDate
 
 /** Дата в виде "24.12.2026". */
@@ -61,19 +62,24 @@ class BudgetsSetup(private val today: String, private val startDay: Int = 1) {
 
     fun budget(
         id: Long, sum: Int, cycle: Cycle, vararg categories: Long, from: String, until: String? = null,
-        carry: Boolean = false, rest: Boolean = false, except: Set<Long> = emptySet(), days: Int = 30, currency: String = "RUB",
+        carry: Boolean = false, debt: Boolean = carry, rest: Boolean = false, except: Set<Long> = emptySet(), days: Int = 30, currency: String = "RUB",
+        passTo: Long? = null, shares: List<Share> = listOfNotNull(passTo?.let { Share(it) }), onlyReceived: Boolean = false, archived: String? = null,
     ) = apply {
-        budgets += Budget(id = id, name = "Бюджет $id", currency = currency, startDate = d(from), endDate = until?.let(::d))
-        rule(id, from, sum, cycle, *categories, carry = carry, rest = rest, except = except, days = days)
+        budgets += Budget(
+            id = id, name = "Бюджет $id", currency = currency, startDate = d(from), endDate = until?.let(::d),
+            archived = archived != null, archivedAt = archived?.let(::d),
+        )
+        rule(id, from, sum, cycle, *categories, carry = carry, debt = debt, rest = rest, except = except, days = days, shares = shares, onlyReceived = onlyReceived)
     }
 
     fun rule(
         budget: Long, validFrom: String, sum: Int, cycle: Cycle, vararg categories: Long,
-        carry: Boolean = false, rest: Boolean = false, except: Set<Long> = emptySet(), days: Int = 30, active: Boolean = true,
+        carry: Boolean = false, debt: Boolean = carry, rest: Boolean = false, except: Set<Long> = emptySet(), days: Int = 30, active: Boolean = true,
+        passTo: Long? = null, shares: List<Share> = listOfNotNull(passTo?.let { Share(it) }), onlyReceived: Boolean = false,
     ) = apply {
         val rule = BudgetRule(
             id = rules.size + 1L, budgetId = budget, validFrom = d(validFrom), amount = sum.rub, cycle = cycle,
-            customDays = days, carryOver = carry, allUnselected = rest, active = active,
+            customDays = days, carryOver = carry, carryDebt = debt, passTo = shares, onlyReceived = onlyReceived, allUnselected = rest, active = active,
         )
         rules += rule
         links += categories.map { BudgetCategory(rule.id, it) }

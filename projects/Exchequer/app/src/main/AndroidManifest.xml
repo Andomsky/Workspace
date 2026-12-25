@@ -15,15 +15,85 @@
         android:theme="@style/Theme.Exchequer">
 
         <activity
+            android:name=".HomeActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Exchequer.Start"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!--
+            Значки приложения, по одному на тему; включён всегда один, его выбирает system/LauncherIcon.kt.
+            Имена менять и удалять нельзя: по ним рабочий стол помнит, где лежит значок. Первый носит имя
+            экрана из версий 1.0 и 1.1, поэтому после обновления старый значок остаётся на месте.
+        -->
+        <activity-alias
             android:name=".MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.Exchequer.Start"
-            android:windowSoftInputMode="adjustResize">
+            android:targetActivity=".HomeActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".icon.Garnet"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_garnet"
+            android:roundIcon="@mipmap/ic_launcher_garnet"
+            android:targetActivity=".HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".icon.Lapis"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_lapis"
+            android:roundIcon="@mipmap/ic_launcher_lapis"
+            android:targetActivity=".HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".icon.Amber"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_amber"
+            android:roundIcon="@mipmap/ic_launcher_amber"
+            android:targetActivity=".HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".icon.Porphyry"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_porphyry"
+            android:roundIcon="@mipmap/ic_launcher_porphyry"
+            android:targetActivity=".HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".icon.Sandstone"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_sandstone"
+            android:roundIcon="@mipmap/ic_launcher_sandstone"
+            android:targetActivity=".HomeActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <activity
             android:name=".system.QuickAddActivity"

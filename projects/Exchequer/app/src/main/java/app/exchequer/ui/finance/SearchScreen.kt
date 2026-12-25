@@ -73,7 +73,7 @@ fun SearchScreen() {
             query.isBlank() -> Empty("Найдите любую операцию", "Например: «хлеб», «Кафе», «1500» или «24.12».", Modifier.padding(top = 24.dp))
             found.isEmpty() -> Empty("Ничего не нашлось", "Попробуйте короче: ищем по части слова и по точной сумме.", Modifier.padding(top = 24.dp))
             else -> LazyColumn(contentPadding = PaddingValues(16.dp)) {
-                items(found, key = { it.id }) { operation -> Panel(Modifier.padding(bottom = 8.dp)) { OperationRow(operation, showDate = true) } }
+                items(found, key = { it.id }) { operation -> Panel(Modifier.padding(bottom = 8.dp)) { OperationRow(operation, showDate = true, mixed = true) } }
             }
         }
     }

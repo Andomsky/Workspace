@@ -131,6 +131,8 @@ data class Budget(
     @Serializable(LocalDateSerializer::class) val startDate: LocalDate,
     @Serializable(LocalDateSerializer::class) val endDate: LocalDate? = null,
     val archived: Boolean = false,
+    /** Когда бюджет удалили: с этого дня он больше не передаёт остатки. */
+    @Serializable(LocalDateSerializer::class) val archivedAt: LocalDate? = null,
     val sortOrder: Int = 0,
 )
 
@@ -148,9 +150,30 @@ data class BudgetRule(
     val amount: Long,
     val cycle: Cycle,
     val customDays: Int = 30,
+    /** Остаток прибавляется к следующему витку. */
     val carryOver: Boolean = false,
+    /** Перерасход вычитается из следующего витка. */
+    val carryDebt: Boolean = false,
+    /** Кому уходит остаток, когда виток закончился, сверху вниз. Вместе с [carryOver] среди них и сам бюджет: [Share.SELF]. */
+    val passTo: List<Share> = emptyList(),
+    /** Своего лимита нет: бюджет живёт только на остатках, которые передали другие. */
+    val onlyReceived: Boolean = false,
     val allUnselected: Boolean = false,
-)
+) {
+    val ownLimit: Long get() = if (onlyReceived) 0 else amount
+}
+
+/**
+ * Доля остатка, которая уходит бюджету [budgetId]. [percent] = null: поровну со всеми остальными получателями.
+ * [locked]: доля закреплена замком, ползунки других бюджетов её не сдвигают.
+ */
+@Serializable
+data class Share(val budgetId: Long, val percent: Int? = null, val locked: Boolean = false) {
+    companion object {
+        /** Доля, которая остаётся в самом бюджете и переходит в его следующий виток. */
+        const val SELF = 0L
+    }
+}
 
 /** Связь «бюджет ↔ категория». [excluded]: категорию вручную убрали из «всех невыбранных». */
 @Serializable
@@ -210,4 +233,13 @@ object LocalDateSerializer : KSerializer<LocalDate> {
 class Converters {
     @TypeConverter fun toDate(day: Long?): LocalDate? = day?.let(LocalDate::ofEpochDay)
     @TypeConverter fun fromDate(date: LocalDate?): Long? = date?.toEpochDay()
+
+    /** «5:60!;8:40», где восклицательный знак это замок, а если поровну, просто «5;8». */
+    @TypeConverter fun fromShares(shares: List<Share>): String =
+        shares.joinToString(";") { "${it.budgetId}" + (it.percent?.let { p -> ":$p" } ?: "") + if (it.locked) "!" else "" }
+
+    @TypeConverter fun toShares(text: String): List<Share> = text.split(';').filter { it.isNotEmpty() }.map {
+        val share = it.removeSuffix("!")
+        Share(share.substringBefore(':').toLong(), share.substringAfter(':', "").toIntOrNull(), locked = share != it)
+    }
 }

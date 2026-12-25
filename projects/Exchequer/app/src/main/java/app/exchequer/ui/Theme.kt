@@ -17,9 +17,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.exchequer.R
+import app.exchequer.data.ColorTheme
 import app.exchequer.data.ThemeMode
 
-/** Тёплая палитра в тон иконкам: сливочный фон и кофейные тексты, в тёмной теме наоборот. */
+/** Цвета одной половины темы: светлой или тёмной. Сами темы в Palettes.kt. */
 @Immutable
 data class Palette(
     val dark: Boolean,
@@ -39,31 +40,13 @@ data class Palette(
     val edge: Color,
     /** Погашение долгов на «Финансах»: темнее (в тёмной теме светлее) любой стандартной категории, чтобы не спутать. */
     val repaid: Color,
+    /** Переводы в карточке счёта. */
+    val moved: Color,
     /** Линии графика счетов: расходы, доходы, кредиты, кредитки, погашения, проценты. */
     val lines: List<Color>,
 )
 
-private val Light = Palette(
-    dark = false,
-    background = Color(0xFFFBF6EF), card = Color(0xFFFFFFFF), inset = Color(0xFFF4EBDE), line = Color(0xFFE8DCCC),
-    text = Color(0xFF2E2119), soft = Color(0xFF76624F),
-    accent = Color(0xFF7A5236), onAccent = Color(0xFFFFFFFF), accentSoft = Color(0xFFEFE2D2),
-    expense = Color(0xFFB23F2E), income = Color(0xFF2A7048), warning = Color(0xFF8F5A0C),
-    edge = Color(0xFF34241A), repaid = Color(0xFF40335F),
-    lines = listOf(0xFFEC4647, 0xFF00A37F, 0xFF257DE0, 0xFFF47230, 0xFF6A4CE2, 0xFFE0921A).map(::Color),
-)
-
-private val Dark = Palette(
-    dark = true,
-    background = Color(0xFF1E1814), card = Color(0xFF2A221C), inset = Color(0xFF352B24), line = Color(0xFF43372E),
-    text = Color(0xFFF0E5D7), soft = Color(0xFFB8A795),
-    accent = Color(0xFFD9B48F), onAccent = Color(0xFF2E2119), accentSoft = Color(0xFF453628),
-    expense = Color(0xFFF0907C), income = Color(0xFF7CCB98), warning = Color(0xFFE8B45C),
-    edge = Color(0xFF080605), repaid = Color(0xFFCFC6F0),
-    lines = listOf(0xFFEB6263, 0xFF00A888, 0xFF338CED, 0xFFE76624, 0xFF9887EF, 0xFFD28E05).map(::Color),
-)
-
-private val LocalPalette = staticCompositionLocalOf { Light }
+private val LocalPalette = staticCompositionLocalOf { palette(ColorTheme.MALACHITE, dark = false) }
 
 val Inter = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
@@ -100,14 +83,22 @@ private val MaterialType = Typography().run {
     )
 }
 
+/** Светло или темно: по настройке, а если она «как на телефоне», то по телефону. */
 @Composable
-fun ExchequerTheme(mode: ThemeMode, content: @Composable () -> Unit) {
-    val dark = when (mode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
-    val p = if (dark) Dark else Light
+fun isDark(mode: ThemeMode): Boolean = when (mode) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
+/** Рисует [content] в чужой теме: для образцов на экране выбора. */
+@Composable
+fun WithPalette(palette: Palette, content: @Composable () -> Unit) = CompositionLocalProvider(LocalPalette provides palette, content = content)
+
+@Composable
+fun ExchequerTheme(theme: ColorTheme, mode: ThemeMode, content: @Composable () -> Unit) {
+    val dark = isDark(mode)
+    val p = palette(theme, dark)
     val scheme = if (dark) darkColorScheme() else lightColorScheme()
     CompositionLocalProvider(LocalPalette provides p) {
         MaterialTheme(

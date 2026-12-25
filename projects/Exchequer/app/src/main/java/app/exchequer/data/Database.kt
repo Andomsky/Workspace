@@ -10,6 +10,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import java.time.LocalDate
 
 @Dao
@@ -28,6 +30,7 @@ interface LedgerDao {
     @Query("SELECT * FROM categories WHERE standardKey = :key") suspend fun standardCategory(key: String): Category?
     @Query("SELECT * FROM operations WHERE id = :id") suspend fun operation(id: Long): Operation?
     @Query("SELECT * FROM operations WHERE parentId = :id") suspend fun childrenOf(id: Long): List<Operation>
+    @Query("SELECT * FROM budgets WHERE id = :id") suspend fun budget(id: Long): Budget?
     @Query("SELECT * FROM budget_rules WHERE budgetId = :budgetId ORDER BY validFrom, id") suspend fun rulesOf(budgetId: Long): List<BudgetRule>
     @Query("SELECT * FROM budget_categories WHERE ruleId = :ruleId") suspend fun linksOf(ruleId: Long): List<BudgetCategory>
 
@@ -45,6 +48,8 @@ interface LedgerDao {
     @Update suspend fun updateCategories(categories: List<Category>)
     @Update suspend fun update(operation: Operation)
     @Update suspend fun update(budget: Budget)
+    @Update suspend fun updateBudgets(budgets: List<Budget>)
+    @Update suspend fun update(rule: BudgetRule)
     @Update suspend fun update(scheduled: Scheduled)
 
     @Query("DELETE FROM operations WHERE id = :id OR parentId = :id") suspend fun deleteOperation(id: Long)
@@ -61,6 +66,7 @@ interface LedgerDao {
     suspend fun stopScheduledOf(accountId: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun set(setting: Setting)
+    @Query("DELETE FROM settings WHERE `key` = :key") suspend fun unset(key: String): Int
 
     // Полная замена данных при восстановлении из копии.
     @Query("DELETE FROM accounts") suspend fun wipeAccounts()
@@ -86,7 +92,7 @@ interface LedgerDao {
         Account::class, Category::class, Operation::class, Budget::class, BudgetRule::class,
         BudgetCategory::class, Scheduled::class, Alert::class, Setting::class,
     ],
-    version = 1,
+    version = 2,
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -94,7 +100,20 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         fun open(context: Context): AppDatabase =
-            Room.databaseBuilder(context, AppDatabase::class.java, "exchequer.db").build()
+            Room.databaseBuilder(context, AppDatabase::class.java, "exchequer.db").addMigrations(TO_2).build()
+
+        /** Версия приложения 1.2: перерасход отделён от остатка, остаток можно передать, у удаления бюджета есть дата. */
+        val TO_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE budget_rules ADD COLUMN carryDebt INTEGER NOT NULL DEFAULT 0")
+                // Раньше один тумблер переносил и остаток, и перерасход. У прежних бюджетов всё считается как раньше.
+                db.execSQL("UPDATE budget_rules SET carryDebt = carryOver")
+                db.execSQL("ALTER TABLE budget_rules ADD COLUMN passTo TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE budget_rules ADD COLUMN onlyReceived INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE budgets ADD COLUMN archivedAt INTEGER")
+                db.execSQL("INSERT OR REPLACE INTO settings (`key`, value) VALUES ('${Keys.RECOUNT_CARRY}', 'true')")
+            }
+        }
 
         /** Таблицы, из которых собирается снимок данных для экранов. */
         val TABLES = arrayOf(

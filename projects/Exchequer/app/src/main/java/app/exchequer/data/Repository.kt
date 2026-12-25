@@ -5,6 +5,7 @@ import app.exchequer.domain.AccountState
 import app.exchequer.domain.Balances
 import app.exchequer.domain.Billing
 import app.exchequer.domain.cycleRange
+import app.exchequer.domain.effectOf
 import app.exchequer.domain.interestShare
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +93,7 @@ class Repository(private val db: AppDatabase, scope: CoroutineScope, today: Loca
                 Standard.categories.filter { it.kind == kind }.forEachIndexed { i, standard -> dao.add(standard.create(i)) }
             }
         }
+        recountCarry()
     }
 
     suspend fun set(key: String, value: Any) = dao.set(Setting(key, value.toString()))
@@ -250,36 +252,101 @@ class Repository(private val db: AppDatabase, scope: CoroutineScope, today: Loca
     // ---------- Бюджеты ----------
 
     /**
-     * Новые условия действуют с начала текущего витка, прошлые витки остаются при своих.
-     * Правка только названия или примечания условий не меняет.
+     * С какого дня действует правка, решает [effectOf]. Прошлые витки остаются при своих условиях, а новая дата начала
+     * пересчитывает бюджет с неё целиком. Правка только названия или примечания условий не меняет.
      */
     suspend fun saveBudget(budget: Budget, rule: BudgetRule, included: Set<Long>, excluded: Set<Long>, billing: Billing): Long =
         db.withTransaction {
-            val id = if (budget.id == 0L) {
+            val old = if (budget.id == 0L) null else dao.budget(budget.id)
+            val id = if (old == null) {
                 dao.add(budget.copy(sortOrder = (dao.budgets().maxOfOrNull { it.sortOrder } ?: -1) + 1))
             } else {
                 budget.id.also { dao.update(budget) }
             }
+            if (old != null && old.startDate != budget.startDate) forgetRules(id, from = LocalDate.MIN)
+            val links = included.map { BudgetCategory(0, it) } + excluded.map { BudgetCategory(0, it, excluded = true) }
             val now = dao.rulesOf(id).lastOrNull()
-            if (now != null && now.sameTerms(rule)) {
-                val links = dao.linksOf(now.id)
-                if (links.filter { !it.excluded }.map { it.categoryId }.toSet() == included &&
-                    links.filter { it.excluded }.map { it.categoryId }.toSet() == excluded
-                ) return@withTransaction id
-            }
-            val from = if (now == null || today <= budget.startDate) budget.startDate
-            else maxOf(cycleRange(rule, budget.startDate, today, billing).start, budget.startDate)
-            dao.deleteLinksFrom(id, from)
-            dao.deleteRulesFrom(id, from)
-            val ruleId = dao.add(rule.copy(id = 0, budgetId = id, validFrom = from))
-            dao.addLinks(included.map { BudgetCategory(ruleId, it) } + excluded.map { BudgetCategory(ruleId, it, excluded = true) })
+            val same = now != null && now.sameTerms(rule) && dao.linksOf(now.id).map { it.copy(ruleId = 0) }.toSet() == links.toSet()
+            if (!same) putRule(id, budget.startDate, rule, links, billing, today)
             id
         }
+
+    /** Записывает условия так, как если бы их задали в день [day]. */
+    private suspend fun putRule(id: Long, start: LocalDate, rule: BudgetRule, links: List<BudgetCategory>, billing: Billing, day: LocalDate) {
+        val now = dao.rulesOf(id).lastOrNull()
+        val effect = effectOf(now, rule, start, day, billing)
+        forgetRules(id, effect.terms)
+        if (effect.remainder < effect.terms && now != null && now.remainder != rule.remainder) spreadRemainder(id, rule, since = effect.remainder)
+        val ruleId = dao.add(rule.copy(id = 0, budgetId = id, validFrom = effect.terms))
+        dao.addLinks(links.map { it.copy(ruleId = ruleId) })
+    }
+
+    private suspend fun forgetRules(id: Long, from: LocalDate) {
+        dao.deleteLinksFrom(id, from)
+        dao.deleteRulesFrom(id, from)
+    }
+
+    /** Тумблеры, от которых зависит судьба остатка и перерасхода. */
+    private val BudgetRule.remainder get() = Triple(carryOver, carryDebt, passTo)
+
+    private fun BudgetRule.withRemainder(of: BudgetRule) = copy(carryOver = of.carryOver, carryDebt = of.carryDebt, passTo = of.passTo)
+
+    /** Переписывает эти тумблеры у прежних условий начиная с [since]. Лимиты и категории прошедших дней не меняются. */
+    private suspend fun spreadRemainder(id: Long, rule: BudgetRule, since: LocalDate) {
+        val (before, after) = dao.rulesOf(id).partition { it.validFrom < since }
+        after.forEach { dao.update(it.withRemainder(rule)) }
+        val base = before.lastOrNull() ?: return
+        if (after.any { it.validFrom == since }) return
+        val copy = dao.add(base.copy(id = 0, validFrom = since).withRemainder(rule))
+        dao.addLinks(dao.linksOf(base.id).map { it.copy(ruleId = copy) })
+    }
+
+    /**
+     * До версии 1.2 перенос, включённый у готового бюджета, считался только с дня правки. После обновления и после
+     * восстановления старой копии правки текущего расчётного периода один раз проигрываются заново по новым правилам.
+     */
+    private suspend fun recountCarry() {
+        if (dao.unset(Keys.RECOUNT_CARRY) == 0) return
+        val billing = Billing(Prefs(dao.settings().associate { it.key to it.value }).billingDay)
+        for (budget in dao.budgets()) {
+            val since = maxOf(billing.containing(today).start, budget.startDate)
+            val edits = dao.rulesOf(budget.id).filter { it.validFrom > since }.map { it to dao.linksOf(it.id) }
+            if (edits.isEmpty() || !edits.last().first.carryOver) continue
+            forgetRules(budget.id, since.plusDays(1))
+            for ((rule, links) in edits) putRule(budget.id, budget.startDate, rule, links, billing, day = rule.validFrom)
+        }
+    }
 
     private fun BudgetRule.sameTerms(other: BudgetRule) =
         this == other.copy(id = id, budgetId = budgetId, validFrom = validFrom)
 
-    suspend fun setBudgetArchived(budget: Budget, archived: Boolean) = dao.update(budget.copy(archived = archived))
+    suspend fun setBudgetArchived(budget: Budget, archived: Boolean, billing: Billing) = db.withTransaction {
+        dao.update(budget.copy(archived = archived, archivedAt = if (archived) today else null))
+        val since = budget.archivedAt
+        if (!archived && since != null) skipArchive(budget, since, billing)
+    }
+
+    /** Время в архиве считается выключенным: иначе за него накопились бы переносы и остатки для других бюджетов. */
+    private suspend fun skipArchive(budget: Budget, since: LocalDate, billing: Billing) {
+        val last = dao.rulesOf(budget.id).last()
+        fun cycleOf(day: LocalDate) = maxOf(cycleRange(last, budget.startDate, maxOf(day, budget.startDate), billing).start, budget.startDate)
+        val from = cycleOf(since)
+        val back = cycleOf(today)
+        if (!last.active || from >= back) return
+        val links = dao.linksOf(last.id)
+        for ((day, active) in listOf(from to false, back to true)) {
+            val id = dao.add(last.copy(id = 0, validFrom = day, active = active))
+            dao.addLinks(links.map { it.copy(ruleId = id) })
+        }
+    }
+
+    /** Ставит бюджеты [ids] в этом порядке на места, которые они занимали вместе. Остальные не двигаются. */
+    suspend fun reorderBudgets(ids: List<Long>) = db.withTransaction {
+        val all = dao.budgets()
+        val byId = all.associateBy { it.id }
+        val moved = ids.mapNotNull(byId::get).iterator()
+        dao.updateBudgets(all.map { if (it.id in ids) moved.next() else it }.mapIndexed { i, budget -> budget.copy(sortOrder = i) })
+    }
 
     // ---------- Запланированные операции ----------
 
@@ -370,5 +437,6 @@ class Repository(private val db: AppDatabase, scope: CoroutineScope, today: Loca
         dao.addScheduled(tables.scheduled)
         dao.addAlerts(tables.alerts)
         dao.addSettings(tables.settings.filter { it.key !in Keys.deviceOnly })
+        recountCarry()
     }
 }

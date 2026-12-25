@@ -163,7 +163,10 @@ def mono_layer(coin, size=432):
 
 def background(kind, size):
     y, x = np.mgrid[0:size, 0:size]
-    if kind == "cloth":
+    if kind == "malachite":
+        # Как в res/drawable/launcher_cloth.xml: до половины радиуса ровный цвет, дальше мягко темнее.
+        t, c1, c2 = np.clip(np.hypot(x - size * .5, y - size * .38) / (size * .861) * 2 - 1, 0, 1), (31, 74, 57), (19, 44, 34)
+    elif kind == "cloth":
         t, c1, c2 = np.clip(np.hypot(x - size * .5, y - size * .38) / (size * .78), 0, 1), (48, 104, 80), (20, 52, 40)
     else:
         t, c1, c2 = y / (size - 1), (92, 124, 104), (58, 84, 72)
@@ -195,7 +198,7 @@ def main(sheet, coin_path):
         coin.save(PREVIEW / f"монета-{name}.webp", quality=95, method=6)
     mono_layer(gold).save(NODPI / "launcher_coin_mono.webp", quality=95, method=6)
     big_gold, big_beige = launcher_layer(gold, 1200), launcher_layer(beige, 1200)
-    for file, layer, kind in (("основной-сукно-золотая", big_gold, "cloth"), ("запасной-сукно-бежевая", big_beige, "cloth"), ("запасной-зелёный-бежевая", big_beige, "green")):
+    for file, layer, kind in (("основной-сукно-золотая", big_gold, "malachite"), ("запасной-сукно-бежевая", big_beige, "cloth"), ("запасной-зелёный-бежевая", big_beige, "green")):
         preview(layer, kind).save(PREVIEW / f"{file}.png", optimize=True)
     total = sum(f.stat().st_size for f in NODPI.glob("*.webp"))
     print(f"Иконок: {len(icons)}, графика в приложении: {total // 1024} КБ")

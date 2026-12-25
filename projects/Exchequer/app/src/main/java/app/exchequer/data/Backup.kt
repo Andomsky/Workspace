@@ -16,7 +16,8 @@ data class BackupFile(val app: String, val format: Int, val createdAt: String, v
 
 object Backup {
     private const val APP = "Exchequer"
-    private const val FORMAT = 1
+    /** 2: в правилах бюджета перерасход переносится отдельно от остатка. */
+    private const val FORMAT = 2
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     const val MIME = "application/json"
@@ -44,8 +45,14 @@ object Backup {
         if (file.app != APP) throw BackupException("Это не резервная копия Exchequer.")
         if (file.format > FORMAT) throw BackupException("Копия сделана более новой версией приложения. Обновите Exchequer и повторите.")
         if (!file.data.isConsistent()) throw BackupException("В копии не хватает части данных, файл повреждён.")
-        return file
+        return if (file.format < 2) file.copy(data = file.data.splitCarry()) else file
     }
+
+    /** До формата 2 один тумблер переносил и остаток, и перерасход, а включённый позже перенос забывал прошедшие дни. */
+    private fun Tables.splitCarry() = copy(
+        rules = rules.map { it.copy(carryDebt = it.carryOver) },
+        settings = settings + Setting(Keys.RECOUNT_CARRY, "true"),
+    )
 
     /** Все ссылки между таблицами должны вести на существующие записи. */
     private fun Tables.isConsistent(): Boolean {
@@ -58,7 +65,7 @@ object Backup {
         return categories.isNotEmpty() &&
             operations.all { account(it.accountId) && account(it.toAccountId) && category(it.categoryId) } &&
             scheduled.all { account(it.accountId) && account(it.toAccountId) && category(it.categoryId) } &&
-            rules.all { it.budgetId in budgetIds } &&
+            rules.all { it.budgetId in budgetIds && it.passTo.all { share -> share.budgetId == Share.SELF || share.budgetId in budgetIds } } &&
             budgets.all { budget -> rules.any { it.budgetId == budget.id } } &&
             links.all { it.ruleId in ruleIds && it.categoryId in categoryIds }
     }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,21 +22,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.exchequer.R
 import app.exchequer.data.AccountType
-import app.exchequer.data.CategoryKind
+import app.exchequer.data.Keys
 import app.exchequer.data.OpType
 import app.exchequer.domain.AccountState
+import app.exchequer.domain.CategorySum
+import app.exchequer.domain.Flow
 import app.exchequer.domain.NEWEST_FIRST
 import app.exchequer.domain.byCategory
+import app.exchequer.domain.flow
 import app.exchequer.ui.Route
 import app.exchequer.ui.Ui
 import app.exchequer.ui.actions
 import app.exchequer.ui.finance.CategoryBlock
+import app.exchequer.ui.finance.DayBlock
 import app.exchequer.ui.finance.OperationRow
 import app.exchequer.ui.finance.PeriodBar
 import app.exchequer.ui.finance.slices
+import app.exchequer.ui.finance.toggled
 import app.exchequer.ui.ledger
 import app.exchequer.ui.money
 import app.exchequer.ui.nav
@@ -49,57 +56,122 @@ import app.exchequer.ui.parts.IconAction
 import app.exchequer.ui.parts.Page
 import app.exchequer.ui.parts.Panel
 import app.exchequer.ui.parts.Progress
+import app.exchequer.ui.parts.SectionTitle
 import app.exchequer.ui.parts.Segments
 import app.exchequer.ui.parts.SoftButton
+import app.exchequer.ui.parts.Turnover
 
-private enum class CardTab { EXPENSE, INCOME, MOVES }
+private enum class CardTab { INCOME, EXPENSE, ALL }
 
-/** Карточка счёта: остаток или долг, быстрые действия и операции за выбранный период. */
+/**
+ * Карточка счёта: остаток или долг, быстрые действия и операции за выбранный период.
+ * Полученные переводы стоят среди доходов, отправленные среди расходов: здесь важно, что пришло на счёт и что с него ушло.
+ */
 @Composable
 fun AccountScreen(id: Long) {
     val data = ledger
     val nav = nav
+    val actions = actions
     val state = data.states[id]
     if (state == null) {
         Page({ BackBar("Счёт", nav::back) }) { Empty("Счёта больше нет", "") }
         return
     }
     val account = state.account
+    val byDays = data.prefs.accountByDays
     var shift by rememberSaveable { mutableIntStateOf(0) }
-    var tab by rememberSaveable { mutableStateOf(if (account.inExpenses) CardTab.EXPENSE else CardTab.MOVES) }
+    var tab by rememberSaveable { mutableStateOf(if (account.inExpenses) CardTab.EXPENSE else CardTab.ALL) }
+    // Дни всегда раскрыты. Свёрнутые вручную помнятся, пока не сменится вкладка или период.
+    var closed by rememberSaveable(tab, byDays, shift) { mutableStateOf(longArrayOf()) }
     val period = data.billing.shifted(data.today, shift)
     val operations = remember(data, id, period) { data.operations.filter { it.date in period && (it.accountId == id || it.toAccountId == id) } }
+    val (came, gone) = remember(operations) { operations.mapNotNull { it.flow(id) }.partition { it.incoming } }
+    val flows = when (tab) {
+        CardTab.INCOME -> came
+        CardTab.EXPENSE -> gone
+        CardTab.ALL -> came + gone
+    }
     Page({ BackBar(account.name, nav::back) { IconAction(R.drawable.ic_edit, "Редактировать счёт", { nav.go(Route.EditAccount(id)) }) } }) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
             item(key = "state") { StatePanel(state) }
             item(key = "period") {
                 PeriodBar(shift, { shift = it }, Modifier.padding(top = 8.dp))
                 Segments(
-                    listOf(CardTab.INCOME to "Доходы", CardTab.EXPENSE to "Расходы", CardTab.MOVES to "Переводы"), tab, { tab = it },
+                    listOf(CardTab.INCOME to "Доходы", CardTab.EXPENSE to "Расходы", CardTab.ALL to "Всё"), tab, { tab = it },
                     Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
                 )
             }
-            if (tab == CardTab.MOVES) {
-                val moves = operations.filter { it.isTransferLike || it.type == OpType.ADJUSTMENT }.sortedWith(NEWEST_FIRST)
-                if (moves.isEmpty()) item(key = "no-moves") { Panel { Empty("Переводов нет", "Здесь видны переводы, погашения и корректировки за период.") } }
-                items(moves, key = { it.id }) { Panel(Modifier.padding(bottom = 8.dp)) { OperationRow(it, showDate = true, seenFrom = id) } }
-            } else {
-                val kind = if (tab == CardTab.EXPENSE) CategoryKind.EXPENSE else CategoryKind.INCOME
-                val sums = byCategory(operations.filter { it.accountId == id }, kind)
-                item(key = "chart") {
-                    Panel(Modifier.padding(bottom = 12.dp), PaddingValues(16.dp)) {
+            item(key = "chart") {
+                Panel(padding = PaddingValues(16.dp)) {
+                    if (tab == CardTab.ALL) {
+                        // У долга корректировка меняет сам долг: вырос долг, значит денег стало меньше.
+                        val adjusted = operations.filter { it.type == OpType.ADJUSTMENT }.sumOf { it.amount + it.interestPart }
+                        Turnover(came.sumOf { it.sum }, gone.sumOf { it.sum }, if (account.type.isLiability) -adjusted else adjusted, account.currency)
+                    } else {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Donut(data.slices(sums, 7, Ui.colors), if (kind == CategoryKind.EXPENSE) "Расходы" else "Доходы", account.currency)
+                            Donut(data.slices(byCategory(flows), 7, Ui.colors), if (tab == CardTab.EXPENSE) "Расходы" else "Доходы", account.currency)
                         }
                     }
                 }
-                if (sums.isEmpty()) {
-                    item(key = "none") { Panel { Empty(if (kind == CategoryKind.EXPENSE) "Расходов нет" else "Доходов нет", "По этому счёту за период ничего не записано.") } }
+            }
+            item(key = "order") {
+                Segments(
+                    listOf(false to "По категориям", true to "По дням"), byDays, { actions.set(Keys.ACCOUNT_BY_DAYS, it) },
+                    Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                )
+            }
+            val adjustments = if (tab == CardTab.ALL) operations.filter { it.type == OpType.ADJUSTMENT } else emptyList()
+            when {
+                flows.isEmpty() && adjustments.isEmpty() -> item(key = "none") {
+                    Panel {
+                        Empty(
+                            when (tab) { CardTab.INCOME -> "Доходов нет"; CardTab.EXPENSE -> "Расходов нет"; CardTab.ALL -> "Операций нет" },
+                            "По этому счёту за период ничего не записано.",
+                        )
+                    }
                 }
-                items(sums, key = { "category-${it.categoryId}" }) { CategoryBlock(it, account.currency, showCount = true) }
+                byDays -> {
+                    val sums = flows.groupBy { it.operation.date }
+                    val days = (flows.map { it.operation } + adjustments).groupBy { it.date }.toSortedMap(reverseOrder())
+                    items(days.entries.toList(), key = { "day-${it.key}" }) { (date, list) ->
+                        DayBlock(date, list, date.toEpochDay() !in closed, { closed = closed.toggled(date) }, Modifier.animateItem(), seenFrom = id, mixed = tab == CardTab.ALL) {
+                            DaySums(sums[date].orEmpty(), signed = tab == CardTab.ALL, account.currency)
+                        }
+                    }
+                }
+                tab == CardTab.ALL -> {
+                    categoryRows("Пришло", "came", byCategory(came), account.currency, id) { Ui.colors.income }
+                    categoryRows("Ушло", "gone", byCategory(gone), account.currency, id) { Ui.colors.expense }
+                    if (adjustments.isNotEmpty()) {
+                        item(key = "adjustments") { SectionTitle("Корректировки", Modifier.padding(top = 0.dp).animateItem()) }
+                        items(adjustments.sortedWith(NEWEST_FIRST), key = { "adjustment-${it.id}" }) {
+                            Panel(Modifier.animateItem().padding(bottom = 8.dp)) { OperationRow(it, showDate = true, seenFrom = id) }
+                        }
+                    }
+                }
+                else -> categoryRows(null, "own", byCategory(flows), account.currency, id) { null }
             }
         }
     }
+}
+
+private fun LazyListScope.categoryRows(title: String?, group: String, sums: List<CategorySum>, currency: String, accountId: Long, tone: @Composable () -> Color?) {
+    if (sums.isEmpty()) return
+    if (title != null) item(key = group) { SectionTitle(title, Modifier.animateItem()) }
+    items(sums, key = { "$group-${it.categoryId}" }) { CategoryBlock(it, currency, Modifier.animateItem(), seenFrom = accountId, tone = tone()) }
+}
+
+/** Итоги дня: [signed], когда рядом стоят и доходы, и расходы. */
+@Composable
+private fun DaySums(flows: List<Flow>, signed: Boolean, currency: String) {
+    val (came, gone) = flows.partition { it.incoming }.let { (a, b) -> a.sumOf { it.sum } to b.sumOf { it.sum } }
+    val style = Ui.tabular(Ui.strong)
+    if (!signed) {
+        Text(money(came + gone, currency), style = style, color = Ui.colors.text)
+        return
+    }
+    if (came > 0) Text(money(came, currency, plus = true), style = style, color = Ui.colors.income)
+    if (gone > 0) Text(money(-gone, currency), style = style, color = Ui.colors.expense, modifier = Modifier.padding(start = 10.dp))
 }
 
 @OptIn(ExperimentalLayoutApi::class)

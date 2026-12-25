@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «Сукно» под монетой для темы «Гранат»: тёмно-красное, светлее в центре. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:centerX="0.5" android:centerY="0.42" android:endColor="#3C1012" android:gradientRadius="62dp" android:startColor="#7E2A2C" android:type="radial" />
+</shape>

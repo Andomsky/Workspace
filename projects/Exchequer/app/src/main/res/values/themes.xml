@@ -11,6 +11,27 @@
         <item name="postSplashScreenTheme">@style/Theme.Exchequer</item>
     </style>
 
+    <!-- Заставка в цвете выбранной темы: её включает system/LauncherIcon.kt, и только с Android 12. -->
+    <style name="Theme.Exchequer.Start.Garnet">
+        <item name="windowSplashScreenBackground">#581B1D</item>
+    </style>
+
+    <style name="Theme.Exchequer.Start.Lapis">
+        <item name="windowSplashScreenBackground">#213D67</item>
+    </style>
+
+    <style name="Theme.Exchequer.Start.Amber">
+        <item name="windowSplashScreenBackground">#683B00</item>
+    </style>
+
+    <style name="Theme.Exchequer.Start.Porphyry">
+        <item name="windowSplashScreenBackground">#4E1F4B</item>
+    </style>
+
+    <style name="Theme.Exchequer.Start.Sandstone">
+        <item name="windowSplashScreenBackground">#573C2B</item>
+    </style>
+
     <!-- Окно быстрого ввода лежит поверх рабочего стола. -->
     <style name="Theme.Exchequer.Quick">
         <item name="android:windowIsTranslucent">true</item>

@@ -1,77 +1,124 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Цвета здесь только для образца в списке виджетов, цвета выбранной темы накладывает TodayWidget. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_back"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="16dp"
-    android:paddingEnd="8dp">
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_back"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_back"
+        android:tint="@color/card" />
 
     <LinearLayout
-        android:id="@+id/widget_text"
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_weight="1"
         android:gravity="center_vertical"
-        android:orientation="vertical">
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="8dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:includeFontPadding="false"
-            android:text="@string/widget_today"
-            android:textColor="@color/soft"
-            android:textSize="12sp" />
+        <LinearLayout
+            android:id="@+id/widget_text"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="vertical">
 
-        <TextView
-            android:id="@+id/widget_sum"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:autoSizeMaxTextSize="20sp"
-            android:autoSizeMinTextSize="12sp"
-            android:autoSizeTextType="uniform"
-            android:fontFamily="sans-serif-medium"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:text="0 ₽"
-            android:textColor="@color/text"
-            android:textSize="20sp" />
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="@string/widget_today"
+                android:textColor="@color/soft"
+                android:textSize="12sp" />
 
-        <!-- Мелкая строка видна, только если сегодня гасили долги. На узком виджете шрифт уменьшается, чтобы сумма не обрезалась. -->
-        <TextView
-            android:id="@+id/widget_note"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:autoSizeMaxTextSize="11sp"
-            android:autoSizeMinTextSize="8sp"
-            android:autoSizeStepGranularity="0.5sp"
-            android:autoSizeTextType="uniform"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:textColor="@color/soft"
-            android:textSize="11sp"
-            android:visibility="gone" />
+            <TextView
+                android:id="@+id/widget_sum"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:autoSizeMaxTextSize="20sp"
+                android:autoSizeMinTextSize="12sp"
+                android:autoSizeTextType="uniform"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="0 ₽"
+                android:textColor="@color/text"
+                android:textSize="20sp" />
+
+            <!-- Мелкая строка видна, только если сегодня гасили долги. На узком виджете шрифт уменьшается, чтобы сумма не обрезалась. -->
+            <TextView
+                android:id="@+id/widget_note"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:autoSizeMaxTextSize="11sp"
+                android:autoSizeMinTextSize="8sp"
+                android:autoSizeStepGranularity="0.5sp"
+                android:autoSizeTextType="uniform"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/soft"
+                android:textSize="11sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/widget_minus"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:contentDescription="@string/widget_expense"
+            android:foreground="?android:attr/selectableItemBackgroundBorderless">
+
+            <ImageView
+                android:id="@+id/widget_minus_back"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:src="@drawable/widget_button"
+                android:tint="@color/accent_soft" />
+
+            <ImageView
+                android:id="@+id/widget_minus_icon"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:padding="11dp"
+                android:src="@drawable/widget_minus"
+                android:tint="@color/accent" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/widget_plus"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="8dp"
+            android:contentDescription="@string/widget_income"
+            android:foreground="?android:attr/selectableItemBackgroundBorderless">
+
+            <ImageView
+                android:id="@+id/widget_plus_back"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:src="@drawable/widget_button"
+                android:tint="@color/accent" />
+
+            <ImageView
+                android:id="@+id/widget_plus_icon"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:padding="11dp"
+                android:src="@drawable/widget_plus"
+                android:tint="@color/on_accent" />
+        </FrameLayout>
     </LinearLayout>
-
-    <ImageView
-        android:id="@+id/widget_minus"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:background="@drawable/widget_button_soft"
-        android:contentDescription="@string/widget_expense"
-        android:padding="11dp"
-        android:src="@drawable/widget_minus" />
-
-    <ImageView
-        android:id="@+id/widget_plus"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:layout_marginStart="8dp"
-        android:background="@drawable/widget_button"
-        android:contentDescription="@string/widget_income"
-        android:padding="11dp"
-        android:src="@drawable/widget_plus" />
-</LinearLayout>
+</FrameLayout>

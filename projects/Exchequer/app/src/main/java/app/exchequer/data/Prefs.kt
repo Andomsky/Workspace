@@ -5,6 +5,19 @@ import java.time.LocalDate
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** Из чего будто бы сделаны иконки, одно на все темы. Бронза: их родная сепия. */
+enum class IconMetal(val title: String) { BRONZE("Бронза"), SILVER("Серебро"), BRASS("Латунь") }
+
+/** Цвета приложения. У каждой темы есть светлая и тёмная половина. */
+enum class ColorTheme(val title: String) {
+    MALACHITE("Малахит"),
+    GARNET("Гранат"),
+    LAPIS("Лазурит"),
+    AMBER("Янтарь"),
+    PORPHYRY("Порфир"),
+    SANDSTONE("Песчаник"),
+}
+
 /** Стиль значков категорий: кольцо с окантовкой (Б) или перекрашенная иконка (В). */
 enum class IconStyle { RING, TINTED }
 
@@ -19,11 +32,15 @@ object Keys {
     const val BILLING_DAY = "billing_day"
     const val NUMBER_STYLE = "number_style"
     const val THEME = "theme"
+    const val COLOR_THEME = "color_theme"
     const val ICON_STYLE = "icon_style"
+    const val ICON_METAL = "icon_metal"
+    const val ICON_BY_THEME = "icon_by_theme"
     const val CURRENCY = "currency"
     const val CHART = "chart"
     const val CHART_BY_BUDGETS = "chart_by_budgets"
     const val FINANCE_TAB = "finance_tab"
+    const val ACCOUNT_BY_DAYS = "account_by_days"
     const val CUSTOM_COLORS = "custom_colors"
     const val SHADE = "shade_notification"
     const val WIDGET_ACCOUNT = "widget_account"
@@ -36,6 +53,9 @@ object Keys {
     const val CHART_ACCOUNTS_OFF = "accounts_chart_accounts_off"
     const val CHART_SPAN = "accounts_chart_span"
 
+    /** Отметка, что данные достались от версии до 1.2: переносы нужно один раз пересчитать. */
+    const val RECOUNT_CARRY = "recount_carry"
+
     /** Привязаны к конкретному телефону: в резервную копию не попадают. */
     val deviceOnly = setOf(BACKUP_FOLDER, LAST_AUTO_BACKUP, SHADE, LAST_REMINDER, ASKED_NOTIFICATIONS)
 }
@@ -45,11 +65,17 @@ data class Prefs(private val map: Map<String, String> = emptyMap()) {
     val billingDay: Int get() = map[Keys.BILLING_DAY]?.toIntOrNull()?.takeIf { it in 1..31 } ?: 1
     val numberStyle: NumberStyle get() = NumberStyle.of(map[Keys.NUMBER_STYLE])
     val theme: ThemeMode get() = pick(Keys.THEME, ThemeMode.SYSTEM)
+    val colorTheme: ColorTheme get() = pick(Keys.COLOR_THEME, ColorTheme.MALACHITE)
+    val iconMetal: IconMetal get() = pick(Keys.ICON_METAL, IconMetal.SILVER)
     val iconStyle: IconStyle get() = pick(Keys.ICON_STYLE, IconStyle.RING)
+
+    /** Значок на рабочем столе и заставка берут цвет темы. */
+    val iconByTheme: Boolean get() = map[Keys.ICON_BY_THEME] != "false"
     val currency: String get() = map[Keys.CURRENCY] ?: "RUB"
     val chart: ChartKind get() = pick(Keys.CHART, ChartKind.PIE)
     val chartByBudgets: Boolean get() = map[Keys.CHART_BY_BUDGETS] == "true"
     val financeTab: FinanceTab get() = pick(Keys.FINANCE_TAB, FinanceTab.CATEGORIES)
+    val accountByDays: Boolean get() = map[Keys.ACCOUNT_BY_DAYS] == "true"
     val customColors: List<Int> get() = map[Keys.CUSTOM_COLORS].list().mapNotNull { it.toIntOrNull() }
     val shade: Boolean get() = map[Keys.SHADE] == "true"
     val widgetAccount: Long? get() = map[Keys.WIDGET_ACCOUNT]?.toLongOrNull()

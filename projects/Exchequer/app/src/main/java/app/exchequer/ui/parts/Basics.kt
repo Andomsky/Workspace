@@ -1,6 +1,10 @@
 package app.exchequer.ui.parts
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,20 +41,29 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -175,17 +188,21 @@ fun TextAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     ) { Text(text, style = Ui.medium, color = if (enabled) color else Ui.colors.soft.copy(alpha = 0.5f)) }
 }
 
-/** Карточка: белая на сливочном фоне, с тонкой линией вместо тени. */
+/**
+ * Карточка с тонкой линией вместо тени. [gesture] получает касания раньше нажатия:
+ * так удержание поднимает карточку и не срабатывает заодно как нажатие.
+ */
 @Composable
 fun Panel(
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(0.dp),
+    gesture: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
         modifier.fillMaxWidth().clip(CardShape).background(Ui.colors.card).border(1.dp, Ui.colors.line, CardShape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(padding),
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).then(gesture).padding(padding),
         content = content,
     )
 }
@@ -234,15 +251,27 @@ fun SoftButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     }
 }
 
-/** Переключатель из двух–четырёх вариантов. */
+/** Переключатель из двух–четырёх вариантов. Подсветка переезжает к выбранному. */
 @Composable
 fun <T> Segments(options: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
-    Row(modifier.clip(FieldShape).background(Ui.colors.inset).padding(3.dp)) {
-        for ((value, text) in options) {
+    val places = remember(options.size) { mutableStateListOf(*Array(options.size) { Rect.Zero }) }
+    val target = places.getOrNull(options.indexOfFirst { it.first == chosen }) ?: Rect.Zero
+    // Первое место занимаем сразу: ехать подсветке ещё неоткуда.
+    var ready by remember { mutableStateOf(false) }
+    val left by animateFloatAsState(target.left, if (ready) tween(260, easing = FastOutSlowInEasing) else snap(), label = "подсветка слева")
+    val width by animateFloatAsState(target.width, if (ready) tween(260, easing = FastOutSlowInEasing) else snap(), label = "ширина подсветки")
+    LaunchedEffect(target.width > 0) { if (target.width > 0) ready = true }
+    val pill = Ui.colors.card
+    Row(
+        modifier.clip(FieldShape).background(Ui.colors.inset).padding(3.dp).drawBehind {
+            if (width > 0) drawRoundRect(pill, Offset(left, target.top), Size(width, target.height), CornerRadius(13.dp.toPx()))
+        },
+    ) {
+        options.forEachIndexed { i, (value, text) ->
             val on = value == chosen
             Box(
                 Modifier.weight(1f, fill = !compact).heightIn(min = if (compact) 34.dp else 40.dp)
-                    .clip(RoundedCornerShape(13.dp)).background(if (on) Ui.colors.card else Color.Transparent)
+                    .onPlaced { places[i] = it.boundsInParent() }.clip(RoundedCornerShape(13.dp))
                     .clickable(role = Role.Tab) { onChoose(value) }.semantics { selected = on }
                     .padding(horizontal = if (compact) 9.dp else 6.dp),
                 contentAlignment = Alignment.Center,
@@ -295,12 +324,21 @@ fun FieldRow(
 }
 
 @Composable
-fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, hint: String? = null, enabled: Boolean = true) {
+fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    hint: String? = null,
+    enabled: Boolean = true,
+    lead: (@Composable () -> Unit)? = null,
+) {
     Row(
         modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
             .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (lead != null) Box(Modifier.padding(end = 14.dp)) { lead() }
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = Ui.medium, color = Ui.colors.text)
             if (hint != null) Text(hint, style = Ui.small, color = Ui.colors.soft)
@@ -385,8 +423,9 @@ fun Empty(title: String, hint: String, modifier: Modifier = Modifier, action: (@
 @Composable
 fun Progress(part: Float, modifier: Modifier = Modifier, height: Dp = 6.dp) {
     val color = usageColor(part)
-    Box(modifier.fillMaxWidth().height(height).clip(CircleShape).background(color.copy(alpha = 0.18f))) {
-        Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(height).clip(CircleShape).background(color))
+    val appearance = rememberAppearance(part)
+    Box(modifier.fillMaxWidth().height(height).appears(appearance).clip(CircleShape).background(color.copy(alpha = 0.18f))) {
+        Box(Modifier.fillMaxWidth().grow(appearance, part).height(height).clip(CircleShape).background(color))
     }
 }
 

@@ -6,7 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTextEquals
@@ -14,25 +16,34 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.exchequer.data.AccountType
 import app.exchequer.data.AppDatabase
+import app.exchequer.data.Budget
+import app.exchequer.data.BudgetRule
 import app.exchequer.data.CategoryKind
+import app.exchequer.data.Cycle
 import app.exchequer.data.Ledger
 import app.exchequer.data.OpType
 import app.exchequer.data.OperationDraft
 import app.exchequer.data.Repository
+import app.exchequer.data.Share
+import app.exchequer.domain.d
 import app.exchequer.domain.rub
 import app.exchequer.system.spentToday
 import app.exchequer.ui.accounts.template
@@ -44,6 +55,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -345,5 +357,172 @@ class FlowTest {
         tapLabel(); note.assertIsFocused()
         assertEquals(TextRange("Рынок".length), note.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
         tap("5 ₽".replace(' ', '\u00A0')); waitFor("Плюс"); note.assertIsNotFocused()
+    }
+
+    /** Держит карточку, ведёт на [by] точек и отпускает. */
+    private fun holdAndDrag(text: String, by: Float) {
+        waitFor(text)
+        rule.waitForIdle()
+        rule.mainClock.autoAdvance = false
+        val node = rule.onAllNodes(hasText(text)).onFirst()
+        node.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(700)
+        repeat(20) {
+            rule.onAllNodes(isRoot()).onFirst().performTouchInput { moveBy(Offset(0f, by / 20)) }
+            rule.mainClock.advanceTimeByFrame()
+        }
+        rule.onAllNodes(isRoot()).onFirst().performTouchInput { up() }
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+    }
+
+    private fun plan(name: String) = data().engine.plans.first { it.budget.name == name }
+
+    @Test fun `остаток передаётся другому бюджету`() {
+        start()
+        tap("Меню"); tap("Бюджеты", last = true); tap("Создать бюджет")
+        write("Название", "Отпуск"); tap("Путешествия"); tap("Только на остатках"); shot("budget-remains")
+        tap("Сохранить")
+        rule.waitUntil(5_000) { data().engine.plans.size == 1 }
+        waitFor("Остатки других: 0 ₽".replace("0 ₽", "0\u00A0₽"))
+
+        // Цифры, которых нет на экране под панелью: там стоят счётчики бюджетов у категорий.
+        tap("Создать бюджет"); tap("Нажмите, чтобы изменить"); type("5000"); tap("Готово")
+        write("Название", "Еда"); tap("Продукты")
+        tap("Передавать остаток"); waitFor("Кому передавать остаток"); tap("Отпуск", last = true); shot("budget-receiver"); tap("Готово", last = true)
+        waitFor("Кому"); shot("budget-passes")
+        tap("Сохранить")
+        rule.waitUntil(5_000) { data().engine.plans.size == 2 }
+        val food = plan("Еда").rules.single().rule
+        val trip = plan("Отпуск").rules.single().rule
+        assertEquals(listOf(Share(plan("Отпуск").budget.id)) to false, food.passTo to food.carryOver)
+        assertEquals("свой лимит не нужен, полученное копится", true to true, trip.onlyReceived to trip.carryOver)
+        val february = runBlocking { Ledger(repo.snapshot(), d("5.2.2027")) }
+        assertEquals("за декабрь и январь накопилось по пять тысяч", 10_000.rub, february.engine.view(february.engine.plans.first { it.budget.name == "Отпуск" }, february.period)!!.cycle.limit)
+
+        tap("Отпуск"); waitFor("Сюда передают остаток: «Еда»"); tap("Отмена")
+    }
+
+    @Test fun `остаток раздаётся нескольким ползунками, вместе всегда сто процентов`() {
+        start()
+        runBlocking {
+            for (name in listOf("Еда", "Отпуск", "Подарки", "Ремонт")) repo.saveBudget(
+                Budget(name = name, startDate = d("1.12.2026")), BudgetRule(budgetId = 0, validFrom = TODAY, amount = 1_000.rub, cycle = Cycle.MONTH),
+                setOf(data().categories.first().id), emptySet(), data().billing,
+            )
+        }
+        fun percents() = plan("Еда").rules.last().rule.passTo.map { it.percent }
+        fun shown(name: String) = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress) and hasContentDescription("Доля «$name»"))
+            .fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current.toInt()
+        fun slide(name: String, to: Float) {
+            rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress) and hasContentDescription("Доля «$name»")).performSemanticsAction(SemanticsActions.SetProgress) { it(to) }
+            rule.waitForIdle()
+        }
+
+        tap("Бюджеты"); tap("Еда"); tap("Передавать остаток")
+        for (name in listOf("Ремонт", "Отпуск", "Подарки")) tap(name, last = true)
+        tap("Готово", last = true); waitFor("3 бюджета".replace(' ', '\u00A0')); waitFor("Отпуск, Подарки, Ремонт")
+        assertTrue("без настройки поровну", rule.onAllNodes(hasText("получит «Отпуск»", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        tap("Сохранить")
+        rule.waitUntil(5_000) { plan("Еда").rules.last().rule.passTo.size == 3 }
+        assertEquals(listOf(null, null, null), percents())
+
+        tap("Еда"); tap("По процентам")
+        assertEquals(listOf(34, 33, 33), listOf("Отпуск", "Подарки", "Ремонт").map(::shown))
+        slide("Отпуск", 50f)
+        assertEquals("двигаешь один, сдвигаются остальные", listOf(50, 25, 25), listOf("Отпуск", "Подарки", "Ремонт").map(::shown))
+        tap("Закрепить долю «Отпуск»"); slide("Подарки", 100f); shot("shares-limit")
+        assertEquals("дальше закреплённых 50 не пускает", listOf(50, 50, 0), listOf("Отпуск", "Подарки", "Ремонт").map(::shown))
+        slide("Подарки", 30f)
+        assertEquals("«Отпуск» под замком стоит", listOf(50, 30, 20), listOf("Отпуск", "Подарки", "Ремонт").map(::shown))
+        tap("По процентам")
+        assertEquals("повторное нажатие ничего не сбросило", listOf(50, 30, 20), listOf("Отпуск", "Подарки", "Ремонт").map(::shown))
+        tap("Открыть замок «Отпуск»"); tap("Закрепить долю «Ремонт»")
+        tap("Прибавить долю «Подарки»"); tap("Прибавить долю «Подарки»"); tap("Убавить долю «Подарки»")
+        assertEquals(listOf(49, 31, 20), listOf("Отпуск", "Подарки", "Ремонт").map(::shown))
+        tap("Сохранить")
+        rule.waitUntil(5_000) { percents() == listOf(49, 31, 20) }
+        assertEquals("замок запоминается", listOf(false, false, true), plan("Еда").rules.last().rule.passTo.map { it.locked })
+        val february = runBlocking { Ledger(repo.snapshot(), d("5.1.2027")) }
+        val got = february.engine.plans.drop(1).map { february.engine.view(it, february.period)!!.cycle.received }
+        assertEquals("тысяча за декабрь", listOf(490.rub, 310.rub, 200.rub), got)
+
+        tap("Еда"); tap("Перенос остатка")
+        assertEquals("с переносом появился ползунок «Себе»", listOf(26, 33, 21, 20), listOf("Себе", "Отпуск", "Подарки", "Ремонт").map(::shown))
+        tap("Закрепить долю «Себе»"); tap("Закрепить долю «Отпуск»"); slide("Подарки", 1f)
+        waitFor("Сгорит 20 %: остальные доли закреплены, и недостающее никто не получит.".replace("20 %", "20\u00A0%"))
+        tap("Сохранить")
+        rule.waitUntil(5_000) { percents() == listOf(26, 33, 1, 20) }
+        assertTrue(plan("Еда").rules.last().rule.carryOver)
+    }
+
+    @Test fun `бюджеты переставляются удержанием, а удержание без движения ничего не открывает`() {
+        start()
+        runBlocking {
+            for (name in listOf("Первый", "Второй", "Третий")) repo.saveBudget(
+                Budget(name = name, startDate = d("1.12.2026")), BudgetRule(budgetId = 0, validFrom = TODAY, amount = 100.rub, cycle = Cycle.MONTH),
+                setOf(data().categories.first().id), emptySet(), data().billing,
+            )
+        }
+        tap("Бюджеты"); waitFor("Третий")
+        rule.onNodeWithText("Первый").performScrollTo()
+        holdAndDrag("Третий", by = -900f)
+        rule.waitUntil(5_000) { data().engine.plans.map { it.budget.name } == listOf("Третий", "Первый", "Второй") }
+        holdAndDrag("Первый", by = 0f)
+        assertEquals("редактор не открылся", 0, rule.onAllNodes(hasText("Сохранить")).fetchSemanticsNodes().size)
+        tap("Меню"); tap("Бюджеты", last = true); waitFor("Ежемесячно")
+        holdAndDrag("Третий", by = 260f)
+        rule.waitUntil(5_000) { data().engine.plans.map { it.budget.name }.indexOf("Третий") > 0 }
+        tap("Второй"); waitFor("Сохранить")
+    }
+
+    @Test fun `курсор в сумме ставится пальцем`() {
+        start()
+        tap("Добавить операцию"); tap("Продукты"); type("1200")
+        // Сами цифры, без полей вокруг: вместе с ними это одна кнопка.
+        fun sum(text: String) = rule.onNode(hasText(text.replace(' ', '\u00A0')), useUnmergedTree = true)
+        waitFor("1 200 ₽".replace(' ', '\u00A0'))
+        // Ведём палец по сумме влево до упора: курсор встаёт перед первой цифрой.
+        sum("1 200 ₽").performTouchInput { swipe(centerRight, Offset(0f, center.y), 300) }
+        rule.waitForIdle(); shot("cursor")
+        type("5")
+        sum("51 200 ₽").performTouchInput { click(centerRight) }
+        tap("Стереть, долгое нажатие стирает всё"); tap("Плюс"); type("30")
+        waitFor("5 150 ₽".replace(' ', '\u00A0')); shot("cursor-expression")
+        // Нажатие на пустое место слева продолжает ввод, а не перескакивает в начало.
+        rule.onNode(hasText("5 120".replace(' ', '\u00A0'), substring = true), useUnmergedTree = true).performTouchInput { click(centerLeft) }
+        type("5")
+        waitFor("5 425 ₽".replace(' ', '\u00A0'))
+    }
+
+    @Test fun `дни раскрыты, свёрнутый снова раскрывается при возвращении на вкладку`() {
+        start()
+        val account = data().accounts.first().id
+        runBlocking {
+            for ((date, note) in listOf(d("24.12.2026") to "Сегодняшнее", d("20.12.2026") to "Давнее")) repo.save(
+                OperationDraft(type = OpType.EXPENSE, date = date, amount = 10.rub, accountId = account, categoryId = data().categories.first().id, note = note),
+            )
+        }
+        tap("Дни"); waitFor("Сегодняшнее"); waitFor("Давнее"); shot("days-open")
+        tap("20 декабря"); gone("Давнее")
+        // Вкладка запоминается через базу: нажать следующую раньше, чем откроется эта, значит её не открыть.
+        tap("Категории"); waitFor("100 %".replace(' ', '\u00A0')); tap("Дни"); waitFor("Давнее")
+    }
+
+    @Test fun `в карточке счёта переводы стоят по направлению`() {
+        start()
+        val (cash, card) = data().accounts.map { it.id }
+        runBlocking {
+            repo.save(OperationDraft(type = OpType.TRANSFER, date = TODAY, amount = 700.rub, accountId = cash, toAccountId = card))
+            repo.save(OperationDraft(type = OpType.EXPENSE, date = TODAY, amount = 100.rub, accountId = card, categoryId = data().categories.first().id))
+        }
+        fun nbsp(text: String) = text.replace(' ', '\u00A0')
+        tap("Счета"); tap("Дебетовая карта")
+        waitFor("Продукты"); assertEquals(0, rule.onAllNodes(hasText("Переводы")).fetchSemanticsNodes().size)
+        tap("Доходы"); waitFor("Переводы"); waitFor(nbsp("700 ₽"))
+        tap("Всё"); waitFor("Пришло"); waitFor(nbsp("+600 ₽"))
+        tap("По дням"); waitFor("24 декабря"); waitFor(nbsp("+700 ₽")); waitFor(nbsp("−100 ₽")); shot("account-all-days")
+        tap("Назад"); tap("Наличные")
+        tap("Расходы"); waitFor("Наличные → Дебетовая карта"); waitFor(nbsp("−700 ₽"))
     }
 }

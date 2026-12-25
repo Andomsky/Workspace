@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Подложка значка «Сукно»: тёмно-зелёная, светлее в центре. -->
+<!-- «Сукно» под монетой для темы «Малахит». Цвет выбрал владелец: самое светлое место ровно #1F4A39, к краям мягко темнее. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient android:centerX="0.5" android:centerY="0.42" android:endColor="#143428" android:gradientRadius="62dp" android:startColor="#306850" android:type="radial" />
+    <gradient android:centerColor="#1F4A39" android:centerX="0.5" android:centerY="0.42" android:endColor="#132C22" android:gradientRadius="62dp" android:startColor="#1F4A39" android:type="radial" />
 </shape>

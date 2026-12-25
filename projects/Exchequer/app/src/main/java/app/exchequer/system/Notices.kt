@@ -9,10 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import app.exchequer.App
-import app.exchequer.MainActivity
+import app.exchequer.HomeActivity
 import app.exchequer.R
 import app.exchequer.data.Keys
 import app.exchequer.data.Ledger
@@ -51,8 +52,9 @@ object Notices {
         val stamp = data.today.toString()
         if (!allowed(context) || data.prefs.lastReminder == stamp) return
         repository.set(Keys.LAST_REMINDER, stamp)
-        tomorrow(data)?.let { (title, lines) -> show(context, ID_TOMORROW, title, lines) }
-        today(data)?.let { (title, lines) -> show(context, ID_TODAY, title, lines) }
+        val color = data.prefs.look.now(context).accent.toArgb()
+        tomorrow(data)?.let { (title, lines) -> show(context, ID_TOMORROW, title, lines, color) }
+        today(data)?.let { (title, lines) -> show(context, ID_TODAY, title, lines, color) }
     }
 
     fun tomorrow(data: Ledger): Pair<String, List<String>>? {
@@ -80,10 +82,10 @@ object Notices {
     private fun Ledger.sum(plan: Scheduled) = money(plan.amount, account(plan.accountId)?.currency ?: "RUB")
 
     @SuppressLint("MissingPermission") // разрешение проверено в allowed()
-    private fun show(context: Context, id: Int, title: String, lines: List<String>) {
+    private fun show(context: Context, id: Int, title: String, lines: List<String>, color: Int) {
         if (!allowed(context)) return
         val notice = NotificationCompat.Builder(context, PLANS)
-            .setSmallIcon(R.drawable.ic_stat).setColor(context.getColor(R.color.accent))
+            .setSmallIcon(R.drawable.ic_stat).setColor(color)
             .setContentTitle(title).setContentText(lines.first())
             .setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
             .setContentIntent(openApp(context)).setAutoCancel(true).build()
@@ -92,14 +94,14 @@ object Notices {
 
     /** Постоянное уведомление для быстрого ввода. Если его смахнули, вернётся при следующем обновлении. */
     @SuppressLint("MissingPermission")
-    fun showQuick(context: Context, today: TodaySpent, on: Boolean) {
+    fun showQuick(context: Context, today: TodaySpent, on: Boolean, look: Look) {
         val manager = NotificationManagerCompat.from(context)
         if (!on || !allowed(context)) {
             manager.cancel(ID_QUICK)
             return
         }
         val notice = NotificationCompat.Builder(context, QUICK)
-            .setSmallIcon(R.drawable.ic_stat).setColor(context.getColor(R.color.accent))
+            .setSmallIcon(R.drawable.ic_stat).setColor(look.now(context).accent.toArgb())
             .setContentTitle("Сегодня: ${today.spent}")
             .setContentText(today.repaid?.let { "В том числе погашение долгов $it" } ?: "Записать операцию")
             .setOngoing(true).setSilent(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_STATUS)
@@ -112,7 +114,7 @@ object Notices {
     }
 
     fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
-        context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        context, 0, Intent(context, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 }
@@ -134,6 +136,11 @@ fun Ledger.spentToday(): TodaySpent {
 /** Перерисовывает виджет и уведомление: нужно после полуночи, когда сумма дня обнуляется. */
 suspend fun App.refreshSurfaces() {
     val data = Ledger(repository.snapshot(), LocalDate.now())
-    TodayWidget.update(this, data.spentToday())
-    Notices.showQuick(this, data.spentToday(), data.prefs.shade)
+    drawSurfaces(data)
+}
+
+fun App.drawSurfaces(data: Ledger) {
+    val look = data.prefs.look
+    TodayWidget.update(this, data.spentToday(), look)
+    Notices.showQuick(this, data.spentToday(), data.prefs.shade, look)
 }

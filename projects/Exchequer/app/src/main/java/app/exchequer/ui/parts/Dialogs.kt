@@ -98,6 +98,7 @@ private fun DialogButton(text: String, @DrawableRes icon: Int?, back: Color, ink
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    CoversScreen()
     ModalBottomSheet(
         onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Ui.colors.background, contentColor = Ui.colors.text,
@@ -111,13 +112,22 @@ fun Sheet(title: String, onClose: () -> Unit, content: @Composable ColumnScope.(
 
 /** Список, из которого выбирают одно значение. */
 @Composable
-fun <T> ChoiceSheet(title: String, options: List<T>, chosen: T?, label: (T) -> String, onChoose: (T) -> Unit, onClose: () -> Unit, hint: (T) -> String? = { null }) {
+fun <T> ChoiceSheet(
+    title: String,
+    options: List<T>,
+    chosen: T?,
+    label: (T) -> String,
+    onChoose: (T) -> Unit,
+    onClose: () -> Unit,
+    hint: (T) -> String? = { null },
+    lead: (@Composable (T) -> Unit)? = null,
+) {
     Sheet(title, onClose) {
         Panel(Modifier.weight(1f, fill = false)) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 options.forEachIndexed { i, option ->
                     if (i > 0) Divider()
-                    ChoiceRow(label(option), hint(option), option == chosen) { onChoose(option); onClose() }
+                    ChoiceRow(label(option), hint(option), option == chosen, lead?.let { { it(option) } }) { onChoose(option); onClose() }
                 }
             }
         }

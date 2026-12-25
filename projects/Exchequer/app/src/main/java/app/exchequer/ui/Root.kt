@@ -87,6 +87,9 @@ import app.exchequer.ui.operation.EditOperationScreen
 import app.exchequer.ui.operation.EditPlanScreen
 import app.exchequer.ui.operation.NewOperationScreen
 import app.exchequer.ui.parts.AskDialog
+import app.exchequer.ui.parts.CoversScreen
+import app.exchequer.ui.parts.Curtain
+import app.exchequer.ui.parts.LocalCurtain
 import app.exchequer.ui.plans.PlansScreen
 import app.exchequer.ui.settings.AppearanceScreen
 import app.exchequer.ui.settings.BillingDayScreen
@@ -101,8 +104,8 @@ fun Context.inRussian(): Context = createConfigurationContext(Configuration(reso
 /** Тема и данные, которые нужны любому экрану. */
 @Composable
 fun AppFrame(data: Ledger, actions: Actions, content: @Composable () -> Unit) {
-    ExchequerTheme(data.prefs.theme) {
-        CompositionLocalProvider(LocalLedger provides data, LocalActions provides actions, content = content)
+    ExchequerTheme(data.prefs.colorTheme, data.prefs.theme) {
+        CompositionLocalProvider(LocalLedger provides data, LocalActions provides actions, LocalCurtain provides remember { Curtain() }, content = content)
     }
 }
 
@@ -151,6 +154,7 @@ private fun Shell() {
     val entry by controller.currentBackStackEntryAsState()
     val home = entry?.destination?.hasRoute<Route.Finance>() == true
     CompositionLocalProvider(LocalNav provides nav) {
+        if (drawer.currentValue == DrawerValue.Open) CoversScreen()
         ModalNavigationDrawer(
             drawerContent = {
                 Menu { route ->

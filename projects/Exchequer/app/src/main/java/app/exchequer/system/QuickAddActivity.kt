@@ -39,7 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.exchequer.MainActivity
+import app.exchequer.HomeActivity
 import app.exchequer.R
 import app.exchequer.app
 import app.exchequer.data.CategoryKind
@@ -57,6 +57,7 @@ import app.exchequer.ui.money
 import app.exchequer.ui.parts.AccountSheet
 import app.exchequer.ui.parts.Badge
 import app.exchequer.ui.parts.CalculatorPad
+import app.exchequer.ui.parts.CalculatorSaver
 import app.exchequer.ui.parts.CalculatorValue
 import app.exchequer.ui.parts.CardShape
 import app.exchequer.ui.parts.Empty
@@ -82,7 +83,7 @@ class QuickAddActivity : ComponentActivity() {
                     QuickAdd(
                         income, onClose = ::finish,
                         onOpenApp = {
-                            startActivity(Intent(this, MainActivity::class.java))
+                            startActivity(Intent(this, HomeActivity::class.java))
                             finish()
                         },
                         onSaved = { text ->
@@ -118,7 +119,7 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
     val data = ledger
     val actions = actions
     var income by rememberSaveable { mutableStateOf(startIncome) }
-    var text by rememberSaveable { mutableStateOf("") }
+    var sum by rememberSaveable(stateSaver = CalculatorSaver) { mutableStateOf(Calculator()) }
     var categoryId by rememberSaveable { mutableStateOf<Long?>(null) }
     // По умолчанию последний счёт, которым пользовался сам виджет. В приложении счёт по-прежнему не выбран.
     var accountId by rememberSaveable { mutableStateOf(data.prefs.widgetAccount?.takeIf { id -> data.spendingAccounts.any { it.id == id } }) }
@@ -126,7 +127,6 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
 
     val kind = if (income) CategoryKind.INCOME else CategoryKind.EXPENSE
     val categories = remember(data, kind) { data.frequentFirst(kind) }
-    val sum = Calculator(text)
     val account = data.account(accountId)
     val category = data.category(categoryId)?.takeIf { it.kind == kind }
 
@@ -163,7 +163,7 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
                 MainButton("Открыть приложение", onOpenApp, sides)
                 return@Column
             }
-            CalculatorValue(sum, account?.currency ?: data.currency, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp))
+            CalculatorValue(sum, account?.currency ?: data.currency, { sum = it }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp))
             LazyRow(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 items(categories, key = { it.id }) { item ->
                     Column(
@@ -175,7 +175,7 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
                     }
                 }
             }
-            CalculatorPad(sum, { text = it.text }, sides, keyHeight = 48.dp)
+            CalculatorPad(sum, { sum = it }, sides, keyHeight = 48.dp)
             Column(sides.padding(top = 10.dp)) {
                 StepButton(
                     if (income) "Записать доход" else "Записать расход", ::save,
@@ -188,7 +188,7 @@ fun QuickAdd(startIncome: Boolean, onClose: () -> Unit, onOpenApp: () -> Unit, o
                 )
             }
             // Маленькая кнопка смены счёта появляется, когда начали вводить сумму.
-            if (text.isNotEmpty()) {
+            if (sum.text.isNotEmpty()) {
                 Row(sides.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (account == null) "Счёт не выбран" else "${if (income) "На счёт" else "Со счёта"}: ${account.name}", style = Ui.small, color = Ui.colors.soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     TextAction(if (account == null) "Выбрать" else "Сменить счёт", { pickAccount = true })

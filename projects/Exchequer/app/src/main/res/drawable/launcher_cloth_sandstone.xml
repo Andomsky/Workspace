@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «Сукно» под монетой для темы «Песчаник»: песочно-коричневое, светлее в центре. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:centerX="0.5" android:centerY="0.42" android:endColor="#3A2619" android:gradientRadius="62dp" android:startColor="#7E5B45" android:type="radial" />
+</shape>

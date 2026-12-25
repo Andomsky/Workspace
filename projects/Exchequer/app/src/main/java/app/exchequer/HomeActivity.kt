@@ -8,16 +8,20 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.exchequer.system.LauncherIcon
 import app.exchequer.system.refreshSurfaces
 import app.exchequer.ui.AppFrame
 import app.exchequer.ui.AppRoot
 import app.exchequer.ui.Ui
 import app.exchequer.ui.inRussian
 
-class MainActivity : ComponentActivity() {
+class HomeActivity : ComponentActivity() {
     override fun attachBaseContext(base: Context) = super.attachBaseContext(base.inRussian())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,6 +32,8 @@ class MainActivity : ComponentActivity() {
             val data by app.repository.ledger.collectAsStateWithLifecycle()
             data?.let {
                 AppFrame(it, app.actions) {
+                    val back = Ui.colors.background.toArgb()
+                    SideEffect { window.setBackgroundDrawable(back.toDrawable()) }
                     // Тема приложения может отличаться от темы телефона: значки в строке состояния следуют за ней.
                     val dark = Ui.colors.dark
                     LaunchedEffect(dark) {
@@ -47,5 +53,10 @@ class MainActivity : ComponentActivity() {
             newDay()
             refreshSurfaces()
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) app.repository.ledger.value?.let { LauncherIcon.follow(this, it.prefs) }
     }
 }
