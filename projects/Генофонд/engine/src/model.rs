@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use crate::blend::Blend;
 use crate::lips::Lips;
+use crate::marks::Marks;
 use crate::relief::Relief;
 use crate::ruler::Ruler;
 use crate::seam::Seams;
@@ -116,6 +117,8 @@ pub struct Model {
     pub blend: Blend,
     pub ruler: Ruler,
     pub relief: Relief,
+    /// Места на коже для родинок и витилиго.
+    pub marks: Marks,
     /// Кромки век и губ.
     pub seams: Seams,
     pub lips: Lips,
@@ -251,6 +254,7 @@ impl Model {
         let race = genofond_core::Race::of("human");
         Model {
             relief: Relief::new(&rest, skin, &masks, &sliders, |s, side| ruler.reach(race, s, side)),
+            marks: Marks::new(&rest, skin, &masks),
             torso: Torso::new(&rest, |i| fat_places[i][4], &layers),
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,

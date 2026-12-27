@@ -7,7 +7,7 @@ use crate::widgets::{self, Change, Icon, Row, Typing};
 use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
 use genofond_core::person::{ADULT, BEARDS, DYES, HAIRSTYLES, MAX_AGE, MAX_MOLES, Mole};
 use genofond_core::random::Random;
-use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, metabolism, place, units};
+use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, growth, marks, metabolism, place, units};
 use genofond_engine::{Framing, LONGEST_BELT, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 
@@ -371,8 +371,11 @@ impl App {
                 self.saved.person.hairstyle = HAIRSTYLES[i].0.into();
                 self.changed("Причёска");
             }
-            if self.saved.person.sex == Sex::Male && self.saved.person.age >= 14.0 {
-                note(ui, "Борода и усы");
+            if growth::hairstyle(&self.saved.person) != self.saved.person.hairstyle {
+                note(ui, if self.saved.person.age < growth::FUZZ { "У младенцев волос ещё нет. Эта причёска появится, когда персонаж подрастёт." } else { "У малышей волосы короткие. Эта причёска появится с четырёх лет." });
+            }
+            if self.saved.person.sex == Sex::Male && self.saved.person.age >= growth::FIRST_STUBBLE {
+                note(ui, if self.saved.person.age < growth::BEARD { "Борода и усы. До 18 лет видна только щетина." } else { "Борода и усы" });
                 let (list, now) = styles(&BEARDS, &self.saved.person.beard);
                 if let Some(i) = widgets::chips(ui, "beards", &list, Some(now)) {
                     self.saved.person.beard = BEARDS[i].0.into();
@@ -395,6 +398,12 @@ impl App {
             }
             for s in list {
                 self.slider(ui, s, false);
+                // Рисунок веснушек и родинок показываем сразу под их числом, и в простом режиме тоже.
+                match s {
+                    Slider::Freckles if !precise => self.slider(ui, Slider::FreckleKind, false),
+                    Slider::Moles if !precise => self.slider(ui, Slider::MoleKind, false),
+                    _ => {}
+                }
             }
         }
         if group == Group::Skin {
@@ -532,6 +541,21 @@ impl App {
 
     fn slider(&mut self, ui: &mut Ui, s: Slider, with_group: bool) {
         let info = s.info();
+        if let Some(kinds) = kinds(s) {
+            // У вида нет «больше» и «меньше», поэтому вместо ползунка кнопки. Без самих отметин он не нужен.
+            let shown = match s { Slider::FreckleKind => Slider::Freckles, Slider::MoleKind => Slider::Moles, _ => Slider::Vitiligo };
+            if self.saved.person.get(shown) < 0.5 {
+                return;
+            }
+            note(ui, info.name);
+            let list: Vec<(usize, &str)> = kinds.iter().copied().enumerate().collect();
+            if let Some(k) = widgets::chips(ui, info.id, &list, Some(marks::kind(self.saved.person.get(s), kinds.len()))) {
+                self.saved.person.set(s, marks::value(k, kinds.len()));
+                self.changed(info.name);
+                self.history.close();
+            }
+            return;
+        }
         let value = self.saved.person.get(s);
         let label = if with_group { format!("{}: {}", info.group.name(), info.name) } else { info.name.to_string() };
         let tall = (s == Slider::Height).then(|| units::height_cm(&self.saved.person));
@@ -551,6 +575,16 @@ impl App {
             }
             None => {}
         }
+    }
+}
+
+/// Виды отметин на коже: у этих ползунков вместо числа названия.
+fn kinds(s: Slider) -> Option<&'static [&'static str]> {
+    match s {
+        Slider::FreckleKind => Some(&marks::FRECKLE_KINDS),
+        Slider::MoleKind => Some(&marks::MOLE_KINDS),
+        Slider::VitiligoKind => Some(&marks::VITILIGO_KINDS),
+        _ => None,
     }
 }
 

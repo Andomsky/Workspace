@@ -216,7 +216,12 @@ sliders! {
     AgeSag "age_sag" Skin Detail false 50 "Склонность к обвисанию" "слабая" "сильная";
     AgeDroop "age_droop" Skin Detail false 50 "Склонность к мешкам и складкам" "слабая" "сильная";
     AgeWrinkle "age_wrinkle" Skin Detail false 50 "Склонность к мелким морщинам" "слабая" "сильная";
-    MolePlace "mole_place" Skin Detail false 50 "Рисунок родинок" "" "";
+    FreckleKind "freckle_kind" Skin Detail false 8 "Где веснушки" "" "";
+    MoleKind "mole_kind" Skin Detail false 8 "Рисунок родинок" "" "";
+    MolePlace "mole_place" Skin Detail false 50 "Место веснушек и родинок" "" "";
+    Vitiligo "vitiligo" Skin Detail false 0 "Витилиго" "нет" "вся кожа";
+    VitiligoKind "vitiligo_kind" Skin Detail false 10 "Вид витилиго" "" "";
+    VitiligoPlace "vitiligo_place" Skin Detail false 50 "Место пятен витилиго" "" "";
 
     // Волосы
     HairDark "hair_dark" Hair Color true 70 "Тёмный пигмент" "светлые" "чёрные";

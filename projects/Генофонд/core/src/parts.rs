@@ -24,6 +24,8 @@ pub enum Part {
     Beard,
     Graying,
     Marks,
+    /// Витилиго: болезнь кожи, поэтому отдельно от веснушек и родинок.
+    Vitiligo,
     Aging,
     /// Куда уходит жир: живот, бока, бёдра, ягодицы, руки и голени, лицо.
     FatPlace,
@@ -32,15 +34,15 @@ pub enum Part {
     Metabolism,
     /// Склонность к ожирению как к болезни.
     Obesity,
-    /// Асимметрия и рисунок родинок случайны при рождении и детям не передаются.
+    /// Асимметрия, места родинок и пятен случайны при рождении и детям не передаются.
     Asymmetry,
 }
 
 impl Part {
     /// Всё, что наследуется.
-    pub const ALL: [Part; 20] = [
+    pub const ALL: [Part; 21] = [
         Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body, Part::Height,
-        Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Marks, Part::Aging,
+        Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Marks, Part::Vitiligo, Part::Aging,
         Part::FatPlace, Part::Breast, Part::Metabolism, Part::Obesity,
     ];
     /// Части, у которых форма зависит от основы народа.
@@ -63,6 +65,7 @@ impl Part {
             Part::Beard => "Борода",
             Part::Graying => "Седина",
             Part::Marks => "Веснушки и родинки",
+            Part::Vitiligo => "Витилиго",
             Part::Aging => "Старение",
             Part::FatPlace => "Куда уходит жир",
             Part::Breast => "Грудь",
@@ -83,8 +86,9 @@ impl Part {
             HairCurl | HairVolume => Part::HairKind,
             BeardDensity => Part::Beard,
             Graying => Part::Graying,
-            Freckles | Moles => Part::Marks,
-            MolePlace => Part::Asymmetry,
+            Freckles | Moles | FreckleKind | MoleKind => Part::Marks,
+            Vitiligo | VitiligoKind => Part::Vitiligo,
+            MolePlace | VitiligoPlace => Part::Asymmetry,
             SkinAging | AgeSag | AgeDroop | AgeWrinkle => Part::Aging,
             Breast => Part::Breast,
             FatGain | MuscleGain => Part::Metabolism,
@@ -113,7 +117,7 @@ impl Part {
             Part::Mouth => Group::Mouth,
             Part::Ears => Group::Ears,
             Part::Body | Part::Height => Group::Body,
-            Part::SkinTone | Part::Marks | Part::Aging => Group::Skin,
+            Part::SkinTone | Part::Marks | Part::Vitiligo | Part::Aging => Group::Skin,
             Part::HairColor | Part::HairKind | Part::Beard | Part::Graying => Group::Hair,
             Part::FatPlace | Part::Breast | Part::Metabolism | Part::Obesity => Group::Fat,
             Part::Asymmetry => Group::Asymmetry,

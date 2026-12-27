@@ -1,6 +1,7 @@
 //! Форма человека: где лежит каждая точка с учётом всех ползунков, возраста и роста.
 
 use crate::blend;
+use crate::marks::Patches;
 use crate::pose::{self, Motion};
 use crate::model::{Hair, Model};
 use crate::relief::shapes_face;
@@ -28,8 +29,10 @@ pub struct Shape {
     pub kept: [f32; COUNT],
     /// На какой высоте над полом босые ступни: толщина подошвы сапог.
     pub barefoot: f32,
-    /// Родовые родинки, посаженные на кожу: место на нейтральном теле и радиус.
+    /// Родинки, посаженные на кожу: место на нейтральном теле и радиус. Сначала родовые, потом обычные.
     pub moles: Vec<Vec4>,
+    /// Пятна витилиго.
+    pub patches: Patches,
     /// Куда сдвинуть точки века, чтобы закрыть глаза, а точки туловища, чтобы кожа ушла под
     /// подпоясанную тунику. И какими тогда станут нормали.
     pub closing: Vec<Vec3>,
@@ -174,7 +177,8 @@ impl Shape {
         let closed_normals = self::normals(&closed, &model.triangles);
 
         let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, kept, barefoot,
-            moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).collect() };
+            moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
+            patches: model.marks.vitiligo(p) };
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
         model.torso.hang(model, &bones, &mut shape.points, scale * waist::size(p.age), waist.belted);
         shape.normals = self::normals(&shape.points, &model.triangles);
@@ -570,7 +574,7 @@ mod tests {
         use genofond_core::Slider::*;
         // Губы лепит `lips`, остальные ползунки рисует шейдер или причёска: готовых сдвигов точек у них нет.
         let painted = [LipFullness, LipShape, LipsOut, MouthTall, MouthCorners, UpperLip, LowerLip, UpperLipMiddle, BowWidth, LipEnds, LipLine, LipSplit, FatGain, MuscleGain, ObesityRisk, Lashes, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
-            Blush, Freckles, Moles, MolePlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
+            Blush, Freckles, Moles, MolePlace, FreckleKind, MoleKind, Vitiligo, VitiligoKind, VitiligoPlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
         let model = Model::load();
         for s in Slider::ALL {
             let [low, high] = &model.sliders[s as usize];

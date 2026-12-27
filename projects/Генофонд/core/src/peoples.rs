@@ -163,7 +163,7 @@ pub fn dress(p: &mut Person, random: &mut Random) {
             p.set_base(gene.part, base);
         }
     }
-    for s in Slider::ALL.into_iter().filter(|s| s.info().role != Role::Color && !matches!(s, Slider::Freckles | Slider::Moles | Slider::MolePlace | Slider::ObesityRisk)) {
+    for s in Slider::ALL.into_iter().filter(|s| s.info().role != Role::Color && !matches!(s, Slider::Freckles | Slider::Moles | Slider::MolePlace | Slider::FreckleKind | Slider::MoleKind | Slider::Vitiligo | Slider::VitiligoKind | Slider::VitiligoPlace | Slider::ObesityRisk)) {
         let together: f32 = BUILD.iter().zip(build).flat_map(|(b, own)| b.iter().filter(|(x, _)| *x == s).map(move |(_, k)| k * own)).sum();
         let shift = (together + random.bell(0.0, own_spread(s))).clamp(-20.0, 20.0);
         p.set(s, (p.get(s) + shift).round());

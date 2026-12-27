@@ -15,12 +15,17 @@ struct Scene {
     trim: vec4f,       // w: в короткой рубахе
     brow: vec4f,       // половина толщины, изгиб, наклон, длина
     brow_more: vec4f,  // промежуток, закраска кожи под волосами, завиток, пушистость
-    marks: vec4f,      // веснушки, родинки, рисунок родинок, щетина
-    age: vec4f,        // крупные морщины, мелкие морщины, 0, пигментные пятна
+    marks: vec4f,      // веснушки, 0, место отметин, щетина
+    age: vec4f,        // крупные морщины, мелкие морщины, сколько родинок, пигментные пятна
     gaze: vec4f,       // взгляд в координатах головы; w: вид ресниц
     sky_top: vec4f,
     sky_bottom: vec4f, // w: насколько густы брови, у малышей меньше
-    moles: array<vec4f, 10>, // родовые родинки: место на нейтральном теле, радиус
+    freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело
+    // Витилиго (engine/src/marks.rs): предел, сторона, размах неровностей, сколько очагов; очаги; рисунок края.
+    patch_reach: vec4f,
+    patch_centres: array<vec4f, 12>,
+    patch_cloud: vec4f,
+    moles: array<vec4f, 64>, // родинки: место на нейтральном теле, радиус
 };
 
 @group(0) @binding(0) var<uniform> scene: Scene;
@@ -280,11 +285,9 @@ fn spot(p: vec2f, centre: vec2f, size: vec2f) -> f32 {
 
 // --- Кожа ---------------------------------------------------------------------------
 
-fn freckles(p: vec2f) -> f32 {
-    let amount = scene.marks.x;
-    let where_ = spot(vec2f(abs(p.x), p.y), vec2f(0.24, 7.10), vec2f(0.34, 0.20))
-               + spot(p, vec2f(0.0, 7.14), vec2f(0.14, 0.16)) + 0.30 * spot(p, vec2f(0.0, 7.85), vec2f(0.5, 0.25));
-    let grid = p * 24.0;
+/// Веснушки: мелкие пятнышки, своё в каждой клетке развёртки. Чем больше `amount`, тем больше клеток занято.
+fn speckles(at: vec2f, amount: f32) -> f32 {
+    let grid = at * 24.0 + floor(scene.marks.z * 100.0) * 13.7;
     var out = 0.0;
     for (var x = -1.0; x <= 1.0; x += 1.0) {
         for (var y = -1.0; y <= 1.0; y += 1.0) {
@@ -292,26 +295,73 @@ fn freckles(p: vec2f) -> f32 {
             let seed = vec2f(hash(cell), hash(cell + 17.3));
             let d = distance(grid, cell + 0.2 + 0.6 * seed);
             let size = 0.13 + 0.22 * hash(cell + 5.1);
-            out = max(out, (1.0 - smoothstep(size * 0.55, size, d)) * step(hash(cell + 9.7), amount * min(where_, 1.0) * 1.05));
+            out = max(out, (1.0 - smoothstep(size * 0.55, size, d)) * step(hash(cell + 9.7), amount));
         }
     }
     return out;
 }
 
-fn moles(p: vec2f) -> f32 {
-    var places = array<vec2f, 8>(vec2f(0.17, 6.89), vec2f(-0.40, 6.98), vec2f(0.30, 6.55), vec2f(-0.13, 6.45),
-                                 vec2f(0.52, 7.30), vec2f(-0.30, 7.78), vec2f(0.44, 7.02), vec2f(-0.27, 6.68));
-    let count = scene.marks.y * 6.0;
-    let shift = u32(scene.marks.z * 7.99);
-    var out = 0.0;
-    for (var i = 0u; i < 6u; i++) {
-        var c = places[(i * 3u + shift) % 8u];
-        if (((i + shift) & 1u) == 1u) { c.x = -c.x; }
-        let on = clamp(count - f32(i), 0.0, 1.0);
-        let size = 0.0145 + 0.006 * hash(vec2f(f32(i), f32(shift)));           // от одного пикселя до четырёх
-        out = max(out, step(distance(p, c), size) * step(0.02, on));          // целыми пикселями, без полутеней
+/// Где веснушки: у каждого вида свой рисунок по лицу и телу.
+fn freckles(p: vec3f, at: vec2f, face: bool) -> f32 {
+    if (scene.marks.x <= 0.0) { return 0.0; }
+    let side = vec2f(abs(p.x), p.y);
+    let places = scene.freckles[0];
+    var where_ = 0.0;
+    if (face) {
+        where_ = places.x * spot(p.xy, vec2f(0.0, 7.14), vec2f(0.15, 0.17)) + places.y * spot(side, vec2f(0.34, 7.08), vec2f(0.26, 0.19))
+               + places.z * spot(p.xy, vec2f(0.0, 7.82), vec2f(0.50, 0.20)) + places.w * spot(p.xy, vec2f(0.0, 6.52), vec2f(0.42, 0.24));
+        where_ *= step(0.35, p.z);
+    } else {
+        // Плечи, верх груди и спины, наружная сторона рук.
+        let shoulders = spot(vec2f(abs(p.x), p.y), vec2f(1.20, 5.20), vec2f(0.95, 0.75));
+        where_ = scene.freckles[1].x * max(shoulders, 0.75 * smoothstep(1.8, 2.3, abs(p.x)));
     }
-    return out;
+    return speckles(at, scene.marks.x * min(where_, 1.0) * 1.05);
+}
+
+/// Родинки: обычные и родовые, целыми пикселями, без полутеней.
+fn moles(p: vec3f) -> f32 {
+    let count = u32(scene.age.z);
+    for (var i = 0u; i < count; i++) {
+        let m = scene.moles[i];
+        if (distance(p, m.xyz) < m.w) { return 1.0; }
+    }
+    return 0.0;
+}
+
+/// Случайный рисунок в целых числах: точно такой же считает `cloud` в engine/src/marks.rs.
+fn knot(c: vec3i, seed: u32) -> f32 {
+    let u = bitcast<vec3u>(c);
+    var h = (u.x * 0x8da6b343u) ^ (u.y * 0xd8163841u) ^ (u.z * 0xcb1ab31fu) ^ (seed * 0x9e3779b1u);
+    h = (h ^ (h >> 13u)) * 0x5bd1e995u;
+    return f32((h ^ (h >> 15u)) & 0xffffu) / 65535.0;
+}
+
+fn cloud(p: vec3f, seed: u32) -> f32 {
+    let i = vec3i(floor(p));
+    let f = p - floor(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let e = vec2i(0, 1);
+    return mix(mix(mix(knot(i, seed), knot(i + e.yxx, seed), u.x), mix(knot(i + e.xyx, seed), knot(i + e.yyx, seed), u.x), u.y),
+               mix(mix(knot(i + e.xxy, seed), knot(i + e.yxy, seed), u.x), mix(knot(i + e.xyy, seed), knot(i + e.yyy, seed), u.x), u.y), u.z);
+}
+
+/// Витилиго: 1 там, где кожа потеряла цвет, 0.35 на самой границе пятна. То же правило считает
+/// движок в `Patches::order`, поэтому доля белой кожи получается ровно такой, как просили.
+fn bleached(p: vec3f) -> f32 {
+    let reach = scene.patch_reach;
+    if (reach.x < -9.0) { return 0.0; }
+    let q = select(p, vec3f(abs(p.x), p.yz), reach.y == 0.0);
+    var away = 1e9;
+    for (var i = 0u; i < u32(reach.w); i++) {
+        away = min(away, distance(q, scene.patch_centres[i].xyz) * scene.patch_centres[i].w);
+    }
+    let seed = u32(scene.patch_cloud.z);
+    let wave = 1.3 * (cloud(q * scene.patch_cloud.x, seed) - 0.5) + 0.8 * (cloud(q * scene.patch_cloud.y, seed + 1u) - 0.5)
+             + 0.7 * (cloud(p * scene.patch_cloud.x, seed + 2u) - 0.5);
+    let other = select(1.2 * smoothstep(0.04, -0.08, p.x * reach.y), 0.0, reach.y == 0.0);
+    let order = away * (1.0 + 0.45 * wave) + reach.z * wave + other + 0.030 * (noise3(p * 47.0) - 0.5);
+    return max(step(order, reach.x), 0.35 * step(order, reach.x + 0.018));
 }
 
 /// Сколько брови в этой точке, 0..1.
@@ -436,7 +486,10 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let in = snapped(raw, select(coarse, fine, on_mouth));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
-    var color = scene.skin.rgb;
+    // Без пигмента кожа молочно-белая, чуть розовая: одинаковая у людей любого тона.
+    let pale = bleached(p);
+    let whitened = vec3f(0.84, 0.66, 0.58);
+    var color = mix(scene.skin.rgb, whitened, pale);
     var mirror = 0.024;                                                       // кожа отражает около 2,5% света
     var rough = 0.60 + 0.10 * scene.age.y;                                    // с годами суше
     var normal = normalize(in.normal);
@@ -475,7 +528,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
             let across = (lip_relief(p.xy + vec2f(e, 0.0)) - lip_relief(p.xy - vec2f(e, 0.0))) * near;
             normal = normalize(normal - vec3f(across * 0.72 * dry * lips, 0.0, 0.0));
             // Дно бороздок темнее и краснее, середина губы светлее краёв, цвет чуть пятнистый.
-            var tint = scene.lips.rgb * mix(vec3f(0.66, 0.50, 0.50), vec3f(1.10, 1.06, 1.06), relief);
+            var tint = mix(scene.lips.rgb, vec3f(0.70, 0.36, 0.32), pale) * mix(vec3f(0.66, 0.50, 0.50), vec3f(1.10, 1.06, 1.06), relief);
             tint *= (0.90 + 0.20 * noise(p.xy * 24.0)) * (0.92 + 0.16 * exp(-pow(p.x / 0.10, 2.0)));
             tint *= mix(vec3f(1.0), vec3f(0.76, 0.60, 0.60), exp(-reach / 0.30));          // внутри темнее и краснее
             tint *= select(vec3f(1.06), vec3f(0.96, 0.88, 0.88), above);                                 // верхняя губа смотрит вниз и темнее
@@ -488,10 +541,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
             mirror = mix(mirror, 0.036 * relief * open, lips);
             rough = mix(rough, mix(0.95, 0.38 * dry, open), lips);
         }
-        color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p.xy) * step(0.5, p.z) * (1.0 - lips) * 0.62);
-        let mole = moles(p.xy) * step(0.3, p.z);
-        color *= mix(vec3f(1.0), vec3f(0.36, 0.24, 0.20), mole);
-        mirror *= 1.0 - mole;                                                 // иначе на тёмной коже они светлеют
+        color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, head_uv, true) * (1.0 - lips) * (1.0 - pale) * 0.62);
         let lines = wrinkles(p, uv);
         normal = normalize(normal + lines.xyz);
         color *= mix(vec3f(1.0), vec3f(0.40, 0.29, 0.26), lines.w);
@@ -504,18 +554,17 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         color = mix(color, scene.hair.rgb * 0.60, scalp * 0.92);
         mirror *= 1.0 - max(stubble * 0.8, scalp);
         let b = brow(p);
-        color = mix(color, scene.hair.rgb * 0.62, b * 0.94 * scene.sky_bottom.w);
+        // В пятне витилиго волоски тоже белые.
+        color = mix(color, mix(scene.hair.rgb * 0.62, vec3f(0.78, 0.74, 0.70), step(0.9, pale)), b * 0.94 * scene.sky_bottom.w);
         mirror *= 1.0 - b;
     }
     if (!face) {                                                              // тело: тот же живой тон, что у лица
         color *= 1.0 + 0.045 * (hash(floor(side_uv * SKIN_PIXELS) + 0.5) - 0.5) + 0.06 * (noise3(p * 2.3) - 0.5);
+        color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, side_uv, false) * (1.0 - pale) * 0.55);
     }
-    for (var i = 0; i < 10; i++) {
-        let m = scene.moles[i];
-        let mole = step(distance(p, m.xyz), m.w);
-        color *= mix(vec3f(1.0), vec3f(0.36, 0.24, 0.20), mole);
-        mirror *= 1.0 - mole;
-    }
+    let mole = moles(p);
+    color *= mix(vec3f(1.0), vec3f(0.36, 0.24, 0.20), mole);
+    mirror *= 1.0 - mole;                                                     // иначе на тёмной коже они светлеют
     // Край кожи против света просвечивает тёплым.
     let s = Surface(color, vec3f(0.42, 0.22, 0.17), vec3f(mirror), clamp(rough, 0.2, 1.0), in.masks.w, color * vec3f(0.62, 0.36, 0.30) * (1.0 - mouth), 0.0);
     return vec4f(screen(lit(s, normal, in.world)), 1.0);

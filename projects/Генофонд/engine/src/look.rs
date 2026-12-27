@@ -1,10 +1,11 @@
 //! Внешний вид без формы: цвета из пигментов, брови, веснушки, морщины.
 
 use crate::camera::Camera;
+use crate::marks::CENTRES;
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
-use genofond_core::{Aging, Part, Person, Sex, Slider, growth};
+use genofond_core::{Aging, Part, Person, Sex, Slider, growth, marks};
 use glam::{Mat4, Vec3};
 
 /// То же, что struct Scene в shader.wgsl.
@@ -29,8 +30,15 @@ pub struct Scene {
     gaze: [f32; 4],
     sky_top: [f32; 4],
     sky_bottom: [f32; 4],
-    moles: [[f32; 4]; 10],
+    freckles: [[f32; 4]; 2],
+    patch_reach: [f32; 4],
+    patch_centres: [[f32; 4]; CENTRES],
+    patch_cloud: [f32; 4],
+    moles: [[f32; 4]; MOLES],
 }
+
+/// Сколько родинок помещается на человеке: родовые и обычные вместе.
+const MOLES: usize = 64;
 
 /// Что надето. В белье бывают только взрослые, см. `Outfit::allowed`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -164,12 +172,16 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
             smooth(0.15, 0.9, part(Slider::HairCurl)),
             if ["buzz", "afro", "curly"].contains(&growth::hairstyle(p)) { 1.0 } else { 0.0 },
         ],
-        marks: [part(Slider::Freckles), part(Slider::Moles), part(Slider::MolePlace), if growth::beard(p) == "none" { 0.0 } else { (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::beard_strength(p.age) }],
-        age: [aging.coarse, aging.fine, 0.0, aging.spots],
+        marks: [marks::freckles(p), 0.0, part(Slider::MolePlace), if growth::beard(p) == "none" { 0.0 } else { (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::beard_strength(p.age) }],
+        age: [aging.coarse, aging.fine, shape.moles.len().min(MOLES) as f32, aging.spots],
         gaze: with(gaze, lash_kind as f32),
         sky_top: with(linear(backdrop.top), 0.0),
         // У малышей брови светлые и редкие.
         sky_bottom: with(linear(backdrop.bottom), smooth(0.0, 7.0, p.age) * 0.72 + 0.28),
+        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, 0.0, 0.0, 0.0]] },
+        patch_reach: shape.patches.reach.to_array(),
+        patch_centres: shape.patches.centres.map(|c| c.to_array()),
+        patch_cloud: shape.patches.cloud.to_array(),
         moles: std::array::from_fn(|i| shape.moles.get(i).map_or([0.0, -99.0, 0.0, 0.0], |m| m.to_array())),
     }
 }

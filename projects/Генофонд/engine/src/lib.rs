@@ -4,6 +4,7 @@ mod blend;
 pub mod camera;
 pub mod lips;
 pub mod look;
+mod marks;
 pub mod model;
 pub mod pose;
 mod relief;

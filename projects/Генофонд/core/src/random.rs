@@ -1,6 +1,7 @@
 //! Случайные числа и случайный человек. Одинаковое зерно даёт одинаковый результат
 //! на любом устройстве.
 
+use crate::marks;
 use crate::metabolism;
 use crate::peoples;
 use crate::person::{DYES, Mole, Person, Sex};
@@ -57,13 +58,7 @@ impl Random {
         let mut p = Person { sex, ancestry, age: self.bell(31.0, 11.0).clamp(18.0, 78.0).round(), ..Default::default() };
         peoples::dress(&mut p, self);
         self.colors(&mut p);
-        // Веснушки бывают у светлокожих, чаще у рыжих. Родинки есть не у всех, и их немного.
-        let chance = if p.get(Slider::SkinTone) < 72.0 { 0.0 } else { p.ancestry[2] * (0.10 + p.get(Slider::HairRed) * 0.006) };
-        let freckles = if self.range(0.0, 1.0) < chance { self.range(12.0, 60.0) } else { 0.0 };
-        p.set(Slider::Freckles, freckles.round());
-        let moles = if self.range(0.0, 1.0) < 0.26 { self.range(18.0, 45.0) } else { 0.0 };
-        p.set(Slider::Moles, moles.round());
-        p.set(Slider::MolePlace, self.range(0.0, 100.0).round());
+        marks::settle(&mut p, self);
         // Родовые родинки на своих местах: у каждого четвёртого одна или две.
         if self.range(0.0, 1.0) < 0.25 {
             for _ in 0..1 + self.next() % 2 {
