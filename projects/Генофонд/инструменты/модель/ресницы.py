@@ -1,10 +1,12 @@
-"""Рисует данные/ресницы.png: десять видов ресниц, от едва заметных до кукольных.
+"""Рисует данные/ресницы.png: два набора по восемь видов ресниц, мужские и женские.
 
-Это только первый набросок. Картинку можно перерисовать в любом редакторе пикселей, движок
-берёт её прямо из файла, а этот скрипт больше не нужен. Правила:
-- вид занимает 32 точки в ширину и 16 в высоту, виды стоят слева направо, от редких к пышным;
-- одна точка это 1 мм, как пиксель глаза; справа внешний угол глаза;
-- верхние 10 строк это верхние ресницы (нижняя из них лежит на краю века), 6 строк под ними нижние;
+Это набросок, его можно перерисовать в любом редакторе картинок: движок берёт ресницы прямо из
+файла, а этот скрипт больше не нужен. Правила:
+- вид занимает 96 точек в ширину и 48 в высоту; верхний ряд мужские, нижний женские, в каждом
+  виды стоят слева направо, от редких к пышным;
+- одна точка это 1/3 мм: настоящая ресница тоньше волоса, при крупной точке выходит расчёска;
+- справа внешний угол глаза; верхние 30 строк это верхние ресницы (корни внизу, на строке 30),
+  18 строк под ними нижние (корни вверху);
 - важна только непрозрачность: цвет ресниц движок берёт от волос.
 """
 from pathlib import Path
@@ -12,60 +14,85 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-W, UP, DOWN = 32, 10, 6
+W, UP, DOWN, FINE = 96, 30, 18, 6                       # FINE: во сколько раз мельче рисуем, чтобы края были мягкими
 
 
-def kind(line, upper, lower=()):
-    """line: сила линии по краю века (1 или 2 точки толщиной). Ресница: место корня, длина, наклон вбок."""
-    art = np.zeros((UP + DOWN, W))
-    for x in range(1, W - 1):
-        edge = min(1, (x + 1) / 6, (W - x) / 3)                          # у внутреннего угла линия тает
-        art[UP - 1, x] = min(line, 1) * edge
-        if line > 1 and x > 5:
-            art[UP - 2, x] = (line - 1) * edge
-    for root, sign, lashes in ((UP - 1, -1, upper), (UP, 1, lower)):
-        for x, length, lean in lashes:
-            last = round(x)
-            for step in range(int(np.ceil(length))):
-                y, across = root + sign * step, round(x + lean * (step / max(length, 1)) ** 1.4 * length)
-                ink = min(1, length - step) * (1 if step < length * 0.6 else 0.75)
-                # Наклонную ресницу ведём ступенькой, а не через угол: иначе она рябит шахматкой.
-                for column in range(min(last, across), max(last, across) + 1):
-                    if 0 <= y < UP + DOWN and 0 <= column < W and (y < UP) == (root < UP):
-                        art[y, column] = max(art[y, column], ink)
-                last = across
-    return art
+def lash(art, root, sign, length, lean, curl, thick, ink):
+    """Одна ресница: тонкая дуга, к кончику сходит на нет. Длина и толщина в точках картинки."""
+    t = np.linspace(0, 1, 26)
+    x = root + length * (lean * t + curl * t * t)
+    y = UP + sign * length * np.sqrt(np.clip(1 - (lean * 0.6) ** 2, 0.2, 1)) * (t - 0.10 * t * t)
+    half = 0.5 * thick * (1 - t) ** 0.7 + 0.06
+    left, right = int((x.min() - 2) * FINE), int((x.max() + 2) * FINE)
+    top, bottom = int((y.min() - 1) * FINE), int((y.max() + 1) * FINE)
+    left, top, right, bottom = max(left, 0), max(top, 0), min(right, art.shape[1]), min(bottom, art.shape[0])
+    if left >= right or top >= bottom:
+        return
+    gx, gy = np.meshgrid((np.arange(left, right) + 0.5) / FINE, (np.arange(top, bottom) + 0.5) / FINE)
+    d = np.min(np.hypot(gx[..., None] - x, gy[..., None] - y) - half, axis=2)
+    cover = np.clip(0.5 - d * FINE, 0, 1) * ink
+    part = art[top:bottom, left:right]
+    np.maximum(part, cover, out=part)
 
 
-def fan(count, start, end, short, long, power=1.0, lean=(-0.15, 0.75), every=lambda k: 1.0):
-    """Веер: от внутреннего угла к внешнему ресницы длиннее и сильнее наклонены."""
-    t = np.linspace(0, 1, count)
-    return [(start + (end - start) * a, (short + (long - short) * a ** power) * every(k), lean[0] + (lean[1] - lean[0]) * a) for k, a in enumerate(t)]
+def draw(seed, count, length, ink, line, lower, shape=(0.45, 0.95, 1.0, 0.80), curl=0.10, spread=0.10, tufts=0, thick=0.95):
+    """Вид ресниц. length: длина самых длинных в долях полосы, shape: длина у внутреннего угла,
+    посередине, ближе к внешнему и в самом углу. lower: сколько нижних и какой длины."""
+    random = np.random.default_rng(seed)
+    upper, below = np.zeros(((UP + DOWN) * FINE, W * FINE)), np.zeros(((UP + DOWN) * FINE, W * FINE))
+    profile = lambda a: np.interp(a, [0.06, 0.50, 0.78, 0.98], shape)
+    for k in range(count):
+        a = 0.06 + 0.92 * (k + random.uniform(-0.35, 0.35)) / max(count - 1, 1)
+        if tufts:                                                     # пучки: корни сходятся по нескольку
+            a += 0.5 * (np.round(a * tufts) / tufts - a)
+        a = np.clip(a, 0.05, 0.985)
+        own = length * UP * 0.98 * profile(a) * random.uniform(0.72, 1.0)
+        lean = np.interp(a, [0, 0.35, 1], [-0.22, 0.02, 0.62]) + random.normal(0, spread)
+        lash(upper, a * W, -1, own, lean, curl * np.interp(a, [0, 0.4, 1], [-0.6, 0.5, 1.6]), thick * random.uniform(0.8, 1.15), ink * random.uniform(0.75, 1.0))
+    count, length = lower
+    for k in range(count):
+        a = np.clip(0.18 + 0.78 * (k + random.uniform(-0.3, 0.3)) / max(count - 1, 1), 0.12, 0.97)
+        own = length * DOWN * 0.95 * np.interp(a, [0.15, 0.7, 1], [0.6, 1.0, 0.8]) * random.uniform(0.65, 1.0)
+        lash(below, a * W, 1, own, np.interp(a, [0, 0.4, 1], [-0.20, 0.05, 0.55]) + random.normal(0, spread), 0.12, 0.75 * thick, 0.72 * ink * random.uniform(0.7, 1.0))
+    # Край века темнеет от корней: мягкая полоска, а не подводка.
+    y, x = np.mgrid[0:(UP + DOWN) * FINE, 0:W * FINE]
+    y, x = (y + 0.5) / FINE, (x + 0.5) / FINE
+    edge = np.clip(x / W / 0.18, 0, 1) * np.clip((1 - x / W) / 0.05, 0, 1)
+    band = line * np.clip(1 - (UP - y) / (1.2 + 2.2 * line), 0, 1) * (y < UP) * edge
+    upper = np.maximum(upper, band)
+    upper[UP * FINE:] = 0
+    below[:UP * FINE] = 0
+    art = np.maximum(upper, below)
+    return art.reshape(UP + DOWN, FINE, W, FINE).mean((1, 3))
 
 
-def tufts(places, long, spread):
-    """Пучки: у каждого общий корень, кончики расходятся."""
-    return [(x + d * 0.6, (long if d == 0 else long * 0.7) * (0.75 + 0.35 * x / W), d * spread + 0.45 * x / W) for x in places for d in (-1, 0, 1)]
-
-
-KINDS = [
-    ("едва заметные", kind(0.38, [])),
-    ("редкие короткие", kind(0.62, fan(6, 5, 28, 2, 3))),
-    ("короткие", kind(1.0, fan(10, 4, 29, 2, 3.4))),
-    ("обычные", kind(1.3, fan(9, 4, 28, 2.4, 5, 1.0), fan(5, 10, 27, 1.2, 2.2))),
-    ("пучками", kind(1.3, tufts([6, 12, 18, 24, 28.5], 5.2, 0.55), tufts([13, 24], 2.2, 0.6))),
-    ("к внешнему углу", kind(1.7, fan(8, 8, 28, 1.4, 7.5, 1.8, (0.0, 0.62)), fan(3, 22, 28, 1.4, 2.6, 1, (0.2, 0.5)))),
-    ("длинные", kind(1.3, fan(9, 4, 28, 4.0, 8.2, 0.8, (-0.2, 0.6)), fan(6, 9, 28, 1.4, 2.6))),
-    ("густые", kind(2.0, fan(13, 3, 29, 3, 5.4, 0.8, (-0.1, 0.45)), fan(9, 8, 29, 1.3, 2.4))),
-    ("густые длинные", kind(2.0, fan(13, 3, 29, 4.4, 9.0, 0.8, (-0.1, 0.5), every=lambda k: 1 if k % 2 else 0.72), fan(9, 8, 29, 1.6, 3.2, every=lambda k: 1 if k % 2 else 0.7))),
-    ("кукольные", kind(2.0, tufts([5, 10.5, 16, 21.5, 27], 8.6, 0.34) + fan(9, 4, 28, 2.6, 3.6, 1, (0, 0.2)), tufts([9, 15, 21, 27], 3.6, 0.5))),
+MEN = [
+    ("почти не видны", draw(1, 16, 0.34, 0.50, 0.12, (0, 0))),
+    ("редкие", draw(2, 24, 0.42, 0.62, 0.20, (8, 0.24))),
+    ("короткие", draw(3, 36, 0.40, 0.74, 0.28, (12, 0.26))),
+    ("обычные", draw(4, 42, 0.50, 0.80, 0.32, (16, 0.30))),
+    ("прямые", draw(5, 42, 0.56, 0.80, 0.30, (16, 0.28), curl=0.0, spread=0.05)),
+    ("густые", draw(6, 62, 0.52, 0.88, 0.42, (24, 0.32))),
+    ("длинные", draw(7, 46, 0.68, 0.84, 0.34, (20, 0.36))),
+    ("густые длинные", draw(8, 66, 0.68, 0.90, 0.46, (28, 0.38))),
+]
+WOMEN = [
+    ("скромные", draw(11, 38, 0.56, 0.82, 0.42, (14, 0.32))),
+    ("обычные", draw(12, 56, 0.70, 0.95, 0.66, (24, 0.40), thick=1.05)),
+    ("длинные", draw(13, 54, 0.90, 0.96, 0.66, (26, 0.46), curl=0.16, thick=1.05)),
+    ("густые", draw(14, 86, 0.74, 1.0, 0.84, (36, 0.44), thick=1.05)),
+    ("кошачьи", draw(15, 66, 0.98, 1.0, 0.76, (24, 0.44), shape=(0.28, 0.58, 1.0, 1.0), curl=0.22, thick=1.1)),
+    ("распахнутые", draw(16, 64, 0.96, 1.0, 0.70, (34, 0.52), shape=(0.60, 1.0, 0.88, 0.62), curl=0.06, thick=1.1)),
+    ("пушистые", draw(17, 104, 0.94, 1.0, 0.86, (44, 0.54), spread=0.17, thick=1.05)),
+    ("кукольные", draw(18, 88, 1.0, 1.0, 1.0, (46, 0.66), curl=0.20, tufts=13, thick=1.35)),
 ]
 
 
 def main():
-    sheet = np.zeros((UP + DOWN, W * len(KINDS), 4), np.uint8)
-    for k, (_, art) in enumerate(KINDS):
-        sheet[:, k * W:(k + 1) * W, 3] = np.round(np.clip(art, 0, 1) * 255)
+    sheet = np.zeros(((UP + DOWN) * 2, W * len(MEN), 4), np.uint8)
+    for row, kinds in enumerate((MEN, WOMEN)):
+        for k, (_, art) in enumerate(kinds):
+            sheet[row * (UP + DOWN):(row + 1) * (UP + DOWN), k * W:(k + 1) * W, 3] = np.round(np.clip(art, 0, 1) * 255)
     path = Path(__file__).resolve().parents[2] / "данные/ресницы.png"
     if path.exists():
         raise SystemExit(f"{path} уже есть. Чтобы не затереть правки, сначала убери файл сам.")

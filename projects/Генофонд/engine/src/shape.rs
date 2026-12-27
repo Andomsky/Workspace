@@ -229,15 +229,6 @@ impl Shape {
         (points, normals, closing)
     }
 
-    /// Какой из `kinds` видов ресниц у человека: 0 едва заметные, последний самый пышный.
-    /// С возрастом они редеют, у мужчин и малышей выглядят скромнее.
-    pub fn lash_kind(p: &Person, kinds: usize) -> usize {
-        let aging = Aging::of(p);
-        let own = p.get(Slider::Lashes) / 100.0 * (kinds - 1) as f32;
-        let less = if p.sex == Sex::Male { 1.6 } else { 0.0 } + (1.0 - p.age / 12.0).max(0.0) * 1.5 + 1.2 * aging.droop.min(1.0) + 3.0 * aging.bone;
-        (own - less).round().clamp(0.0, (kinds - 1) as f32) as usize
-    }
-
     /// Масштаб и сдвиг, которые лучше всего переводят нейтральную голову в эту.
     fn head_fit(&self, model: &Model) -> (Vec3, Vec3) {
         let head = model.bone_index("head");
@@ -573,7 +564,7 @@ mod tests {
     fn every_shape_slider_moves_points() {
         use genofond_core::Slider::*;
         // Губы лепит `lips`, остальные ползунки рисует шейдер или причёска: готовых сдвигов точек у них нет.
-        let painted = [LipFullness, LipShape, LipsOut, MouthTall, MouthCorners, UpperLip, LowerLip, UpperLipMiddle, BowWidth, LipEnds, LipLine, LipSplit, FatGain, MuscleGain, ObesityRisk, Lashes, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
+        let painted = [LipFullness, LipShape, LipsOut, MouthTall, MouthCorners, UpperLip, LowerLip, UpperLipMiddle, BowWidth, LipEnds, LipLine, LipSplit, FatGain, MuscleGain, ObesityRisk, Lashes, LashSet, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
             Blush, Freckles, Moles, MolePlace, FreckleKind, MoleKind, Vitiligo, VitiligoKind, VitiligoPlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
         let model = Model::load();
         for s in Slider::ALL {

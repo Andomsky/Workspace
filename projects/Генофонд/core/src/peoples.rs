@@ -81,7 +81,8 @@ fn own_spread(s: Slider) -> f32 {
         EyeSpacing | NoseWidth | ChinForward => 6.0,
         FaceLength | JawWidth | NoseLength | MouthWidth | EyeSize => 8.0,
         NoseBridge | NoseTip | Cheekbones | ChinShape | ForeheadHeight => 10.0,
-        EyeTilt | Lashes => 13.0,
+        EyeTilt => 13.0,
+        Lashes => 20.0,
         LipShape | LipEnds | LipLine | LipSplit | BowWidth | UpperLip | LowerLip => 12.0,
         MouthCorners => 7.0,
         Eyelid | BrowThickness | BrowCurve | BrowHeight | LipFullness | EarSize | EarOut => 16.0,
@@ -112,7 +113,7 @@ fn usual(s: Slider, sex: Sex) -> f32 {
         BrowAngle => 41.0,
         BrowRidge => if female { 42.0 } else { 51.0 },
         SexLook => if female { 45.0 } else { 53.0 },
-        Lashes => if female { 52.0 } else { 40.0 },
+        Lashes => if female { 34.0 } else { 40.0 },
         NoseForward => 47.0,
         _ => s.info().default,
     }
@@ -163,7 +164,7 @@ pub fn dress(p: &mut Person, random: &mut Random) {
             p.set_base(gene.part, base);
         }
     }
-    for s in Slider::ALL.into_iter().filter(|s| s.info().role != Role::Color && !matches!(s, Slider::Freckles | Slider::Moles | Slider::MolePlace | Slider::FreckleKind | Slider::MoleKind | Slider::Vitiligo | Slider::VitiligoKind | Slider::VitiligoPlace | Slider::ObesityRisk)) {
+    for s in Slider::ALL.into_iter().filter(|s| s.info().role != Role::Color && !matches!(s, Slider::LashSet | Slider::Freckles | Slider::Moles | Slider::MolePlace | Slider::FreckleKind | Slider::MoleKind | Slider::Vitiligo | Slider::VitiligoKind | Slider::VitiligoPlace | Slider::ObesityRisk)) {
         let together: f32 = BUILD.iter().zip(build).flat_map(|(b, own)| b.iter().filter(|(x, _)| *x == s).map(move |(_, k)| k * own)).sum();
         let shift = (together + random.bell(0.0, own_spread(s))).clamp(-20.0, 20.0);
         p.set(s, (p.get(s) + shift).round());

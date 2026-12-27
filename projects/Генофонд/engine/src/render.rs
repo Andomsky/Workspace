@@ -7,7 +7,7 @@ use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use crate::waist::{self, Strap};
 use bytemuck::{Pod, Zeroable};
-use genofond_core::{Aging, Person, Sex, Slider, growth};
+use genofond_core::{Aging, Person, Sex, Slider, growth, lashes};
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -166,7 +166,7 @@ impl Renderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
                     count: None,
                 },
             ],
@@ -193,17 +193,8 @@ impl Renderer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let (size, art) = &model.lash_art;
-        let lash_art = device.create_texture_with_data(queue, &wgpu::TextureDescriptor {
-            label: Some("lashes"),
-            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        }, wgpu::util::TextureDataOrder::LayerMajor, art).create_view(&Default::default());
+        let lash_art = lash_texture(device, queue, &model.lash_art)
+            .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shadow"),
             layout: &shadow_layout,
@@ -338,7 +329,7 @@ impl Renderer {
         let aspect = size.0 as f32 / size.1 as f32;
         let outfit = frame.outfit.allowed(&person);
         let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop, outfit,
-            Shape::lash_kind(&person, (self.model.lash_art.0.0 / LASH.0) as usize));
+            lashes::set(&person) * lashes::KINDS + lashes::shown(&person));
         self.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(&person)), ..frame.motion };
         let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
@@ -549,6 +540,38 @@ fn wrinkle_texture(device: &wgpu::Device, queue: &wgpu::Queue, map: &Wrinkles) -
             .map(|(a, b)| [0, 1].map(|k| ((pixels[a][k] as u32 + pixels[a + 1][k] as u32 + pixels[b][k] as u32 + pixels[b + 1][k] as u32 + 2) / 4) as u8))
             .collect();
         size = half;
+    }
+    texture
+}
+
+/// Ресницы: каждый вид отдельным слоем и со своими уменьшенными копиями. Издалека ресницы тоньше точки
+/// экрана, и копии превращают их в мягкую тень по краю века.
+fn lash_texture(device: &wgpu::Device, queue: &wgpu::Queue, kinds: &[Vec<u8>]) -> wgpu::Texture {
+    const LEVELS: u32 = 4;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("lashes"),
+        size: wgpu::Extent3d { width: LASH.0, height: LASH.1, depth_or_array_layers: kinds.len() as u32 },
+        mip_level_count: LEVELS,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (layer, art) in kinds.iter().enumerate() {
+        let (mut size, mut pixels) = (LASH, art.clone());
+        for level in 0..LEVELS {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
+                &pixels,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0), rows_per_image: None },
+                wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            );
+            let (w, half) = (size.0 as usize, (size.0 / 2, size.1 / 2));
+            pixels = (0..half.1 as usize).flat_map(|y| (0..half.0 as usize).map(move |x| (2 * y * w + 2 * x, 2 * (y + 1) * w - w + 2 * x)))
+                .map(|(a, b)| ((pixels[a] as u32 + pixels[a + 1] as u32 + pixels[b] as u32 + pixels[b + 1] as u32 + 2) / 4) as u8).collect();
+            size = half;
+        }
     }
     texture
 }

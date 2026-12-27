@@ -670,23 +670,22 @@ def eyelashes(neutral, rest, skin):
         x = np.abs(rim[:, 0])
         inner, outer = rim[x.argmin()], rim[x.argmax()]
         line = inner[1] + (outer[1] - inner[1]) * (x - x.min()) / np.ptp(x)
-        for upper, rows, up, ahead in ((True, [0, 0.55, 1.0], 0.80, 0.60), (False, [0, 1.0], -0.70, 0.70)):
+        for upper, rows in ((True, [0, 0.33, 0.67, 1.0]), (False, [0, 0.5, 1.0])):
             corner = (x == x.min()) | (x == x.max())
             root = rim[corner | ((rim[:, 1] > line) == upper)]
             root = root[np.abs(root[:, 0]).argsort()]
-            length = 0.100 if upper else 0.060                            # 5 и 3 пикселя по 2 мм
+            length = 0.100 if upper else 0.060                            # полоса 10 и 6 мм
             u = np.r_[0, np.linalg.norm(np.diff(root, axis=0), axis=1).cumsum()]
             u /= u[-1]
-            way = np.stack([(u - 0.30) * 0.75 * sign, np.full(len(u), up), np.full(len(u), ahead)], 1)
-            way /= np.linalg.norm(way, axis=1, keepdims=True)
+            aside = np.stack([(u - 0.30) * 0.45 * sign, np.zeros(len(u)), np.zeros(len(u))], 1)
             d, i = tree.query(root, k=4)
             w = 1 / (d + 0.004) ** 2
             for r in rows:
-                # Ресница сначала идёт вперёд, потом загибается вверх.
-                bend = np.array([0, 0.35 * r * r if upper else 0, 0.25 * r * (1 - r)]) * length
-                base.append(root + [0, 0, 0.004]), out.append(way * length * r + bend)
+                # Ресница растёт вперёд и только к кончику загибается: спереди видно лишь половину её длины.
+                bend = np.array([0, 0.16 * r + 0.50 * r * r, 0.92 * r - 0.22 * r * r]) if upper else np.array([0, -0.30 * r - 0.16 * r * r, 0.85 * r - 0.10 * r * r])
+                base.append(root + [0, 0, 0.004]), out.append((aside * r + bend) * length)
                 near.append(skin[i]), pull.append(w / w.sum(1, keepdims=True))
-                v = 5 / 8 * (1 - r) if upper else 5 / 8 + 3 / 8 * r
+                v = 5 / 8 * (1 - r) if upper else 5 / 8 + 3 / 8 * r            # корни на 30-й строке картинки из 48
                 look.append(np.stack([u, np.full(len(u), v), np.ones(len(u)), np.ones(len(u))], 1))
             grid = np.arange(len(rows) * len(u)).reshape(len(rows), len(u))
             quads = np.stack([grid[:-1, :-1], grid[:-1, 1:], grid[1:, 1:], grid[1:, :-1]], -1).reshape(-1, 4)

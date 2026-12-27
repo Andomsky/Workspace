@@ -1,6 +1,6 @@
 //! Чтение данные/человек.bin. Формат описан в инструменты/модель/build.py.
 
-use genofond_core::Slider;
+use genofond_core::{Slider, lashes};
 use glam::Vec3;
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -124,24 +124,28 @@ pub struct Model {
     pub lips: Lips,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
-    /// Картинка ресниц: ширина, высота и непрозрачность точек.
-    pub lash_art: ((u32, u32), Vec<u8>),
+    /// Рисунки ресниц один за другим: непрозрачность точек. Сначала мужские, потом женские.
+    pub lash_art: Vec<Vec<u8>>,
 }
 
 /// Рисунки ресниц, их можно править в любом редакторе. Правила в `инструменты/модель/ресницы.py`.
 const LASHES: &[u8] = include_bytes!("../../данные/ресницы.png");
-/// Один вид ресниц: 32 на 16 точек.
-pub const LASH: (u32, u32) = (32, 16);
+/// Один вид ресниц: 96 на 48 точек по 1/3 мм.
+pub const LASH: (u32, u32) = (96, 48);
 
-fn lash_art() -> ((u32, u32), Vec<u8>) {
+fn lash_art() -> Vec<Vec<u8>> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(LASHES));
     decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().expect("данные/ресницы.png не читается");
     let mut pixels = vec![0; reader.output_buffer_size().expect("картинка ресниц слишком большая")];
     let info = reader.next_frame(&mut pixels).expect("данные/ресницы.png не читается");
-    assert!(info.width % LASH.0 == 0 && info.height == LASH.1, "вид ресниц занимает 32 на 16 точек");
-    let step = info.color_type.samples();
-    ((info.width, info.height), pixels[..info.buffer_size()].chunks_exact(step).map(|p| p[step - 1]).collect())
+    let (wide, tall) = (LASH.0 as usize, LASH.1 as usize);
+    assert!(info.width as usize == wide * lashes::KINDS && info.height as usize == tall * 2, "в картинке два ряда по {} видов, каждый 96 на 48 точек", lashes::KINDS);
+    let (step, row) = (info.color_type.samples(), info.line_size);
+    (0..2 * lashes::KINDS).map(|k| {
+        let (left, top) = (k % lashes::KINDS * wide, k / lashes::KINDS * tall);
+        (0..wide * tall).map(|i| pixels[(top + i / wide) * row + (left + i % wide) * step + step - 1]).collect()
+    }).collect()
 }
 
 struct Reader {

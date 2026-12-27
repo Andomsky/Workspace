@@ -7,7 +7,7 @@ use crate::widgets::{self, Change, Icon, Row, Typing};
 use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
 use genofond_core::person::{ADULT, BEARDS, DYES, HAIRSTYLES, MAX_AGE, MAX_MOLES, Mole};
 use genofond_core::random::Random;
-use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, growth, marks, metabolism, place, units};
+use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, growth, lashes, marks, metabolism, place, units};
 use genofond_engine::{Framing, LONGEST_BELT, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 
@@ -541,10 +541,10 @@ impl App {
 
     fn slider(&mut self, ui: &mut Ui, s: Slider, with_group: bool) {
         let info = s.info();
-        if let Some(kinds) = kinds(s) {
-            // У вида нет «больше» и «меньше», поэтому вместо ползунка кнопки. Без самих отметин он не нужен.
-            let shown = match s { Slider::FreckleKind => Slider::Freckles, Slider::MoleKind => Slider::Moles, _ => Slider::Vitiligo };
-            if self.saved.person.get(shown) < 0.5 {
+        if let Some(kinds) = kinds(s, &self.saved.person) {
+            // У вида нет «больше» и «меньше», поэтому вместо ползунка кнопки. Вид отметин без самих отметин не нужен.
+            let needs = match s { Slider::FreckleKind => Some(Slider::Freckles), Slider::MoleKind => Some(Slider::Moles), Slider::VitiligoKind => Some(Slider::Vitiligo), _ => None };
+            if needs.is_some_and(|of| self.saved.person.get(of) < 0.5) {
                 return;
             }
             note(ui, info.name);
@@ -578,9 +578,11 @@ impl App {
     }
 }
 
-/// Виды отметин на коже: у этих ползунков вместо числа названия.
-fn kinds(s: Slider) -> Option<&'static [&'static str]> {
+/// Виды ресниц и отметин на коже: у этих ползунков вместо числа названия.
+fn kinds(s: Slider, p: &Person) -> Option<&'static [&'static str]> {
     match s {
+        Slider::Lashes => Some(if lashes::set(p) == 0 { &lashes::MEN } else { &lashes::WOMEN }),
+        Slider::LashSet => Some(&lashes::SETS),
         Slider::FreckleKind => Some(&marks::FRECKLE_KINDS),
         Slider::MoleKind => Some(&marks::MOLE_KINDS),
         Slider::VitiligoKind => Some(&marks::VITILIGO_KINDS),

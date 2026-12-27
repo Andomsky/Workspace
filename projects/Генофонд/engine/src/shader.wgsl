@@ -34,7 +34,7 @@ struct Scene {
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var wrinkle_map: texture_2d<f32>;
 @group(1) @binding(3) var wrinkle_sampler: sampler;
-@group(1) @binding(4) var lash_art: texture_2d<f32>;
+@group(1) @binding(4) var lash_art: texture_2d_array<f32>;
 
 const SUN = vec3f(0.46, 0.62, 0.64);
 const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
@@ -123,10 +123,10 @@ const SKIN_PIXELS = 50.0;
 const CLOTH_PIXELS = 25.0;
 /// Ремень узкий, а на нём строчка и пряжка: пиксель 3 мм.
 const BELT_PIXELS = 33.0;
-/// Глаз мелкий, но на нём держится взгляд: пиксель 1 мм. Ресницы и губы под стать глазу.
+/// Глаз мелкий, но на нём держится взгляд: пиксель 1 мм, на губах тоже.
 const EYE_PIXELS = 100.0;
-/// Один вид ресниц в данные/ресницы.png, в точках.
-const LASH = vec2f(32.0, 16.0);
+/// Один вид ресниц в данные/ресницы.png, в точках по 1/3 мм: ресница тоньше любого другого рисунка.
+const LASH = vec2f(96.0, 48.0);
 
 /// На сколько точек экрана сдвинуться, чтобы попасть в центр пикселя текстуры.
 /// at: место на развёртке, в пикселях текстуры.
@@ -479,11 +479,12 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
     let side_uv = side_view(raw.local);
     let head_uv = around_head(raw.rest);
-    // На губах пиксель вдвое мельче: в двух миллиметрах потерялся бы изгиб их края.
+    // На губах и бровях пиксель вдвое мельче: в двух миллиметрах потерялся бы изгиб края и волоски.
     let coarse = to_texel(select(side_uv, head_uv, head) * SKIN_PIXELS);
     let fine = to_texel(head_uv * EYE_PIXELS);
     let on_mouth = head && raw.masks.x > 0.36 && raw.rest.z > 0.9;
-    let in = snapped(raw, select(coarse, fine, on_mouth));
+    let on_brow = head && abs(raw.rest.y - 7.60) < 0.20 && abs(raw.rest.x) < 0.62 && raw.rest.z > 0.75;
+    let in = snapped(raw, select(coarse, fine, on_mouth || on_brow));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     // Без пигмента кожа молочно-белая, чуть розовая: одинаковая у людей любого тона.
@@ -604,27 +605,20 @@ fn fs_eye(raw: Pixel) -> @location(0) vec4f {
     return vec4f(screen(out), 1.0);
 }
 
-fn lash_dot(kind: f32, at: vec2f) -> f32 {
-    if (any(at < vec2f(0.0)) || any(at >= LASH)) { return 0.0; }
-    return textureLoad(lash_art, vec2i(vec2f(kind * LASH.x, 0.0) + at), 0).r;
-}
-
-/// Ресницы: рисунок из данные/ресницы.png на полоске вдоль края века.
 @fragment
 fn fs_lash(in: Pixel) -> @location(0) vec4f {
     let at = in.masks.xy * LASH;
     let wide = max(fwidth(at), vec2f(1e-4));
-    // Пиксели рисунка чёткие, но граница между ними сглажена на одну точку экрана.
-    let corner = floor(at - 0.5);
-    let f = clamp((at - corner - 1.0) / wide + 0.5, vec2f(0.0), vec2f(1.0));
-    let kind = scene.gaze.w;
-    let near = mix(mix(lash_dot(kind, corner), lash_dot(kind, corner + vec2f(1.0, 0.0)), f.x),
-                   mix(lash_dot(kind, corner + vec2f(0.0, 1.0)), lash_dot(kind, corner + vec2f(1.0, 1.0)), f.x), f.y);
-    // Издалека отдельных ресниц не видно: остаётся мягкая тёмная линия по краю века.
-    let far = 0.75 * clamp(1.0 - abs(in.masks.y - 0.60) * 5.0, 0.0, 1.0) * min(0.4 + kind * 0.12, 1.0);
-    let alpha = mix(near, far, smoothstep(0.7, 1.3, max(wide.x, wide.y)));
-    let s = Surface(mix(scene.hair.rgb * 0.22, vec3f(0.018, 0.014, 0.013), 0.65), vec3f(0.2), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
-    return vec4f(screen(lit(s, in.normal, in.world)), alpha);
+    // Вблизи точки рисунка чёткие, граница между ними сглажена на одну точку экрана. Издалека берём
+    // уменьшенную копию: отдельных ресниц не видно, остаётся мягкая тень по краю века.
+    let sharp = floor(at - 0.5) + 0.5 + clamp((fract(at - 0.5) - 0.5) / min(wide, vec2f(1.0)) + 0.5, vec2f(0.0), vec2f(1.0));
+    let far = clamp(log2(max(wide.x, wide.y)), 0.0, 3.0);
+    // Уменьшаясь, тонкие линии бледнеют сильнее, чем в жизни: возвращаем им плотность.
+    let ink = pow(textureSampleLevel(lash_art, wrinkle_sampler, sharp / LASH, i32(scene.gaze.w), far).r, 1.0 / (1.0 + 0.45 * far));
+    // Цвет от волос, но темнее: у светловолосых ресницы коричневые, а не чёрные.
+    let color = mix(scene.hair.rgb * 0.28, vec3f(0.018, 0.013, 0.012), 0.58);
+    let s = Surface(color, vec3f(0.2), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
+    return vec4f(screen(lit(s, in.normal, in.world)), ink);
 }
 
 // --- Волосы --------------------------------------------------------------------------
