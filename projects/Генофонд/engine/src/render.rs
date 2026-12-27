@@ -17,6 +17,8 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
 const SAMPLES: u32 = 4;
 const BONES: usize = 64;
+/// Ниже этой высоты `Shape::closing` прячет кожу под тунику, выше закрывает глаза. То же в шейдере.
+const TORSO: f32 = 5.0;
 
 /// Меняется при каждом движении ползунка.
 #[repr(C)]
@@ -419,7 +421,8 @@ impl Renderer {
         let from = back.project_point3(Vec3::new(at[0], at[1], 0.0));
         let way = (back.project_point3(Vec3::new(at[0], at[1], 1.0)) - from).normalize();
         let place = |i: usize| -> Vec3 {
-            (0..4).map(|k| bones[self.model.bone[i][k] as usize].transform_point3(self.shape.points[i]) * (self.model.weight[i][k] as f32 / 255.0)).sum()
+            let squeezed = if outfit == Outfit::Dressed && self.model.rest[i].y < TORSO { self.shape.closing[i] } else { Vec3::ZERO };
+            pose::blend(&self.model, &bones, i).transform_point3(self.shape.points[i] + squeezed)
         };
         let hit = |part: &str| -> Option<(f32, Vec3)> {
             let range = self.model.part(part);

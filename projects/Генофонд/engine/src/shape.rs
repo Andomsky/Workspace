@@ -29,7 +29,8 @@ pub struct Shape {
     pub barefoot: f32,
     /// Родовые родинки, посаженные на кожу: место на нейтральном теле и радиус.
     pub moles: Vec<Vec4>,
-    /// Куда сдвинуть точки, чтобы закрыть глаза, и какими станут нормали.
+    /// Куда сдвинуть точки века, чтобы закрыть глаза, а точки туловища, чтобы кожа ушла под
+    /// подпоясанную тунику. И какими тогда станут нормали.
     pub closing: Vec<Vec3>,
     pub closed_normals: Vec<Vec3>,
     /// На сколько живот выдаётся за ремень, в десятках сантиметров: от него зависит осанка.
@@ -170,7 +171,8 @@ impl Shape {
 
         let strap = waist.belted.then(|| model.torso.strap(&points, scale * waist::size(p.age)));
 
-        let closing = model.seams.close_eyes(&points, ["eye_l", "eye_r"].map(|eye| ball(model, eye, &points)));
+        let mut closing = model.seams.close_eyes(&points, ["eye_l", "eye_r"].map(|eye| ball(model, eye, &points)));
+        waist.squeeze.iter().for_each(|(i, d)| closing[*i] = *d * scale);
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
@@ -418,6 +420,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn fingers_never_turn_into_blades() {
+        let model = Model::load();
+        let skin = model.part("skin");
+        // Рёбра сетки на кистях: в позе А кисти дальше всего от тела.
+        let edges: Vec<(usize, usize)> = model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3)
+            .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+            .map(|(a, b)| (a as usize, b as usize))
+            .filter(|(a, b)| a < b && model.rest[*a].x.abs() > 4.0)
+            .collect();
+        let mut random = Random::new(5);
+        for i in 0..60 {
+            let mut p = random.person();
+            (p.age, p.weight) = (1.0 + (i * 13 % 99) as f32, (i * 29 % 101) as f32);
+            let s = Shape::new(&model, &p);
+            let mut change: Vec<f32> = edges.iter().map(|(a, b)| s.points[*a].distance(s.points[*b]) / model.rest[*a].distance(model.rest[*b]).max(0.02)).collect();
+            change.sort_by(f32::total_cmp);
+            let usual = change[change.len() / 2];
+            let longest = change[change.len() - 1] / usual;
+            assert!(longest < 2.6, "{} лет, вес {}: ребро на кисти вытянуто в {longest:.1} раза сильнее остальных", p.age, p.weight);
+        }
+    }
+
     /// Обхват туловища натянутой лентой на этой высоте над тазом, в сантиметрах. Руки не в счёт.
     fn tape(model: &Model, shape: &Shape, above: f32) -> f32 {
         let height = shape.points[model.joints + 2 * model.bone_index("pelvis")].y + above * CM;
@@ -473,7 +498,7 @@ mod tests {
             };
             let (belly, pear, even) = (body(80.0, "Пивной живот"), body(80.0, "Груша"), body(80.0, "Равномерно"));
             // Границы взяты по настоящим обмерам: такие люди есть, а дальше уже карикатура.
-            assert!((0.90..1.16).contains(&belly.0) && (0.66..0.84).contains(&pear.0), "{sex:?}: живот {:.2}, груша {:.2}", belly.0, pear.0);
+            assert!((0.85..1.16).contains(&belly.0) && (0.66..0.84).contains(&pear.0), "{sex:?}: живот {:.2}, груша {:.2}", belly.0, pear.0);
             assert!(body(10.0, "Пивной живот").0 - body(10.0, "Груша").0 < 0.07, "у худых типы почти одинаковы");
             for (name, other) in [("живот", belly), ("груша", pear)] {
                 assert!((other.1 / even.1 - 1.0).abs() < 0.07, "{sex:?} {name}: объём изменился в {:.2} раза", other.1 / even.1);

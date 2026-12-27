@@ -76,17 +76,26 @@ fn hidden(v: Vertex) -> f32 {
 }
 
 fn tucked(v: Vertex) -> vec3f {
-    return v.position - v.normal * hidden(v) * (0.06 + 0.14 * v.cover.w * scene.boots.w);
+    return v.position + v.closing * shifted(v) - turned(v) * hidden(v) * (0.06 + 0.14 * v.cover.w * scene.boots.w);
+}
+
+/// Второе положение точки: у века закрытый глаз, у туловища кожа под подпоясанной туникой.
+fn shifted(v: Vertex) -> f32 {
+    return select(scene.hair.w, scene.shirt.w, v.rest.y < 5.0);
+}
+
+fn turned(v: Vertex) -> vec3f {
+    return mix(v.normal, v.closed_normal.xyz, shifted(v));
 }
 
 @vertex
 fn vs_body(v: Vertex) -> Pixel {
     let m = pose(v);
-    let world = m * vec4f(tucked(v) + v.closing * scene.hair.w, 1.0);
+    let world = m * vec4f(tucked(v), 1.0);
     var out: Pixel;
     out.clip = scene.view_proj * vec4f(world.xyz + normalize(world.xyz - scene.eye.xyz) * hidden(v) * 0.30, 1.0);
     out.world = world.xyz;
-    out.normal = (m * vec4f(mix(v.normal, v.closed_normal.xyz, scene.hair.w), 0.0)).xyz;
+    out.normal = (m * vec4f(turned(v), 0.0)).xyz;
     out.rest = v.rest;
     out.local = v.position;
     out.masks = v.masks;
@@ -654,16 +663,28 @@ fn leather(color: vec3f, in: Pixel) -> vec4f {
     return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
 }
 
+/// Складки: форма у ткани гладкая, а свет ложится волнами. at: место поперёк складок в десятках
+/// сантиметров, wide: ширина складки, k: глубина. Складки неровные: где-то шире, где-то мельче.
+fn fold(at: f32, along: f32, wide: f32, k: f32) -> f32 {
+    let drift = (noise(vec2f(at * 1.3 + 7.0, along * 0.9)) - 0.5) * 2.4;
+    return k * (sin(at * 6.283 / wide + drift) + 0.55 * sin(at * 10.7 / wide + 1.9 - drift));
+}
+
 @fragment
 fn fs_shirt(raw: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let at = side_view(raw.local) * CLOTH_PIXELS;
-    let in = snapped(raw, to_texel(at));
+    var in = snapped(raw, to_texel(at));
+    // Ремень собирает тунику в складки: над ним они короткие, вниз тянутся до подола.
+    let turn = atan2(in.rest.x, in.rest.z - 0.30);
+    let from_belt = in.rest.y - 1.75;
+    let deep = select(exp(from_belt * 0.55), exp(-from_belt * 2.2), from_belt > 0.0) * (1.0 - smoothstep(1.9, 2.1, abs(in.rest.x)));
+    in.normal += vec3f(cos(turn), 0.0, -sin(turn)) * fold(turn * 1.45, in.rest.y, 0.52, 0.17 * deep);
     // Кайма другого цвета с вышивкой в шахматном порядке.
     let stitch = f32(u32(abs(floor(at.x) + floor(at.y))) & 1u) * step(0.05, in.edge);
     let trim = mix(scene.trim.rgb, mix(scene.trim.rgb, scene.shirt.rgb, 0.45), stitch);
     let out = cloth(mix(trim, scene.shirt.rgb, step(0.15, in.edge)), in, at);
-    // Изнанка в вороте и рукавах всегда в тени.
-    return select(vec4f(screen(scene.shirt.rgb * 0.10), 1.0), out, front);
+    // Изнанка в вороте и рукавах всегда в тени: у края светлее, в глубине темно.
+    return select(vec4f(screen(scene.shirt.rgb * mix(0.30, 0.10, smoothstep(0.05, 0.5, in.edge))), 1.0), out, front);
 }
 
 /// Бельё: некрашеный лён с простым швом по краю.
@@ -678,11 +699,20 @@ fn fs_linen(raw: Pixel) -> @location(0) vec4f {
 @fragment
 fn fs_trousers(raw: Pixel) -> @location(0) vec4f {
     let at = side_view(raw.local) * CLOTH_PIXELS;
-    let in = snapped(raw, to_texel(at));
+    var in = snapped(raw, to_texel(at));
     let y = in.rest.y;
+    // Штанина: шов снаружи, складки под коленом и над сапогом, где ткань собрана напуском.
+    let down = clamp((-0.6 - y) / 4.9, 0.0, 1.0);
+    let from_axis = vec2f(abs(in.rest.x) - mix(1.0, 1.76, down), in.rest.z - mix(0.42, 0.08, down));
+    let turn = atan2(from_axis.y, from_axis.x);
+    let knee = exp(-pow((y + 3.35) / 0.42, 2.0)) * (0.5 - 0.5 * sin(turn));
+    let gather = smoothstep(-4.35, -5.35, y) * step(-5.55, y);
+    in.normal.y += fold(y + 0.10 * sin(turn * 2.0 + 1.0), turn, 0.26, 0.24 * knee + 0.20 * gather);
+    in.normal += vec3f(-sin(turn) * sign(in.rest.x), 0.0, cos(turn)) * fold(turn * 0.75, y, 0.34, 0.20 * gather);
+    let seam = 1.0 - 0.34 * step(abs(from_axis.y), 0.022) * step(0.0, from_axis.x) * step(-5.42, y);
     var hide = scene.boots.rgb * (1.0 - 0.28 * step(-5.85, y));                // отворот
     hide = mix(hide, scene.boots.rgb * 0.35, 1.0 - step(-8.05, y));             // подошва
-    return select(cloth(scene.trousers.rgb, in, at), leather(hide, in), y < -5.55);
+    return select(cloth(scene.trousers.rgb * seam, in, at), leather(hide, in), y < -5.55);
 }
 
 /// Ремень. rest.x это место вдоль ремня от пряжки, rest.y поперёк, в десятках сантиметров:

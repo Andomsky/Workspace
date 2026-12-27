@@ -27,8 +27,9 @@ struct Shot {
     yaw: f32,
     pitch: f32,
     zoom: f32,
-    /// На сколько сантиметров поднять взгляд камеры.
+    /// На сколько сантиметров поднять взгляд камеры и сдвинуть его вправо по кадру.
     lift: f32,
+    pan: f32,
     closed: f32,
     /// Показать в белье. Младше 18 лет не сработает.
     linen: bool,
@@ -38,7 +39,7 @@ struct Shot {
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), random: None, people: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, closed: 0.0, linen: false, stoop: 0.0 }
+        Shot { person: Person::default(), random: None, people: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, pan: 0.0, closed: 0.0, linen: false, stoop: 0.0 }
     }
 }
 
@@ -63,6 +64,7 @@ fn main() {
         camera.pitch = shot.pitch.to_radians();
         camera.distance /= shot.zoom;
         camera.target.y += shot.lift * 0.1;
+        camera.target += glam::Vec3::new(camera.yaw.cos(), 0.0, -camera.yaw.sin()) * shot.pan * 0.1;
         let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion { stoop: shot.stoop, ..Default::default() }, eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
             outfit: if shot.linen { Outfit::Linen } else { Outfit::Dressed } };
         let big = read(&device, &queue, renderer.draw(&frame));
