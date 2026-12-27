@@ -31,31 +31,54 @@ def duel(size, advantage=False):
     return won > 0
 
 
+def children(copies, tags, shift, mutation):
+    """Новое поколение: спор, сдвиг к проигравшему, мутация. Метки идут вместе с копией победителя."""
+    def half():
+        who, won = rng.integers(0, PEOPLE, PEOPLE), duel(PEOPLE * 4).reshape(PEOPLE, 4, 1)
+        pick = lambda x, w: np.where(w, x[who][:, :, 0], x[who][:, :, 1])
+        winner, loser = pick(copies, won), pick(copies, ~won)
+        again = duel(PEOPLE * 4, advantage=True).reshape(PEOPLE, 4, 1)
+        return winner + again * shift * (loser - winner), pick(tags, won)
+    (a, ta), (b, tb) = half(), half()
+    copies = np.stack([a, b], 2)
+    return np.clip(copies + rng.normal(0, mutation, copies.shape), 0, 100), np.stack([ta, tb], 2)
+
+
+def founders():
+    """Шаблоны носов, копии первых жителей и номер шаблона у каждой копии."""
+    template = np.clip(rng.normal(50, 26, (NOSES, SLIDERS)), 0, 100)
+    line = rng.integers(0, NOSES, (PEOPLE, 4, 2, 1))
+    return template, np.clip(template[line[..., 0]] + rng.uniform(-20, 20, (PEOPLE, 4, 2, SLIDERS)), 0, 100), line
+
+
+def kinds(template, copies):
+    """К какому виду ближе каждая копия."""
+    return ((copies.reshape(-1, 1, SLIDERS) - template) ** 2).sum(-1).argmin(-1)
+
+
 def generations(shift=SHIFT, mutation=MUTATION, back=RETURN, marks=(8, 20, 40)):
     """Доля различий между копиями и сколько видов носа живо через несколько поколений."""
-    template = np.clip(rng.normal(50, 26, (NOSES, SLIDERS)), 0, 100)
-    nearest = lambda c: ((c[..., None, :] - template) ** 2).sum(-1).argmin(-1)
-    line = rng.integers(0, NOSES, (PEOPLE, 4, 2))                          # чей это нос по линии победителей
-    copies = np.clip(template[line] + rng.uniform(-20, 20, (PEOPLE, 4, 2, SLIDERS)), 0, 100)
+    template, copies, line = founders()                                    # line: чей это нос по линии победителей
     start, out = copies.reshape(-1, SLIDERS).std(0).mean(), []
     for g in range(1, max(marks) + 1):
-        def half():
-            who = rng.integers(0, PEOPLE, PEOPLE)
-            first = duel(PEOPLE * 4).reshape(PEOPLE, 4)
-            pick = lambda x, w: np.where(w if x.ndim == 3 else w[..., None], x[:, :, 0], x[:, :, 1])
-            winner, loser = pick(copies[who], first), pick(copies[who], ~first)
-            again = duel(PEOPLE * 4, advantage=True).reshape(PEOPLE, 4, 1)
-            return winner + again * shift * (loser - winner), pick(line[who], first)
-        (a, la), (b, lb) = half(), half()
-        copies, line = np.stack([a, b], 2), np.stack([la, lb], 2)
-        copies = np.clip(copies + rng.normal(0, mutation, copies.shape), 0, 100)
-        hit = rng.random(line.shape) < back
-        copies[hit] = template[line[hit]]
+        copies, line = children(copies, line, shift, mutation)
+        hit = rng.random(line.shape[:3]) < back
+        copies[hit] = template[line[hit][:, 0]]
         if g in marks:
-            flat = copies.reshape(-1, SLIDERS)
-            alive = (np.bincount(nearest(flat), minlength=NOSES) / len(flat) > 0.005).sum()
-            out.append(f"{g} поколений: {flat.std(0).mean() / start:.0%}, видов {alive}")
+            alive = (np.bincount(kinds(template, copies), minlength=NOSES) / copies[..., 0].size > 0.005).sum()
+            out.append(f"{g} поколений: {copies.reshape(-1, SLIDERS).std(0).mean() / start:.0%}, видов {alive}")
     return "; ".join(out)
+
+
+def heirloom(shift, mutation, gens=5):
+    """Родовой нос: сколько от его формы остаётся у потомков и остаётся ли он носом того же вида."""
+    template, copies, _ = founders()
+    first = copies                                                         # каким этот нос был у основателя
+    for _ in range(gens):
+        copies, first = children(copies, first, shift, mutation)
+    form = np.mean([np.polyfit(first[..., k].ravel(), copies[..., k].ravel(), 1)[0] for k in range(SLIDERS)])
+    same = (kinds(template, copies) == kinds(template, first)).mean()
+    return f"форма {form:.0%}, вид тот же у {same:.0%}, ползунки ушли на {np.abs(copies - first).mean():.0f}"
 
 
 def resemblance(size=40000):
@@ -132,6 +155,9 @@ if __name__ == "__main__":
         print("  сдвиг 10%, мутация 5, возврат 1%:", generations())
     print("  без мутации:", generations(mutation=0))
     print("  без мутации и возврата:", generations(mutation=0, back=0))
+    print("Что выбрать: различия через 40 поколений и родовой нос через 5:")
+    for shift, mutation in ((0.10, 5), (0.10, 8), (0.05, 5), (0.05, 0), (0.20, 8)):
+        print(f"  сдвиг {shift:.0%}, мутация {mutation}: {generations(shift, mutation, marks=(40,))}; {heirloom(shift, mutation)}")
     print("В кого ребёнок, 12 носов:")
     resemblance()
     print("Что складывается из копий:")
