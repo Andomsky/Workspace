@@ -2,7 +2,8 @@
 
 use crate::camera::{Camera, Framing};
 use crate::look::{self, Backdrop, Eyes, Outfit, Scene};
-use crate::model::{Hair, LASH, Model, Wrinkles};
+use crate::hair::Hair;
+use crate::model::{LASH, Model, Wrinkles};
 use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use crate::waist::{self, Strap};
@@ -88,7 +89,8 @@ pub struct Renderer {
     hair_pipeline: wgpu::RenderPipeline,
     lash_pipeline: wgpu::RenderPipeline,
     /// Причёска и борода текущего человека.
-    pieces: [Option<Piece>; 2],
+    /// Причёска и борода: буферы, точки и завиток, с которым их собрали.
+    pieces: [Option<(Piece, Hair, u8)>; 2],
     lashes: Piece,
     belt: Belt,
     floor: wgpu::RenderPipeline,
@@ -295,19 +297,26 @@ impl Renderer {
         if let Some(strap) = &self.shape.strap {
             self.belt.fit(&self.queue, strap);
         }
+        // Густота это и объём, и число прядей: жидкие волосы ложатся ближе к голове, и их меньше.
         let thick = person.signed(Slider::HairVolume) - 0.35 * Aging::of(person).bone;
-        for (slot, name, set, spread) in [
-            (0, growth::hairstyle(person), &model.hair, if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }),
-            (1, growth::beard(person), &model.beards, person.signed(Slider::BeardDensity) * 0.25 - 0.10 * (1.0 - growth::beard_strength(person.age))),
+        let beard = person.signed(Slider::BeardDensity);
+        // Прямые волосы до 22, дальше волна и кудри. Шаг в 3 единицы: чаще пересобирать пряди незачем.
+        let curl = ((person.get(Slider::HairCurl) - 22.0) / 3.0).max(0.0) as u8;
+        for (slot, name, set, spread, share) in [
+            (0, growth::hairstyle(person), &model.salon.hair, if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }, 1.0 + 0.45 * thick.min(0.0)),
+            (1, growth::beard(person), &model.salon.beards, beard * 0.25 - 0.10 * (1.0 - growth::beard_strength(person.age)), (0.92 + 0.62 * beard.min(0.10)) * growth::beard_strength(person.age)),
         ] {
-            let Some(hair) = set.get(name) else {
+            let Some(cut) = set.get(name) else {
                 self.pieces[slot] = None;
                 continue;
             };
-            if self.pieces[slot].as_ref().is_none_or(|p| p.name != name) {
-                self.pieces[slot] = Some(Piece::new(&self.device, name, hair, &model));
+            if self.pieces[slot].as_ref().is_none_or(|p| p.0.name != name || p.2 != curl) {
+                let hair = model.salon.weave(cut, &model.rest, curl as f32 / 26.0);
+                self.pieces[slot] = Some((Piece::new(&self.device, name, &hair, &model), hair, curl));
             }
-            show(self.pieces[slot].as_ref().unwrap(), hair, spread);
+            let (piece, hair, _) = self.pieces[slot].as_mut().expect("причёску только что собрали");
+            piece.count = hair.corners(share);
+            show(piece, hair, spread);
         }
         self.person = Some(person.clone());
     }
@@ -354,7 +363,7 @@ impl Renderer {
             self.bind_body(&mut pass);
             pass.set_pipeline(&self.shadow);
             self.parts.iter().filter(|p| worn(p.0)).for_each(|(_, _, range)| pass.draw_indexed(range.clone(), 0, 0..1));
-            self.pieces.iter().flatten().chain(belt.map(|b| &b.piece)).for_each(|p| p.draw(&mut pass));
+            self.pieces.iter().flatten().map(|p| &p.0).chain(belt.map(|b| &b.piece)).for_each(|p| p.draw(&mut pass));
         }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -379,7 +388,7 @@ impl Renderer {
                 belt.piece.draw(&mut pass);
             }
             pass.set_pipeline(&self.hair_pipeline);
-            self.pieces.iter().flatten().for_each(|p| p.draw(&mut pass));
+            self.pieces.iter().flatten().for_each(|p| p.0.draw(&mut pass));
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
             // Ресницы полупрозрачные, поэтому после всего, что может быть за ними.
@@ -459,7 +468,9 @@ impl Piece {
             let [along, shade, ao, hold] = p.look;
             // Ресницы моргают вместе с веком, у волос на этом месте лежит направление пряди.
             Fixed { rest: p.rest.into(), bone: [bones[0], bones[1], 0, 0], weight: [hold, 255 - hold, 0, 0],
-                    masks: [along, shade, ao, 0], edge: 0.0, tangent: p.tangent.into(), cover: [0; 4] }
+                    masks: [along, shade, ao, 0], tangent: p.tangent.into(),
+                    // У волос здесь место на развёртке пряди: поперёк и вдоль (двумя байтами).
+                    edge: p.uv.x, cover: { let [low, high] = ((p.uv.y * 16.0) as u16).to_le_bytes(); [high, low, 0, 0] } }
         }).collect();
         let mut triangles = hair.triangles.clone();
         triangles.resize(triangles.len().next_multiple_of(2), 0);

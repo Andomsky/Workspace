@@ -5,7 +5,7 @@ use crate::theme::{self, INK, MUTED};
 use crate::view::{View, caption};
 use crate::widgets::{self, Change, Icon, Row, Typing};
 use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
-use genofond_core::person::{ADULT, BEARDS, DYES, HAIRSTYLES, MAX_AGE, MAX_MOLES, Mole};
+use genofond_core::person::{ADULT, BEARDS, DYES, HAIRSTYLES, MAX_AGE, MAX_MOLES, Mole, SHELVES, shelf};
 use genofond_core::random::Random;
 use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, genes, growth, lashes, marks, metabolism, place, units};
 use genofond_engine::{Framing, LONGEST_BELT, Outfit, look, shape};
@@ -365,9 +365,17 @@ impl App {
             return self.fat_page(ui);
         }
         if group == Group::Hair {
-            let styles = |list: &'static [(&str, &str)], now: &str| (list.iter().enumerate().map(|(i, s)| (i, s.1)).collect::<Vec<_>>(), list.iter().position(|s| s.0 == now).unwrap_or(0));
-            let (list, now) = styles(&HAIRSTYLES, &self.saved.person.hairstyle);
-            if let Some(i) = widgets::chips(ui, "hairstyles", &list, Some(now)) {
+            // Причёсок много, поэтому они лежат на полках. Открыта полка нынешней причёски или та, что выбрали.
+            let now = HAIRSTYLES.iter().position(|s| s.0 == self.saved.person.hairstyle).unwrap_or(0);
+            let memory = Id::new("hair shelf");
+            let open = ui.data(|d| d.get_temp::<(usize, usize)>(memory)).filter(|m| m.0 == now).map_or(shelf(now), |m| m.1);
+            let shelves: Vec<(usize, &str)> = SHELVES.iter().enumerate().map(|(i, s)| (i, s.0)).collect();
+            if let Some(i) = widgets::chips(ui, "hair shelves", &shelves, Some(open)) {
+                ui.data_mut(|d| d.insert_temp(memory, (now, i)));
+            }
+            let end = SHELVES.get(open + 1).map_or(HAIRSTYLES.len(), |s| s.1);
+            let list: Vec<(usize, &str)> = (SHELVES[open].1..end).map(|i| (i, HAIRSTYLES[i].1)).collect();
+            if let Some(i) = widgets::chips(ui, ("hairstyles", open), &list, Some(now)) {
                 self.saved.person.hairstyle = HAIRSTYLES[i].0.into();
                 self.changed("Причёска");
             }
@@ -376,7 +384,8 @@ impl App {
             }
             if self.saved.person.sex == Sex::Male && self.saved.person.age >= growth::FIRST_STUBBLE {
                 note(ui, if self.saved.person.age < growth::BEARD { "Борода и усы. До 18 лет видна только щетина." } else { "Борода и усы" });
-                let (list, now) = styles(&BEARDS, &self.saved.person.beard);
+                let list: Vec<(usize, &str)> = BEARDS.iter().enumerate().map(|(i, s)| (i, s.1)).collect();
+                let now = BEARDS.iter().position(|s| s.0 == self.saved.person.beard).unwrap_or(0);
                 if let Some(i) = widgets::chips(ui, "beards", &list, Some(now)) {
                     self.saved.person.beard = BEARDS[i].0.into();
                     self.changed("Борода");

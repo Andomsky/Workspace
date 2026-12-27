@@ -13,15 +13,31 @@ pub enum Sex {
     Male,
 }
 
-/// Причёски: имя для файлов и название. Формы лежат в данных модели под теми же именами.
-pub const HAIRSTYLES: [(&str, &str); 15] = [
-    ("bald", "Без волос"), ("buzz", "Ёжик"), ("crop", "Короткая"), ("side", "Набок"), ("back", "Назад"),
-    ("fringe", "С чёлкой"), ("bob", "Каре"), ("wavy", "Волны"), ("long", "Длинные"), ("ponytail", "Хвост"),
-    ("bun", "Пучок"), ("braid", "Коса"), ("curly", "Кудри"), ("afro", "Афро"), ("locs", "Дреды"),
+/// Причёски: имя для файлов и название. Линии прядей лежат в данных модели под теми же именами.
+pub const HAIRSTYLES: [(&str, &str); 46] = [
+    ("bald", "Без волос"), ("buzz", "Ёжик"), ("crop", "Короткая"), ("caesar", "Цезарь"), ("undercut", "Выбритые виски"), ("side", "Набок"),
+    ("quiff", "Кок"), ("spiky", "Торчком"), ("messy", "Растрёпанные"), ("back", "Назад"), ("pixie", "Пикси"), ("bowl", "Под горшок"), ("mohawk", "Ирокез"),
+    ("receding", "С залысинами"), ("balding", "Лысина"), ("monk", "Тонзура"),
+    ("fringe", "С чёлкой"), ("bob", "Каре"), ("bobfringe", "Каре с чёлкой"), ("shoulder", "До плеч"), ("wavy", "Волны"), ("backlong", "Назад до плеч"),
+    ("long", "Длинные"), ("longfringe", "Длинные с чёлкой"), ("longwavy", "Длинные волны"), ("longside", "Длинные набок"), ("halfup", "Полухвост"),
+    ("ponytail", "Хвост"), ("lowpony", "Низкий хвост"), ("topknot", "Узел на макушке"), ("highbun", "Высокий пучок"), ("bun", "Пучок"), ("lowbun", "Низкий пучок"),
+    ("braid", "Коса"), ("sidebraid", "Коса на плече"), ("twobraids", "Две косы"), ("crownbraid", "Коса венцом"),
+    ("shortcurls", "Короткие кудри"), ("curly", "Кудри"), ("longcurls", "Длинные кудри"), ("shortafro", "Короткое афро"), ("afro", "Афро"), ("puffs", "Два шара"),
+    ("cornrows", "Косички по голове"), ("boxbraids", "Афрокосы"), ("locs", "Дреды"),
 ];
+/// Полки, по которым причёски разложены в редакторе: название и номер первой причёски.
+pub const SHELVES: [(&str, usize); 6] = [("Короткие", 0), ("С лысиной", 13), ("Средние", 16), ("Длинные", 22), ("Собранные", 26), ("Кудри и афро", 37)];
+
+/// На какой полке лежит причёска с этим номером.
+pub fn shelf(style: usize) -> usize {
+    SHELVES.iter().rposition(|s| s.1 <= style).unwrap_or(0)
+}
+
 /// Бороды и усы.
-pub const BEARDS: [(&str, &str); 6] = [
-    ("none", "Нет"), ("stubble", "Щетина"), ("short", "Короткая"), ("full", "Полная"), ("goatee", "Эспаньолка"), ("moustache", "Усы"),
+pub const BEARDS: [(&str, &str); 18] = [
+    ("none", "Нет"), ("stubble", "Щетина"), ("short", "Короткая"), ("medium", "Средняя"), ("full", "Полная"), ("long", "Длинная"), ("forked", "Раздвоенная"), ("braided", "Заплетённая"),
+    ("goatee", "Эспаньолка"), ("circle", "Вокруг рта"), ("vandyke", "Клинышком"), ("chinstrap", "По краю челюсти"), ("sideburns", "Бакенбарды"), ("wisp", "Редкая прядь"),
+    ("moustache", "Усы"), ("handlebar", "Закрученные усы"), ("walrus", "Моржовые усы"), ("pencil", "Тонкие усы"),
 ];
 
 /// Краски для одежды: растительные красители, некрашеный лён и кожа.
@@ -198,6 +214,17 @@ pub fn main_traits() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_hairstyle_lies_on_its_shelf() {
+        let of = |name: &str| SHELVES[shelf(HAIRSTYLES.iter().position(|s| s.0 == name).unwrap())].0;
+        assert_eq!([of("bald"), of("mohawk"), of("receding"), of("monk"), of("fringe"), of("backlong"), of("long"), of("longside"), of("halfup"), of("crownbraid"), of("shortcurls"), of("locs")],
+            ["Короткие", "Короткие", "С лысиной", "С лысиной", "Средние", "Средние", "Длинные", "Длинные", "Собранные", "Собранные", "Кудри и афро", "Кудри и афро"]);
+        for list in [&HAIRSTYLES[..], &BEARDS[..]] {
+            let names: std::collections::HashSet<&str> = list.iter().flat_map(|s| [s.0, s.1]).collect();
+            assert_eq!(names.len(), list.len() * 2, "одинаковые имена");
+        }
+    }
 
     #[test]
     fn small_or_few_changes_make_a_double() {

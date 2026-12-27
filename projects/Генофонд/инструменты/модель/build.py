@@ -860,34 +860,29 @@ def hairstyles(mesh, neutral, rest, bones):
     roots = np.vstack([rest[np.unique(skin)], rest[skin].mean(1)])
     root_normals = np.vstack([normals[np.unique(skin)], hair.unit(normals[skin].sum(1))])
     order = [b[0] for b in bones]
-    names, columns, start = [], defaultdict(list), [0, 0]
     jobs = [("hair", key) for key in hair.styles()] + [("beard", key) for key in hair.beards()]
     made = cached("hair", [Path(hair.__file__).read_bytes(), rest[faces].tobytes(), ear.tobytes()],
                   lambda: sculpt(jobs, partial(hair.build_named, heads=heads, points=roots, normals=root_normals)))
+    # Причёска это линии прядей и, если есть, облака. Линии: место, нормаль, ширина и тень в каждом ряду.
+    cuts, columns, lines, corners, dots = [], defaultdict(list), 0, 0, 0
     for (kind, key), h in zip(jobs, made):
-        v, f = h["points"], h["triangles"]
-        head = heads[h["ears_covered"]]
-        d, i = head.near.query(v, k=4)
-        weight = 1 / (d + 0.02) ** 2
-        weight /= weight.sum(1, keepdims=True)
-        q, _, _ = head.nearest(v)
-        hold = np.clip((v[:, 1] - 5.5) / 1.1, 0, 1)           # ниже шеи волосы держатся за спину
-        columns["hair_rest"].append(v)
-        columns["hair_triangles"].append(f)
-        columns["hair_near"].append(head.used[i])
-        columns["hair_pull"].append(np.hstack([weight, np.clip(1.15 - d[:, :1] / 0.9, 0, 1)]) * 255)
-        columns["hair_out"].append(hair.unit(v - q) * np.minimum(np.linalg.norm(v - q, axis=1), 0.35)[:, None])
-        columns["hair_tangent"].append(h["tangent"] * 127)
-        columns["hair_look"].append(np.stack([h["along"], h["shade"], h["ao"], hold], 1) * 255)
-        names.append([kind, key, start[0], len(v), start[1] * 3, len(f) * 3])
-        start[0] += len(v)
-        start[1] += len(f)
+        first, cloud = lines, [dots, corners]
+        for l in h["lines"]:
+            columns["strands"].append([[len(l["line"]), l["sides"], l["shade"] * 255, l["arch"] * 200]])
+            columns["strand_rest"].append(l["line"])
+            columns["strand_up"].append(l["up"] * 127)
+            columns["strand_look"].append(np.stack([np.clip(l["width"] * 400, 0, 255), l["ao"] * 255], 1))
+            lines += 1
+        for points_, tris, shade, ao in h["mass"]:
+            columns["cloud_rest"].append(points_)
+            columns["cloud_look"].append(np.stack([np.broadcast_to(shade, len(points_)), np.broadcast_to(ao, len(points_))], 1) * 255)
+            columns["cloud_triangles"].append(np.asarray(tris) + dots - cloud[0])
+            dots += len(points_)
+            corners += len(tris) * 3
+        cuts.append([kind, key, first, lines - first, cloud[0], dots - cloud[0], cloud[1], corners - cloud[1], h["firm"]])
     b, out, i, w, look, f = eyelashes(neutral, rest, np.unique(skin))
-    for name, value in (("hair_rest", b), ("hair_triangles", f), ("hair_near", i), ("hair_pull", np.hstack([w, np.ones((len(b), 1))]) * 255),
-                        ("hair_out", out), ("hair_tangent", 0 * b), ("hair_look", look * 255)):
-        columns[name].append(value)
-    names.append(["lash", "lash", start[0], len(b), start[1] * 3, len(f) * 3])
-    return names, {k: np.vstack(v) for k, v in columns.items()}, [order.index("head"), order.index("spine_03")]
+    lash = {"lash_rest": b, "lash_out": out, "lash_near": i, "lash_pull": w * 255, "lash_uv": look[:, :2] * 255, "lash_triangles": f}
+    return cuts, {k: np.vstack(v) for k, v in columns.items()} | lash, [order.index("head"), order.index("spine_03")]
 
 
 # --- Запись ----------------------------------------------------------------------------
@@ -1002,16 +997,17 @@ def main():
     out.array("slider_index", np.concatenate(index), "<u2")
     out.array("slider_delta", np.concatenate(delta).T, "<i2")
     out.head["hair"], columns, out.head["hair_bones"] = hairstyles(mesh, neutral, rest, bones)
-    for name, scale, dtype in (("hair_rest", 2000, "<u2"), ("hair_triangles", 1, "<u2"), ("hair_near", 1, "<u2"), ("hair_pull", 1, "|u1"),
-                               ("hair_out", 5000, "<i2"), ("hair_tangent", 1, "|i1"), ("hair_look", 1, "|u1")):
-        value = columns[name] + ([4, 0, 4] if name == "hair_rest" else 0)      # сдвиг, чтобы не было минусов
+    for name, scale, dtype in (("strands", 1, "|u1"), ("strand_rest", 2000, "<u2"), ("strand_up", 1, "|i1"), ("strand_look", 1, "|u1"),
+                               ("cloud_rest", 2000, "<u2"), ("cloud_look", 1, "|u1"), ("cloud_triangles", 1, "<u2"),
+                               ("lash_rest", 2000, "<u2"), ("lash_out", 5000, "<i2"), ("lash_near", 1, "<u2"), ("lash_pull", 1, "|u1"), ("lash_uv", 1, "|u1"), ("lash_triangles", 1, "<u2")):
+        value = columns[name] + ([4, 0, 4] if name.endswith("_rest") else 0)      # сдвиг, чтобы не было минусов
         out.array(name, np.rint(value * scale), dtype)
     out.array("wrinkles", wrinkles.layers().transpose(2, 0, 1), "|u1")
     out.head["wrinkle_map"] = [wrinkles.SPAN, wrinkles.LOW, wrinkles.HIGH]
     raw, packed = out.save(OUT)
     print("точек", mesh.count, "| треугольников", start // 3, "|", {n: c // 3 for n, _, c in out.head["parts"]})
     print("жир по местам:", out.head["fat"])
-    print("причёски:", ", ".join(f"{k} {n // 3}" for _, k, _, _, _, n in out.head["hair"]))
+    print("прядей:", ", ".join(f"{k} {n}" for _, k, _, n, *_ in out.head["hair"]))
     print(f"форм {len(names)}, ползунков {len(SLIDERS)}, файл {packed / 1e6:.2f} МБ (без сжатия {raw / 1e6:.1f} МБ)")
 
 

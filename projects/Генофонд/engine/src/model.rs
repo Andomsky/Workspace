@@ -5,6 +5,7 @@ use glam::Vec3;
 use serde::Deserialize;
 use std::collections::HashMap;
 use crate::blend::Blend;
+use crate::hair::{Cut, Hair, HairPoint, Salon};
 use crate::lips::Lips;
 use crate::marks::Marks;
 use crate::relief::Relief;
@@ -30,7 +31,8 @@ struct Head {
     /// Доля жира в каждом месте у обычных полных: по полу.
     fat: HashMap<String, [f32; 7]>,
     body: Vec<(f32, Vec<f32>)>,
-    hair: Vec<(String, String, usize, usize, usize, usize)>,
+    /// Причёска или борода: первая прядь и сколько их, потом то же для точек и углов облака; сколько прядей обязательны.
+    hair: Vec<(String, String, usize, usize, usize, usize, usize, usize, usize)>,
     hair_bones: [u8; 2],
     wrinkle_map: [f32; 3],
     /// Кромки век и губ: левый глаз, правый, рот; у каждого верхняя и нижняя.
@@ -46,25 +48,6 @@ pub struct Wrinkles {
     pub pixels: Vec<[u8; 2]>,
     /// Полуширина развёртки и её границы по высоте нейтрального лица.
     pub span: [f32; 3],
-}
-
-/// Точка причёски: где она у нейтрального человека и за какие точки тела держится.
-pub struct HairPoint {
-    pub rest: Vec3,
-    pub near: [u16; 4],
-    pub pull: [f32; 4],
-    /// Насколько точно повторяет кожу: 1 у корней, 0 на концах длинных прядей.
-    pub follow: f32,
-    /// Вектор от кожи, для густоты.
-    pub out: Vec3,
-    pub tangent: Vec3,
-    /// Доля от корня, оттенок пряди, тень в складках, доля движения вместе с головой.
-    pub look: [u8; 4],
-}
-
-pub struct Hair {
-    pub points: Vec<HairPoint>,
-    pub triangles: Vec<u16>,
 }
 
 /// Регулировка: какие точки и куда сдвигает.
@@ -105,8 +88,8 @@ pub struct Model {
     pub figure: HashMap<String, Vec<f32>>,
     /// По полу и возрасту: собственный рост формы и объём тела в литрах.
     pub body: Vec<(f32, Vec<f32>)>,
-    pub hair: HashMap<String, Hair>,
-    pub beards: HashMap<String, Hair>,
+    /// Причёски и бороды.
+    pub salon: Salon,
     /// Ресницы устроены как волосы: держатся за край века.
     pub lashes: Hair,
     /// Нормали нейтрального человека: по ним видно, не провалились ли волосы в кожу.
@@ -180,26 +163,40 @@ impl Reader {
     }
 }
 
-fn read_hair(r: &Reader) -> (HashMap<String, Hair>, HashMap<String, Hair>, Hair) {
-    let (rest, near, out) = (r.u16s("hair_rest"), r.u16s("hair_near"), r.i16s("hair_out"));
-    let (pull, tangent, look) = (r.bytes("hair_pull"), r.bytes("hair_tangent"), r.quads("hair_look"));
-    let triangles = r.u16s("hair_triangles");
-    let (mut hair, mut beards) = (HashMap::new(), HashMap::new());
-    for (kind, name, point, points, corner, corners) in &r.head.hair {
-        let points = (*point..point + points).map(|i| HairPoint {
-            rest: Vec3::from([0, 1, 2].map(|k| rest[i * 3 + k] as f32 / 2000.0)) - Vec3::new(4.0, 0.0, 4.0),
-            near: [0, 1, 2, 3].map(|k| near[i * 4 + k]),
-            pull: [0, 1, 2, 3].map(|k| pull[i * 5 + k] as f32 / 255.0),
-            follow: pull[i * 5 + 4] as f32 / 255.0,
-            out: Vec3::from([0, 1, 2].map(|k| out[i * 3 + k] as f32 / 5000.0)),
-            tangent: Vec3::from([0, 1, 2].map(|k| tangent[i * 3 + k] as i8 as f32 / 127.0)),
-            look: look[i],
-        }).collect();
-        let piece = Hair { points, triangles: triangles[*corner..corner + corners].to_vec() };
-        if kind == "beard" { beards.insert(name.clone(), piece) } else { hair.insert(name.clone(), piece) };
-    }
-    let lashes = hair.remove("lash").expect("в данных нет ресниц");
-    (hair, beards, lashes)
+/// Место нейтрального человека: в файле сдвинуто, чтобы не было минусов.
+fn places(raw: &[u16]) -> Vec<Vec3> {
+    raw.chunks_exact(3).map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) / 2000.0 - Vec3::new(4.0, 0.0, 4.0)).collect()
+}
+
+fn read_hair(r: &Reader, skin: Vec<u16>) -> (Salon, Hair) {
+    let pairs = |name: &str| -> Vec<[u8; 2]> { r.bytes(name).chunks_exact(2).map(|c| [c[0], c[1]]).collect() };
+    let mut row = 0;
+    let strands = r.quads("strands").into_iter().map(|s| { row += s[0] as usize; (s, row - s[0] as usize) }).collect();
+    let cut = |c: &(String, String, usize, usize, usize, usize, usize, usize, usize)| Cut { strands: c.2..c.2 + c.3, cloud: c.4..c.4 + c.5, corners: c.6..c.6 + c.7, firm: c.8 };
+    let of = |kind: &str| r.head.hair.iter().filter(|c| c.0 == kind).map(|c| (c.1.clone(), cut(c))).collect();
+    let salon = Salon {
+        hair: of("hair"),
+        beards: of("beard"),
+        strands,
+        rest: places(&r.u16s("strand_rest")),
+        up: r.bytes("strand_up").chunks_exact(3).map(|c| Vec3::from([0, 1, 2].map(|k| c[k] as i8 as f32 / 127.0))).collect(),
+        look: pairs("strand_look"),
+        cloud: places(&r.u16s("cloud_rest")).into_iter().zip(pairs("cloud_look")).collect(),
+        cloud_triangles: r.u16s("cloud_triangles"),
+        skin,
+    };
+    let (rest, out, near, pull, uv) = (places(&r.u16s("lash_rest")), r.i16s("lash_out"), r.u16s("lash_near"), r.quads("lash_pull"), pairs("lash_uv"));
+    let points = rest.into_iter().enumerate().map(|(i, rest)| HairPoint {
+        rest,
+        near: [0, 1, 2, 3].map(|k| near[i * 4 + k]),
+        pull: pull[i].map(|v| v as f32 / 255.0),
+        follow: 1.0,
+        out: Vec3::from([0, 1, 2].map(|k| out[i * 3 + k] as f32 / 5000.0)),
+        tangent: Vec3::ZERO,
+        look: [uv[i][0], uv[i][1], 255, 255],
+        uv: glam::Vec2::ZERO,
+    }).collect();
+    (salon, Hair { points, triangles: r.u16s("lash_triangles"), ends: vec![], firm: 0 })
 }
 
 impl Model {
@@ -245,7 +242,6 @@ impl Model {
             }
         }
 
-        let (hair, beards, lashes) = read_hair(&r);
         let (rest, triangles) = (r.vectors("rest"), r.u16s("triangles"));
         let (_, start, corners) = r.head.parts.iter().find(|p| p.0 == "skin").expect("в модели нет кожи");
         let skin = &triangles[*start..start + corners];
@@ -254,6 +250,11 @@ impl Model {
         let fat_places: Vec<[u8; 7]> = r.bytes("fat_places").chunks_exact(7).map(|c| c.try_into().unwrap()).collect();
         let corners = |name: &str| { let (_, start, count) = r.head.parts.iter().find(|p| p.0 == name).unwrap_or_else(|| panic!("в модели нет части {name}")); &triangles[*start..start + count] };
         let layers = [(Layer::Skin, skin), (Layer::Tunic, corners("shirt")), (Layer::Skirt, corners("skirt")), (Layer::Linen, corners("shorts")), (Layer::Linen, corners("top")), (Layer::Trousers, corners("trousers"))];
+        // Волосы держатся за кожу и ворот, но не за уши: ухо у каждого своё, и причёска прыгала бы за ним.
+        let mut firm: Vec<u16> = skin.iter().chain(corners("shirt")).copied().filter(|&i| rest[i as usize].y > 3.8 && masks[i as usize][2] < 76 && masks[i as usize][3] > 100).collect();
+        firm.sort_unstable();
+        firm.dedup();
+        let (salon, lashes) = read_hair(&r, crate::hair::thinned(&rest, firm, 0.07));
         let ruler = Ruler::new(&rest, skin, &masks, &sliders);
         let race = genofond_core::Race::of("human");
         Model {
@@ -265,8 +266,7 @@ impl Model {
             skin: Skin::new(&rest, skin),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
             lips: Lips::new(&rest, &r.head.lips),
-            hair,
-            beards,
+            salon,
             lashes,
             lash_art: lash_art(),
             rest_normals: crate::shape::normals(&rest, &triangles),
@@ -358,15 +358,20 @@ mod tests {
         let m = Model::load();
         // «Без волос», «без бороды» и щетина формы не имеют.
         for (id, _) in &HAIRSTYLES[1..] {
-            assert!(m.hair.contains_key(*id), "{id}");
+            assert!(m.salon.hair.contains_key(*id), "{id}");
         }
         for (id, _) in &BEARDS[2..] {
-            assert!(m.beards.contains_key(*id), "{id}");
+            assert!(m.salon.beards.contains_key(*id), "{id}");
         }
-        assert_eq!((m.hair.len(), m.beards.len()), (HAIRSTYLES.len() - 1, BEARDS.len() - 2));
-        for h in m.hair.values().chain(m.beards.values()) {
-            assert!(h.triangles.iter().all(|i| (*i as usize) < h.points.len()));
-            assert!(h.points.iter().flat_map(|p| p.near).all(|i| (i as usize) < m.joints));
+        assert_eq!((m.salon.hair.len(), m.salon.beards.len()), (HAIRSTYLES.len() - 1, BEARDS.len() - 2));
+        for (name, cut) in m.salon.hair.iter().chain(&m.salon.beards) {
+            let h = m.salon.weave(cut, &m.rest, 0.0);
+            let curly = m.salon.weave(cut, &m.rest, 1.0);
+            assert!(curly.points.len() < 40000 && curly.points.iter().all(|p| p.rest.is_finite()), "{name}: с кудрями {} точек", curly.points.len());
+            assert!(h.points.len() > 40 && h.points.len() < u16::MAX as usize, "{name}: {} точек", h.points.len());
+            assert!(h.triangles.iter().all(|i| (*i as usize) < h.points.len()), "{name}");
+            assert!(h.corners(1.0) as usize == h.triangles.len() && h.corners(0.4) <= h.corners(0.8), "{name}");
+            assert!(h.points.iter().all(|p| p.rest.is_finite() && p.near.iter().all(|i| (*i as usize) < m.joints)), "{name}");
         }
     }
 }

@@ -172,20 +172,48 @@ pub fn dress(p: &mut Person, random: &mut Random) {
     calm(p);
 }
 
-/// Причёска и борода по полу и по завитку волос: афро не бывает у прямых, а каре у тугих кудрей.
+/// Причёски: частота у мужчин и у женщин, с какого и до какого завитка она возможна.
+const STYLES: [(&str, f32, f32, f32, f32); 42] = [
+    ("buzz", 1.4, 0.1, 0.0, 100.0), ("crop", 2.6, 0.2, 0.0, 62.0), ("caesar", 1.3, 0.05, 0.0, 55.0), ("undercut", 0.8, 0.1, 0.0, 55.0), ("side", 1.7, 0.15, 0.0, 55.0),
+    ("quiff", 0.8, 0.05, 0.0, 55.0), ("spiky", 0.4, 0.05, 0.0, 40.0), ("messy", 1.5, 0.4, 0.0, 62.0), ("back", 1.4, 0.2, 0.0, 55.0), ("pixie", 0.1, 0.9, 0.0, 55.0),
+    ("bowl", 0.8, 0.15, 0.0, 40.0), ("mohawk", 0.12, 0.02, 0.0, 60.0), ("monk", 0.12, 0.0, 0.0, 55.0), ("fringe", 0.7, 0.5, 0.0, 50.0), ("bob", 0.15, 1.3, 0.0, 48.0),
+    ("bobfringe", 0.1, 1.0, 0.0, 48.0), ("shoulder", 1.0, 1.1, 0.0, 55.0), ("wavy", 0.5, 1.5, 22.0, 62.0), ("backlong", 1.0, 0.4, 0.0, 55.0), ("long", 0.5, 1.7, 0.0, 45.0),
+    ("longfringe", 0.1, 1.1, 0.0, 42.0), ("longwavy", 0.2, 1.7, 22.0, 62.0), ("longside", 0.2, 1.2, 0.0, 48.0), ("halfup", 0.4, 1.1, 0.0, 55.0), ("ponytail", 0.35, 1.2, 0.0, 62.0),
+    ("lowpony", 0.6, 1.0, 0.0, 62.0), ("topknot", 0.5, 0.1, 0.0, 62.0), ("highbun", 0.05, 0.9, 0.0, 100.0), ("bun", 0.05, 1.1, 0.0, 100.0), ("lowbun", 0.05, 1.2, 0.0, 100.0),
+    ("braid", 0.1, 1.5, 0.0, 70.0), ("sidebraid", 0.02, 0.9, 0.0, 62.0), ("twobraids", 0.02, 0.9, 0.0, 62.0), ("crownbraid", 0.0, 0.8, 0.0, 62.0),
+    ("shortcurls", 2.4, 0.6, 42.0, 100.0), ("curly", 1.0, 1.8, 42.0, 100.0), ("longcurls", 0.3, 1.8, 42.0, 96.0),
+    ("shortafro", 2.4, 1.1, 66.0, 100.0), ("afro", 0.9, 1.6, 66.0, 100.0), ("cornrows", 1.2, 1.1, 66.0, 100.0), ("boxbraids", 0.5, 1.8, 60.0, 100.0), ("locs", 1.1, 0.9, 62.0, 100.0),
+];
+/// Бороды и усы: частота у негроидов, монголоидов и европеоидов. Густая борода у восточных азиатов
+/// почти не растёт, поэтому у них чаще редкие усы и несколько прядей на подбородке.
+const WHISKERS: [(&str, [f32; 3]); 17] = [
+    ("stubble", [2.5, 3.0, 3.0]), ("short", [3.0, 0.25, 2.4]), ("medium", [1.4, 0.08, 1.8]), ("full", [0.7, 0.03, 1.4]), ("long", [0.15, 0.05, 0.5]), ("forked", [0.05, 0.0, 0.15]),
+    ("braided", [0.1, 0.0, 0.2]), ("goatee", [1.4, 0.9, 0.9]), ("circle", [1.6, 0.3, 0.8]), ("vandyke", [0.3, 0.4, 0.5]), ("chinstrap", [1.0, 0.05, 0.4]), ("sideburns", [0.3, 0.0, 0.4]),
+    ("wisp", [0.0, 1.2, 0.0]), ("moustache", [0.8, 0.8, 0.9]), ("handlebar", [0.05, 0.0, 0.35]), ("walrus", [0.1, 0.0, 0.4]), ("pencil", [0.5, 1.4, 0.2]),
+];
+/// Как часто мужчина вообще носит бороду или усы и насколько она густая.
+const BEARDED: [f32; 3] = [0.46, 0.20, 0.52];
+const DENSITY: [f32; 3] = [55.0, 20.0, 60.0];
+
+/// Причёска и борода по полу, народу, возрасту и завитку волос: афро не бывает у прямых, а каре у тугих кудрей.
 pub fn groom(p: &mut Person, random: &mut Random) {
-    // Причёска, частота у мужчин и у женщин, с какого и до какого завитка она возможна.
-    let styles = [
-        ("buzz", 1.2, 0.1, 0.0, 100.0), ("crop", 3.0, 0.5, 0.0, 100.0), ("side", 2.2, 0.3, 0.0, 62.0), ("back", 1.6, 0.4, 0.0, 62.0),
-        ("fringe", 0.8, 1.2, 0.0, 55.0), ("bob", 0.4, 2.0, 0.0, 55.0), ("wavy", 0.5, 2.0, 18.0, 70.0), ("long", 0.5, 2.0, 0.0, 55.0),
-        ("ponytail", 0.4, 1.6, 0.0, 85.0), ("bun", 0.2, 1.8, 0.0, 100.0), ("braid", 0.2, 1.8, 0.0, 100.0),
-        ("curly", 1.4, 2.0, 48.0, 100.0), ("afro", 1.2, 1.4, 68.0, 100.0), ("locs", 1.0, 1.2, 68.0, 100.0),
-    ];
     let (curl, male) = (p.get(Slider::HairCurl), p.sex == Sex::Male);
-    let fits: Vec<(&str, f32)> = styles.iter().filter(|s| curl >= s.3 && curl <= s.4).map(|s| (s.0, if male { s.1 } else { s.2 })).collect();
+    let by_people = |of: [f32; 3]| of.iter().zip(p.ancestry).map(|(v, a)| v * a).sum::<f32>();
+    let (chance, density) = (by_people(BEARDED), by_people(DENSITY));
+    let kinds: Vec<(&str, f32)> = WHISKERS.iter().map(|w| (w.0, by_people(w.1))).collect();
+    // Узел на макушке у восточных азиатов обычная мужская причёска, у остальных редкость.
+    let knot = 1.0 + 4.0 * p.ancestry[1];
+    let fits: Vec<(&str, f32)> = STYLES.iter().filter(|s| curl >= s.3 && curl <= s.4)
+        .map(|s| (s.0, if male { s.1 * if s.0 == "topknot" { knot } else { 1.0 } } else { s.2 })).collect();
     p.hairstyle = weighted(&fits, random).into();
-    if male && random.range(0.0, 1.0) < 0.42 {
-        p.beard = weighted(&[("stubble", 3.0), ("short", 2.4), ("goatee", 1.0), ("moustache", 1.0), ("full", 0.9)], random).into();
+    // Мужчины с возрастом лысеют: сначала залысины, потом остаётся венчик.
+    let bare = ((p.age - 26.0) / 50.0).clamp(0.0, 1.0);
+    if male && random.range(0.0, 1.0) < 0.62 * bare {
+        p.hairstyle = if random.range(0.0, 1.0) < 0.25 + 0.6 * bare { "balding" } else { "receding" }.into();
+    }
+    p.set(Slider::BeardDensity, random.bell(density, 13.0).round());
+    if male && random.range(0.0, 1.0) < chance * (0.55 + 0.45 * ((p.age - 18.0) / 12.0).clamp(0.0, 1.0)) {
+        p.beard = weighted(&kinds, random).into();
     }
 }
 
@@ -209,6 +237,23 @@ fn calm(p: &mut Person) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beards_and_hair_suit_the_people() {
+        use crate::person::{BEARDS, HAIRSTYLES};
+        assert!(STYLES.iter().all(|s| HAIRSTYLES.iter().any(|h| h.0 == s.0)) && WHISKERS.iter().all(|w| BEARDS.iter().any(|b| b.0 == w.0)));
+        let mut random = Random::new(9);
+        let mut men = |ancestry: [f32; 3]| -> Vec<Person> { (0..3000).map(|_| random.settler(ancestry)).filter(|p| p.sex == Sex::Male).collect() };
+        let share = |all: &[Person], kinds: &[&str]| all.iter().filter(|p| kinds.contains(&p.beard.as_str())).count() as f32 / all.len() as f32;
+        let thick = ["short", "medium", "full", "long", "forked", "braided", "sideburns", "chinstrap"];
+        let (african, asian, european) = (men([1.0, 0.0, 0.0]), men([0.0, 1.0, 0.0]), men([0.0, 0.0, 1.0]));
+        assert!(share(&asian, &thick) < 0.02, "густых бород у восточных азиатов {:.1}%", share(&asian, &thick) * 100.0);
+        assert!(share(&european, &thick) > 0.18 && share(&african, &thick) > 0.12);
+        assert!(share(&asian, &["wisp", "pencil", "stubble", "goatee"]) > 0.08, "но усы и редкие пряди встречаются");
+        let bald = |all: &[Person], old: bool| { let of: Vec<&Person> = all.iter().filter(|p| (p.age > 50.0) == old).collect(); of.iter().filter(|p| ["balding", "receding"].contains(&p.hairstyle.as_str())).count() as f32 / of.len() as f32 };
+        assert!(bald(&european, true) > 3.0 * bald(&european, false), "лысеют с возрастом");
+        assert!(asian.iter().all(|p| !["afro", "locs", "cornrows"].contains(&p.hairstyle.as_str())));
+    }
 
     #[test]
     fn every_template_of_every_people_exists() {

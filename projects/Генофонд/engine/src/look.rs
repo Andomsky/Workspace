@@ -37,6 +37,35 @@ pub struct Scene {
     moles: [[f32; 4]; MOLES],
 }
 
+/// Где кожа под причёской закрашена цветом волос: номер зоны для шейдера (`scalp_zone`).
+fn scalp_zone(style: &str) -> f32 {
+    match style {
+        "undercut" => 1.0,
+        "topknot" => 2.0,
+        "mohawk" => 3.0,
+        "balding" => 4.0,
+        "receding" => 5.0,
+        "monk" => 6.0,
+        _ => 0.0,
+    }
+}
+
+/// То же для бороды (`beard_zone`). Щетина бледная, под настоящей бородой кожа закрашена плотно: +10.
+fn beard_zone(style: &str) -> f32 {
+    match style {
+        "none" => 0.0,
+        "stubble" => 1.0,
+        "wisp" => 2.0,
+        "goatee" | "vandyke" => 12.0,
+        "circle" => 13.0,
+        "chinstrap" => 14.0,
+        "sideburns" => 15.0,
+        "moustache" | "handlebar" | "walrus" => 16.0,
+        "pencil" => 17.0,
+        _ => 11.0,
+    }
+}
+
 /// Сколько родинок помещается на человеке: родовые и обычные вместе.
 const MOLES: usize = 64;
 
@@ -100,14 +129,37 @@ pub fn gray(p: &Person) -> f32 {
     smooth(start, start + 32.0, p.age)
 }
 
+/// Седой волос. То же число в шейдере (`GRAY`).
+const GRAY: Vec3 = Vec3::new(0.60, 0.59, 0.58);
+
 /// Цвет волос по двум пигментам. Тёмный (эумеланин) ведёт от платины к чёрному,
-/// рыжий (феомеланин) от холодных оттенков к медным.
+/// рыжий (феомеланин) от холодных оттенков к медным. Это средний цвет: причёску шейдер красит
+/// по волоскам, один уже седой, другой ещё нет.
 pub fn hair_color(p: &Person) -> Vec3 {
-    let dark = p.get(Slider::HairDark);
-    let cold = along(&[(0.0, [224, 206, 168]), (25.0, [184, 152, 106]), (50.0, [118, 84, 57]), (75.0, [61, 42, 32]), (100.0, [23, 19, 19])], dark);
+    let (dark, gray) = (p.get(Slider::HairDark), gray(p));
+    let cold = along(&[(0.0, [229, 205, 172]), (25.0, [188, 149, 109]), (50.0, [118, 84, 58]), (75.0, [61, 42, 32]), (100.0, [23, 19, 19])], dark);
     let red = along(&[(0.0, [226, 142, 78]), (25.0, [196, 92, 38]), (50.0, [134, 54, 26]), (75.0, [74, 31, 20]), (100.0, [27, 18, 17])], dark);
-    let color = cold.lerp(red, smooth(0.05, 0.95, p.get(Slider::HairRed) / 100.0));
-    color.lerp(Vec3::new(0.60, 0.60, 0.61), gray(p) * 0.95)
+    // Рыжий пигмент уходит первым: рыжие седеют через песочный, а не через розовый.
+    let color = cold.lerp(red, smooth(0.05, 0.95, p.get(Slider::HairRed) / 100.0) * (1.0 - 0.8 * gray));
+    color.lerp(GRAY, gray * GRAYED)
+}
+
+/// Какая доля волос седеет при полной седине. То же число в шейдере.
+const GRAYED: f32 = 0.95;
+
+/// Где пробор: на сколько сдвинут от середины. 9 значит, что пробора нет.
+fn parting(style: &str) -> f32 {
+    match style {
+        "side" => 0.30,
+        "bob" => 0.16,
+        "shoulder" => 0.05,
+        "wavy" => -0.18,
+        "longcurls" => 0.10,
+        "longwavy" => 0.22,
+        "longside" => 0.34,
+        "long" | "twobraids" => 0.0,
+        _ => 9.0,
+    }
 }
 
 pub fn iris_color(p: &Person) -> Vec3 {
@@ -168,17 +220,17 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.050 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [
             0.045 + 0.045 * p.signed(Slider::BrowSpacing),
-            (0.55 + 0.45 * part(Slider::HairVolume)) * growth::scalp(p),
-            smooth(0.15, 0.9, part(Slider::HairCurl)),
-            if ["buzz", "afro", "curly"].contains(&growth::hairstyle(p)) { 1.0 } else { 0.0 },
+            (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p),
+            parting(growth::hairstyle(p)),
+            scalp_zone(growth::hairstyle(p)),
         ],
-        marks: [marks::freckles(p), 0.0, part(Slider::MolePlace), if growth::beard(p) == "none" { 0.0 } else { (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::beard_strength(p.age) }],
+        marks: [marks::freckles(p), beard_zone(growth::beard(p)), part(Slider::MolePlace), if growth::beard(p) == "none" { 0.0 } else { (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::beard_strength(p.age) }],
         age: [aging.coarse, aging.fine, shape.moles.len().min(MOLES) as f32, aging.spots],
         gaze: with(gaze, lash_kind as f32),
         sky_top: with(linear(backdrop.top), 0.0),
         // У малышей брови светлые и редкие.
         sky_bottom: with(linear(backdrop.bottom), smooth(0.0, 7.0, p.age) * 0.72 + 0.28),
-        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, 0.0, 0.0, 0.0]] },
+        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.0, 0.0]] },
         patch_reach: shape.patches.reach.to_array(),
         patch_centres: shape.patches.centres.map(|c| c.to_array()),
         patch_cloud: shape.patches.cloud.to_array(),

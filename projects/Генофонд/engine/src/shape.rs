@@ -3,7 +3,8 @@
 use crate::blend;
 use crate::marks::Patches;
 use crate::pose::{self, Motion};
-use crate::model::{Hair, Model};
+use crate::hair::Hair;
+use crate::model::Model;
 use crate::relief::shapes_face;
 use crate::tissue;
 use crate::waist::{self, Strap};
