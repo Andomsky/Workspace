@@ -225,8 +225,10 @@ fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let n = normalize(normal);
     let v = normalize(scene.eye.xyz - world);
     let sun = normalize(SUN);
-    let shade = shadow(world, n);
     let d = dot(n, sun);
+    // У самой границы света карта теней ломается о грани сетки и рисует зубцы. Поэтому там, где свет
+    // лишь скользит, тень наступает сама, плавно, по гладкой нормали.
+    let shade = shadow(world, n) * smoothstep(-0.02, 0.20, d);
     let key = max((vec3f(d) + s.wrap) / (1.0 + s.wrap), vec3f(0.0)) * mix(vec3f(shade), vec3f(1.0), s.wrap * 0.35);
     let facing = max(dot(n, v), 0.0);
     let front = max(dot(n, normalize(v + vec3f(0.0, 0.25, 0.0))), 0.0);
