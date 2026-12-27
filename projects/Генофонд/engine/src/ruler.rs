@@ -4,7 +4,7 @@
 
 use crate::model::Morph;
 use crate::shape::AGING;
-use genofond_core::race::LIMIT;
+use genofond_core::race::{Floor, LIMIT};
 use genofond_core::{COUNT, Group, Person, Race, Size, Slider};
 use glam::Vec3;
 
@@ -18,8 +18,6 @@ struct Rule {
 
 pub struct Ruler {
     rules: Vec<Rule>,
-    /// Нейтральный человек: от него считаем, сколько хода есть у ползунка.
-    rest: Vec<Vec3>,
 }
 
 /// Точки лица (левая половина): переносица, под носом, подбородок и так далее.
@@ -94,7 +92,7 @@ impl Ruler {
             rule(Size::MouthOverNose, vec![near(MOUTH_CORNER, x), near(NOSTRIL, -x)]),
             rule(Size::CheekOverJaw, vec![near(CHEEK, x), near(JAW, -x)]),
             rule(Size::CheekOverFull, vec![near(CHEEK, x), near(CHEEK_SIDE, -x)]),
-        ], rest: rest.to_vec() }
+        ] }
     }
 
     /// Размер в миллиметрах у этих точек.
@@ -106,10 +104,10 @@ impl Ruler {
     pub fn reach(&self, race: &Race, slider: Slider, side: usize) -> f32 {
         race.spread.iter().map(|(size, spread)| {
             let effect = self.rule(*size).by_slider[slider as usize][side];
-            let room = match size.least() {
+            let room = match size.floor() {
+                Some(Floor::Below(drop)) if effect < 0.0 => drop,
                 // Отношение рта к носу у каждого народа своё, его проверяем только в сумме.
-                Some(_) if effect >= 0.0 || *size == Size::MouthOverNose => return 1.0,
-                Some(least) => self.measure(*size, &self.rest) - least,
+                Some(_) => return 1.0,
                 None => LIMIT * spread,
             };
             room / effect.abs().max(1e-3)
@@ -144,12 +142,11 @@ impl Ruler {
                 let limit = LIMIT * spread;
                 let adds: Vec<f32> = v.iter().zip(&self.rule(*size).by_slider).map(|(v, [low, high])| if *v < 0.0 { -v * low } else { v * high }).collect();
                 let total: f32 = adds.iter().sum();
-                let want = if let Some(least) = size.least() {
-                    // Ограничиваем только снизу: широкий рот при узком носе бывает.
-                    total.max((least - self.measure(*size, base)).min(0.0))
-                } else {
-                    let largest = adds.iter().filter(|a| a.signum() == total.signum()).fold(0.0f32, |m, a| m.max(a.abs()));
-                    soften(total, largest, limit)
+                let largest = adds.iter().filter(|a| a.signum() == total.signum()).fold(0.0f32, |m, a| m.max(a.abs()));
+                let want = match size.floor() {
+                    Some(Floor::At(least)) => total.max((least - self.measure(*size, base)).min(0.0)),
+                    Some(Floor::Below(drop)) => if total < 0.0 { soften(total, largest, drop) } else { total },
+                    None => soften(total, largest, limit),
                 };
                 // Ослабляем только тех, кто тянет в ту же сторону и заметно.
                 let pulls = |a: &f32| a.signum() == total.signum() && a.abs() > limit * 0.04;
@@ -181,7 +178,7 @@ mod tests {
     /// Самое сильное отклонение среди размеров лица, в долях предела.
     fn worst(model: &Model, p: &Person) -> f32 {
         let v = model.ruler.effective(p, &model.rest).0;
-        p.race().spread.iter().filter(|(size, _)| size.least().is_none()).map(|(size, spread)| {
+        p.race().spread.iter().filter(|(size, _)| size.floor().is_none()).map(|(size, spread)| {
             let rule = model.ruler.rule(*size);
             let total: f32 = v.iter().zip(&rule.by_slider).map(|(v, [low, high])| if *v < 0.0 { -v * low } else { v * high }).sum();
             total.abs() / (LIMIT * spread)
@@ -209,6 +206,10 @@ mod tests {
     fn a_slider_moved_alone_keeps_its_whole_range() {
         let model = Model::load();
         for s in Slider::ALL {
+            for (side, end) in ["вниз", "вверх"].iter().enumerate() {
+                let reach = model.ruler.reach(Person::default().race(), s, side);
+                assert!(reach > 0.45, "{} {end}: от хода осталось {reach:.2}", s.info().name);
+            }
             for v in [0.0, 25.0, 75.0, 100.0] {
                 let mut p = Person::default();
                 p.set(s, v);

@@ -641,7 +641,7 @@ def styles():
 
     def rows_of_braids(end, count, thick, lift, seed):
         """Много тонких кос: каждая это жгут, выросший из кожи."""
-        return Layer(count=count, width=thick, end=end, lift=lift, flow=parted(0.0, 1.0, 0.5), gravity=0.96, rows=14, taper=(0.9, 1.0, 1.0, 0.7))
+        return Layer(count=count, width=thick, end=end, lift=lift, flow=parted(0.0, 1.0, 0.5), gravity=0.96, rows=14, vary=0.10, taper=(0.9, 1.0, 0.95, 0.30))
 
     flat = lambda r: np.where(r[:, 2] > 0.6, 4.75, 4.25)
     return {
@@ -788,23 +788,25 @@ def handle(mesh, sign, rng):
 
 def cornrows(mesh, head, rng):
     """Косички вдоль головы: от линии лба к затылку, вплотную к коже."""
-    for k, x in enumerate(np.linspace(-1, 1, 13)):
+    for k, x in enumerate(np.linspace(-1.38, 1.38, 21)):
         # Дольки, как у арбуза: полюса у лба и затылка, поэтому на висках ряды тоже есть.
-        turn = np.linspace(1.25, -1.45, 40)
+        turn = np.linspace(1.25, -1.45, 60)
         side, up = np.sin(x * 1.35), np.cos(x * 1.35)
         guide = np.array([0.0, 7.45, 0.32]) + np.stack([0.80 * side * np.cos(turn * 0.92), 1.05 * up * np.cos(turn * 0.92), 1.02 * np.sin(turn)], 1)
         q, n, _ = head.nearest(guide)
-        keep = hairline(q) > 0.015
+        keep = hairline(q) > 0.03
         if head.ears is not None:
             keep &= head.ears.query(q)[0] > 0.09
-        line, up_ = q[keep], n[keep]
-        if len(line) < 6:
-            continue
-        line, (up_,), s = along(line + up_ * 0.026, [up_], 24)
-        bumps = 1 + 0.22 * np.sin(s * 6.28 / 0.105 + k)
-        mesh.tube(line, 0.050 * bumps * np.interp(s / s[-1], [0, 0.08, 0.92, 1], [0.5, 1, 1, 0.7]), rng.uniform(0.2, 0.8))
-        end = line[-1]                                  # хвостик свисает с затылка
-        mesh.tube(smooth_line([end, end + [0, -0.22, -0.10], end + [0, -0.75, -0.08]], 9), 0.040 * np.interp(np.linspace(0, 1, 9), [0, 0.8, 1], [1, 0.9, 0.4]) * (1 + 0.2 * np.sin(np.arange(9) * 2.4)), rng.uniform(0.2, 0.8), sides=4)
+        # Ухо может разрезать ряд надвое: каждый кусок плетём отдельно.
+        for run in np.split(np.arange(len(q)), np.nonzero(np.diff(keep.astype(int)))[0] + 1):
+            if not keep[run[0]] or len(run) < 7:
+                continue
+            line, (up_,), s = along(q[run] + n[run] * 0.024, [n[run]], int(np.clip(len(run) * 0.6, 8, 32)))
+            bumps = 1 + 0.20 * np.sin(s * 6.28 / 0.105 + k)
+            mesh.tube(line, 0.046 * bumps * np.interp(s / s[-1], [0, 0.08, 0.92, 1], [0.5, 1, 1, 0.7]), rng.uniform(0.2, 0.8), sides=4)
+            if run[-1] > 50:                            # хвостик свисает с затылка
+                end = line[-1]
+                mesh.tube(smooth_line([end, end + [0, -0.22, -0.10], end + [0, -0.75, -0.08]], 9), 0.040 * np.interp(np.linspace(0, 1, 9), [0, 0.8, 1], [1, 0.9, 0.4]) * (1 + 0.2 * np.sin(np.arange(9) * 2.4)), rng.uniform(0.2, 0.8), sides=4)
 
 
 def rope(mesh, layer, style, head, scalp, normals, rng, plait):

@@ -46,6 +46,7 @@ fn scalp_zone(style: &str) -> f32 {
         "balding" => 4.0,
         "receding" => 5.0,
         "monk" => 6.0,
+        "cornrows" => 7.0,
         _ => 0.0,
     }
 }

@@ -38,15 +38,23 @@ pub enum Size {
     CheekOverFull,
 }
 
+/// Предел отношения двух размеров. Он только снизу: широкий рот при узком носе бывает.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Floor {
+    /// Меньше стольких миллиметров не бывает ни у кого.
+    At(f32),
+    /// На сколько миллиметров оно может быть меньше, чем обычно у людей этого пола и народа.
+    /// Одно число на всех не годится: у женщин и у разных народов щёки и скулы разные.
+    Below(f32),
+}
+
 impl Size {
-    /// Отношение двух размеров. Предел у него один: меньше стольких миллиметров оно не бывает.
-    pub fn least(self) -> Option<f32> {
+    pub fn floor(self) -> Option<Floor> {
         match self {
             // Рот почти не бывает уже носа, на 2 мм самое большее.
-            Size::MouthOverNose => Some(-2.0),
-            // Середина: 16 и 30 мм (щёку меряем ближе к носу, чем скулу).
-            Size::CheekOverJaw => Some(5.0),
-            Size::CheekOverFull => Some(22.0),
+            Size::MouthOverNose => Some(Floor::At(-2.0)),
+            Size::CheekOverJaw => Some(Floor::Below(24.0)),
+            Size::CheekOverFull => Some(Floor::Below(9.0)),
             _ => None,
         }
     }

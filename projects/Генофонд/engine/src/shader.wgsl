@@ -431,6 +431,7 @@ fn scalp_paint(p: vec3f, dots: f32) -> f32 {
         return inside * smoothstep(-0.05, 0.10, edge + 0.70 * smoothstep(7.86, 7.46, p.y) - p.z + ragged);
     }
     if (zone == 6u) { return inside * smoothstep(0.02, -0.05, p.y - 8.08 + 0.4 * ragged); }
+    if (zone == 7u) { return inside * 0.42; }                                  // между косичками видна кожа
     return inside;
 }
 
