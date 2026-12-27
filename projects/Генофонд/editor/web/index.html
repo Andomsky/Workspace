@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Генофонд: редактор персонажа</title>
-<meta name="claude:search" content="Редактор персонажа с трёхмерным человеком в стиле гладкого low poly, похож на создание правителя в Crusader Kings 3. Больше сотни ползунков для лица, тела, волос и кожи, возраст от младенца до глубокого старика, история изменений, сравнение «было и стало», свои гены и код персонажа.">
+<meta name="claude:search" content="Редактор персонажа с трёхмерным человеком в стиле гладкого low poly, похож на создание правителя в Crusader Kings 3. Больше сотни ползунков для лица, тела, волос и кожи, возраст от младенца до глубокого старика, история изменений, сравнение «было и стало», свои гены и код персонажа. На компьютере ставится как программа.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
 <style>
 html, body { margin: 0; height: 100%; background: #1c2329; color: #ecf0f2; overflow: hidden; overscroll-behavior: none; font: 16px/1.5 system-ui, sans-serif; }
@@ -13,11 +13,18 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; outline:
 #bar { width: min(260px, 70vw); height: 6px; border-radius: 3px; background: #3a4650; overflow: hidden; }
 #bar i { display: block; height: 100%; width: 0; background: #f47d5c; transition: width .15s; }
 html[data-app=ready] #wait { display: none; }
+#program { position: fixed; left: 12px; top: 64px; display: flex; border-radius: 22px; background: #29343c; box-shadow: 0 2px 10px #0006; }
+#program[hidden], html:not([data-app=ready]) #program { display: none; }
+#program button { min-height: 44px; border: 0; background: none; color: inherit; font: inherit; font-size: 15px; cursor: pointer; border-radius: 22px; }
+#program button:focus-visible { outline: 2px solid #f47d5c; }
+#put { padding: 0 6px 0 18px; } #put:hover { color: #f47d5c; }
+#hide { width: 44px; color: #9fb0ba !important; }
 @media (prefers-reduced-motion: reduce) { #bar i { transition: none; } }
 </style>
 </head>
 <body>
 <canvas id="genofond"></canvas>
+<div id="program" hidden><button id="put"></button><button id="hide" aria-label="Скрыть">✕</button></div>
 <div id="wait"><b>Генофонд</b><div id="bar"><i></i></div><span id="say">Загружаю редактор…</span></div>
 <script type="module">
 import init, { state, load } from "./genofond_editor.js";
@@ -78,6 +85,46 @@ async function remember(reloaded) {
     busy = false;
   }, 3000);
 }
+
+// В приложении Claude на компьютере редактор можно поставить как обычную программу: своё окно
+// и значок. В браузере и на телефоне такого нет, там кнопка не появляется.
+async function program() {
+  const desktop = await window.claude?.use?.("desktop");
+  if (desktop?.app) {
+    desktop.app.dock.setIcon(icon()).catch(e => console.warn("значок", e));
+    desktop.window.setOptions({ width: 1280, height: 800, minWidth: 420, minHeight: 560, backgroundColor: "#1c2329" }).catch(e => console.warn("окно", e));
+    return;
+  }
+  const box = document.getElementById("program"), put = document.getElementById("put");
+  const skip = { get: () => { try { return localStorage.getItem("genofond-no-program"); } catch { return null; } },
+                 set: () => { try { localStorage.setItem("genofond-no-program", "1"); } catch {} } };
+  const offer = state => {
+    if (state === "opened" || state === "cancelled") return;           // передумали: кнопка остаётся
+    const open = state === "installed" && desktop.install.open;
+    box.hidden = !open && state !== "available" || !!skip.get();
+    put.textContent = open ? "Открыть в своём окне" : "Установить как программу";
+    put.onclick = () => desktop.install[open ? "open" : "request"]().then(offer, e => console.warn("установка", e));
+  };
+  document.getElementById("hide").onclick = () => { box.hidden = true; skip.set(); };
+  offer(await desktop?.install?.state() ?? "unavailable");
+}
+
+// Значок: пиксельная спираль ДНК.
+function icon() {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 256, height: 256 }), g = canvas.getContext("2d");
+  const dot = (x, y, color) => { g.fillStyle = color; g.fillRect(x * 16, y * 16, 16, 16); };
+  g.fillStyle = "#1c2329";
+  g.beginPath(); g.roundRect(0, 0, 256, 256, 52); g.fill();
+  for (let y = 1; y < 15; y++) {
+    const turn = y * 0.52 + 0.35, far = Math.round(7.5 + 4.4 * Math.sin(turn)), near = 15 - far;
+    if (y % 2) for (let x = Math.min(far, near) + 1; x < Math.max(far, near); x++) dot(x, y, "#5b6b76");
+    const [back, front] = Math.cos(turn) > 0 ? [[far, "#c9593b"], [near, "#ecf0f2"]] : [[near, "#b3c0c8"], [far, "#f47d5c"]];
+    for (const [x, color] of [back, front]) { dot(x, y, color); dot(x + (x < 8 ? 1 : -1), y, color); }
+  }
+  return canvas.toDataURL("image/png");
+}
+
+program().catch(e => console.warn("установка недоступна", e));
 
 let first = "";
 try {
