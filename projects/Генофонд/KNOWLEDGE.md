@@ -95,7 +95,8 @@ pip install --break-system-packages numpy scipy pillow pyyaml meshoptimizer mode
   `node инструменты/проверить-веб.cjs` («ошибок нет» в обоих режимах), потом инструмент
   `publish_files` со `slug` `f2f7f869-3ff6-4883-884c-bcbea0f42223` и тремя файлами из `сборка/веб`:
   `index.html`, `genofond_editor.js`, `genofond_editor_bg.wasm`. Номер живой версии для `base_version`
-  даёт `get_artifact`. Возможности страницы: `db`, `user`, `ui`, `desktop` (кнопка «Установить как
+  даёт `get_artifact`. На ошибку 409 «файлы изменились» прочитать живой `index.html` инструментом `read_file`,
+  сравнить со своим и отправить снова: так сервер бережёт чужие правки. Возможности страницы: `db`, `user`, `ui`, `desktop` (кнопка «Установить как
   программу»). На телефоне и в обычном браузере этой кнопки нет, так и задумано.
 - **Страница «Разговор о Генофонде»:** <https://claude.ai/artifact/1dXRuytdQ2ptGKghQBYLbr>, `slug`
   `05198751-cb80-4691-85c5-b86f54af3fe9`, видна только владельцу. Это `ДИАЛОГ.md` с картинками рядом
