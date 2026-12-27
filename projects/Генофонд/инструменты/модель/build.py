@@ -117,7 +117,9 @@ def whole_shapes():
             softness = {"baby": 0.5, "child": 0.8, "young": 1.0, "old": 0.7}[age]
             grown = {"baby": 0.0, "child": 0.15, "young": 1.0, "old": 1.0}[age]        # черепа расходятся при взрослении
             narrow = 0.45 * mh.target("torso/measure-shoulder-dist-decr") if sex == "female" and age != "baby" else 0
-            full[sex, age] = average + middle + softness * style + narrow + grown * combine(SKULL[sex])
+            # Глаза дорастают раньше всего лица, поэтому у малышей они крупнее.
+            eyes = {"baby": 0.75, "child": 0.25}.get(age, 0) * combine([("eyes/@-eye-scale-incr", 1.0)])
+            full[sex, age] = average + middle + softness * style + eyes + narrow + grown * combine(SKULL[sex])
             for kind in TYPES[:2]:                      # третий тип: минус сумма первых двух
                 shapes[f"{kind}-{sex}-{age}"] = kinds[kind] - middle
             shapes[f"thin-{sex}-{age}"] = universal(sex, age, "min", "min") - average
@@ -310,7 +312,11 @@ def smoothing(faces, strength, steps):
 def build_mesh(neutral, shapes):
     mesh, N = Mesh(neutral), neutral
     body, kind = mh.quads("body"), mh.face_classes()
-    lips, lids, ears = mh.uv_mask("lips"), mh.uv_mask("eyelids"), mh.uv_mask("ears")
+    # Губы: 1 на линии рта, ровно 0.5 на краю красной каймы, 0 на щеке. Край по кольцам сетки ровный.
+    _, ring, cavity = mouth_rings()
+    lips = np.array([np.clip(1 - (ring[v] - 1) / 12, 0, 1) if v in ring else 0.0 for v in range(len(mh.BASE))])
+    lips[cavity] = 1
+    lids, ears = mh.uv_mask("eyelids"), mh.uv_mask("ears")
     masks = dict(lips=lips, lids=lids, ears=ears)
     # Формы, на которых упрощённая сетка обязана остаться похожей.
     bodies = [N] + [N + shapes[k] for k in ("fat-male-young", "base-male-old", "base-female-child", "base-female-young", "fat-female-young")]
@@ -741,6 +747,33 @@ def seams(neutral, place, blink):
     return arcs, np.array(points)
 
 
+def mouth_rings():
+    """На каком кольце вокруг рта лежит каждая точка головы: 0 внутри, 1 линия рта, 7 край красной каймы."""
+    body, kind = mh.quads("body"), mh.face_classes()
+    near, head = neighbours(body), set(np.unique(body[kind == "head"]))
+    inside = [v for v in np.unique(body[kind == "mouth_cavity"])]
+    away = rings(near, [v for v in inside if v in head])
+    return near, {v: d for v, d in away.items() if v in head}, inside
+
+
+def lip_columns(neutral, place):
+    """Губы для движка (engine/src/lips.rs): столбцы точек от линии рта наружу, по кругу от левого
+    угла по верхней губе к правому и назад по нижней."""
+    near, ring, _ = mouth_rings()
+    loop = [v for v in ring if ring[v] == 0]
+    walk = [max(loop, key=lambda v: neutral[v, 0])]
+    walk.append(max((v for v in near[walk[0]] if ring.get(v) == 0), key=lambda v: neutral[v, 1]))
+    while len(walk) < len(loop):
+        walk.append(next(v for v in near[walk[-1]] if ring.get(v) == 0 and v not in walk))
+    columns = []
+    for v in walk:
+        column = [v]
+        for r in range(1, 11):
+            column.append(next(w for w in near[column[-1]] if ring.get(w) == r))
+        columns.append([place[int(v)] for v in column])
+    return columns
+
+
 def pot_belly(N):
     """Тело с большим свисшим животом: на нём упрощённая сетка тоже должна остаться гладкой.
     Настоящий живот строит движок (engine/src/waist.rs), здесь его грубое подобие."""
@@ -949,6 +982,7 @@ def main():
     out.array("fat_places", np.rint(fat_places(rest) * 255), "|u1")
     out.head["seams"], points = seams(neutral, mesh.skin_place, blink)
     out.array("seam_points", points, "<u2")
+    out.head["lips"] = lip_columns(neutral, mesh.skin_place)
 
     names = sorted(shapes)
     dense = np.stack([np.rint((moves @ shapes[n]) / STEP) for n in names]).astype(np.int64)

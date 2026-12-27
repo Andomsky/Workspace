@@ -4,7 +4,7 @@ use crate::camera::Camera;
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
-use genofond_core::{Aging, Part, Person, Sex, Slider};
+use genofond_core::{Aging, Part, Person, Sex, Slider, growth};
 use glam::{Mat4, Vec3};
 
 /// То же, что struct Scene в shader.wgsl.
@@ -149,7 +149,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         sun_proj: sun,
         eye: with(camera.eye(), time),
         skin: with(skin, (0.15 + 0.95 * part(Slider::Blush)) * (1.0 + 0.25 * child)),
-        lips: with(lips, (0.25 + 0.75 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
+        lips: with(lips, (0.34 + 0.66 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
         hair: with(hair, eyes.closed),
         iris: with(iris_color(p), shape.head_scale),
         shirt: with(shirt, (outfit == Outfit::Dressed) as u8 as f32),
@@ -160,15 +160,16 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.050 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [
             0.045 + 0.045 * p.signed(Slider::BrowSpacing),
-            if p.hairstyle == "bald" { 0.0 } else { 0.55 + 0.45 * part(Slider::HairVolume) },
+            (0.55 + 0.45 * part(Slider::HairVolume)) * growth::scalp(p),
             smooth(0.15, 0.9, part(Slider::HairCurl)),
-            if ["buzz", "afro", "curly"].contains(&p.hairstyle.as_str()) { 1.0 } else { 0.0 },
+            if ["buzz", "afro", "curly"].contains(&growth::hairstyle(p)) { 1.0 } else { 0.0 },
         ],
-        marks: [part(Slider::Freckles), part(Slider::Moles), part(Slider::MolePlace), if p.beard == "none" { 0.0 } else { 0.35 + 0.65 * part(Slider::BeardDensity) }],
+        marks: [part(Slider::Freckles), part(Slider::Moles), part(Slider::MolePlace), if growth::beard(p) == "none" { 0.0 } else { (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::beard_strength(p.age) }],
         age: [aging.coarse, aging.fine, 0.0, aging.spots],
         gaze: with(gaze, lash_kind as f32),
         sky_top: with(linear(backdrop.top), 0.0),
-        sky_bottom: with(linear(backdrop.bottom), 0.0),
+        // У малышей брови светлые и редкие.
+        sky_bottom: with(linear(backdrop.bottom), smooth(0.0, 7.0, p.age) * 0.72 + 0.28),
         moles: std::array::from_fn(|i| shape.moles.get(i).map_or([0.0, -99.0, 0.0, 0.0], |m| m.to_array())),
     }
 }

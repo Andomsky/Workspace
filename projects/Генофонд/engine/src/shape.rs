@@ -3,9 +3,10 @@
 use crate::blend;
 use crate::pose::{self, Motion};
 use crate::model::{Hair, Model};
+use crate::relief::shapes_face;
 use crate::tissue;
 use crate::waist::{self, Strap};
-use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, fat, units};
+use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, fat, growth, units};
 use glam::{Vec3, Vec4};
 
 /// Точки MakeHuman измеряются в десятках сантиметров.
@@ -73,14 +74,6 @@ fn figure(model: &Model, p: &Person) -> (f32, f32) {
     (three(p.weight, [f[0], f[1], f[2]]), three(p.muscle, [m[0], 0.0, m[1]]))
 }
 
-/// Насколько сильно работают ползунки лица: у детей черты меньше и мягче.
-fn face_strength(age: f32) -> f32 {
-    let table = [(1.0, 0.45), (6.0, 0.62), (12.0, 0.8), (18.0, 1.0), (100.0, 1.0)];
-    let next = table.iter().position(|a| a.0 >= age).unwrap_or(4).max(1);
-    let (a, b) = (table[next - 1], table[next]);
-    a.1 + (b.1 - a.1) * ((age - a.0) / (b.0 - a.0)).clamp(0.0, 1.0)
-}
-
 impl Shape {
     pub fn new(model: &Model, p: &Person) -> Shape {
         let mut points = model.rest.clone();
@@ -110,7 +103,7 @@ impl Shape {
             }
         }
         let (effect, kept) = model.ruler.effective(p, &points);
-        let face = face_strength(p.age);
+        let mut on_face = vec![Vec3::ZERO; points.len()];
         for s in Slider::ALL {
             // Живот, бёдра и другие места видны настолько, насколько человек полон.
             let v = match s {
@@ -123,11 +116,15 @@ impl Shape {
             if AGING.contains(&s) {
                 continue;                               // старение идёт последним, поверх готового лица
             }
-            let k = v.abs() * if matches!(s.info().group, Group::Body | Group::Fat) { 1.0 } else { face };
+            let k = v.abs() * if matches!(s.info().group, Group::Body | Group::Fat) { 1.0 } else { growth::strength(s, p.age) };
+            let target = if shapes_face(s) { &mut on_face } else { &mut points };
             for (i, d) in if v < 0.0 { low } else { high } {
-                points[*i as usize] += *d * k;
+                target[*i as usize] += *d * k;
             }
         }
+        model.relief.calm(&mut on_face);
+        points.iter_mut().zip(&on_face).for_each(|(p, d)| *p += *d);
+        model.lips.sculpt(p, &mut points);
         if p.age > 30.0 {
             grow_old(model, p, &mut points);
         }
@@ -421,6 +418,34 @@ mod tests {
     }
 
     #[test]
+    fn children_differ_almost_as_much_as_adults() {
+        let model = Model::load();
+        let face: Vec<usize> = (0..model.joints).filter(|&i| model.rest[i].y > 6.3 && model.rest[i].z > 0.6 && model.masks[i][3] > 200).collect();
+        // Лицо без размера и места: в долях его собственной высоты.
+        let own = |person: &Person| -> Vec<Vec3> {
+            let points = Shape::new(&model, person).points;
+            let centre = face.iter().map(|&i| points[i]).sum::<Vec3>() / face.len() as f32;
+            let size = (face.iter().map(|&i| points[i].distance_squared(centre)).sum::<f32>() / face.len() as f32).sqrt();
+            face.iter().map(|&i| (points[i] - centre) / size).collect()
+        };
+        let spread = |age: f32| {
+            let all: Vec<Vec<Vec3>> = (0..24).map(|seed| own(&Person { age, ..Random::new(seed).settler([0.0, 0.0, 1.0]) })).collect();
+            let mut sum = 0.0;
+            for a in 0..all.len() {
+                for b in 0..a {
+                    sum += (all[a].iter().zip(&all[b]).map(|(p, q)| p.distance_squared(*q)).sum::<f32>() / face.len() as f32).sqrt();
+                }
+            }
+            sum / (all.len() * (all.len() - 1) / 2) as f32
+        };
+        let adults = spread(28.0);
+        for age in [1.0, 4.0, 9.0] {
+            let share = spread(age) / adults;
+            assert!(share > 0.70, "в {age} лет лица различаются в {share:.2} раза слабее, чем у взрослых");
+        }
+    }
+
+    #[test]
     fn fingers_never_turn_into_blades() {
         let model = Model::load();
         let skin = model.part("skin");
@@ -543,8 +568,8 @@ mod tests {
     #[test]
     fn every_shape_slider_moves_points() {
         use genofond_core::Slider::*;
-        // Эти ползунки рисует шейдер или причёска, точек тела они не двигают.
-        let painted = [FatGain, MuscleGain, ObesityRisk, Lashes, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
+        // Губы лепит `lips`, остальные ползунки рисует шейдер или причёска: готовых сдвигов точек у них нет.
+        let painted = [LipFullness, LipShape, LipsOut, MouthTall, MouthCorners, UpperLip, LowerLip, UpperLipMiddle, BowWidth, LipEnds, LipLine, LipSplit, FatGain, MuscleGain, ObesityRisk, Lashes, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
             Blush, Freckles, Moles, MolePlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
         let model = Model::load();
         for s in Slider::ALL {

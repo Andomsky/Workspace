@@ -19,7 +19,7 @@ struct Scene {
     age: vec4f,        // крупные морщины, мелкие морщины, 0, пигментные пятна
     gaze: vec4f,       // взгляд в координатах головы; w: вид ресниц
     sky_top: vec4f,
-    sky_bottom: vec4f,
+    sky_bottom: vec4f, // w: насколько густы брови, у малышей меньше
     moles: array<vec4f, 10>, // родовые родинки: место на нейтральном теле, радиус
 };
 
@@ -118,7 +118,7 @@ const SKIN_PIXELS = 50.0;
 const CLOTH_PIXELS = 25.0;
 /// Ремень узкий, а на нём строчка и пряжка: пиксель 3 мм.
 const BELT_PIXELS = 33.0;
-/// Глаз мелкий, но на нём держится взгляд: пиксель 1 мм. Ресницы под стать глазу.
+/// Глаз мелкий, но на нём держится взгляд: пиксель 1 мм. Ресницы и губы под стать глазу.
 const EYE_PIXELS = 100.0;
 /// Один вид ресниц в данные/ресницы.png, в точках.
 const LASH = vec2f(32.0, 16.0);
@@ -402,7 +402,7 @@ fn wrinkles(p: vec3f, uv: vec2f) -> vec4f {
 
 /// Насколько точка выше (плюс) или ниже (минус) линии между губами.
 fn from_mouth_line(p: vec2f) -> f32 {
-    return p.y - 6.755 - 0.10 * p.x * p.x;
+    return p.y - 6.726 - 0.50 * p.x * p.x;
 }
 
 /// Рельеф губ, 0 на дне бороздки и 1 на валике. Бороздки идут поперёк губы и расходятся веером к углам рта.
@@ -429,7 +429,11 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
     let side_uv = side_view(raw.local);
     let head_uv = around_head(raw.rest);
-    let in = snapped(raw, to_texel(select(side_uv, head_uv, head) * SKIN_PIXELS));
+    // На губах пиксель вдвое мельче: в двух миллиметрах потерялся бы изгиб их края.
+    let coarse = to_texel(select(side_uv, head_uv, head) * SKIN_PIXELS);
+    let fine = to_texel(head_uv * EYE_PIXELS);
+    let on_mouth = head && raw.masks.x > 0.36 && raw.rest.z > 0.9;
+    let in = snapped(raw, select(coarse, fine, on_mouth));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     var color = scene.skin.rgb;
@@ -442,7 +446,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let grain = fwidth(raw.rest.x);
     var mouth = 0.0;
     if (face) {
-        mouth = smoothstep(0.02, 0.35, in.masks.x);
+        mouth = smoothstep(0.30, 0.50, in.masks.x);
         // Лоб, нос и верх щёк чуть жирнее, поэтому блестят сильнее остального лица.
         let oily = spot(p.xy, vec2f(0.0, 7.08), vec2f(0.11, 0.24)) + 0.7 * spot(p.xy, vec2f(0.0, 7.80), vec2f(0.34, 0.16)) + 0.5 * spot(side, vec2f(0.40, 7.14), vec2f(0.13, 0.09));
         rough -= 0.10 * min(oily, 1.0);
@@ -454,9 +458,13 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         color *= mix(vec3f(1.0), vec3f(1.10, 0.66, 0.62), clamp(warm, 0.0, 0.9));
         color *= mix(vec3f(1.0), vec3f(0.88, 0.76, 0.76), in.masks.y * 0.55);
         color *= 1.0 - 0.10 * spot(side, vec2f(0.20, 7.28), vec2f(0.10, 0.05));
-        // Край губ неровный: кожа переходит в губу не по линейке.
-        let ragged = 0.16 * (noise(vec2f(p.x * 90.0, p.y * 60.0)) - 0.5);
-        let lips = smoothstep(0.26 + ragged, 0.66 + ragged, in.masks.x) * step(0.9, p.z);
+        // Доля пути от линии рта (0) до края красной каймы (1). Край чуть неровный: кожа переходит
+        // в губу не по линейке. Над верхней губой по краю идёт светлый валик.
+        let reach = (1.0 - in.masks.x) * 2.0 + select(4.0, 0.0, p.z > 0.9);
+        let above = from_mouth_line(p.xy) > 0.0;
+        let ragged = 0.10 * (noise(vec2f(p.x * 90.0, p.y * 60.0)) - 0.5);
+        let lips = 1.0 - smoothstep(0.93, 1.07, reach + ragged);
+        color *= 1.0 + 0.05 * exp(-pow((reach - 1.22) / 0.12, 2.0)) * f32(above);
         if (lips > 0.0) {
             let away = from_mouth_line(p.xy);
             // Издалека бороздки мельче пикселя: гасим их, чтобы не рябило.
@@ -469,11 +477,16 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
             // Дно бороздок темнее и краснее, середина губы светлее краёв, цвет чуть пятнистый.
             var tint = scene.lips.rgb * mix(vec3f(0.66, 0.50, 0.50), vec3f(1.10, 1.06, 1.06), relief);
             tint *= (0.90 + 0.20 * noise(p.xy * 24.0)) * (0.92 + 0.16 * exp(-pow(p.x / 0.10, 2.0)));
-            tint *= mix(vec3f(1.0), vec3f(0.74, 0.58, 0.58), exp(-abs(away) / 0.030));     // внутри темнее и краснее
-            color = mix(color, tint, lips * scene.lips.w);
-            color *= 1.0 - 0.55 * lips * exp(-pow(away / 0.012, 2.0));         // линия между губами
-            mirror = mix(mirror, 0.040 * relief, lips);                       // губы влажные, в бороздках блика нет
-            rough = mix(rough, 0.34 * dry, lips);
+            tint *= mix(vec3f(1.0), vec3f(0.76, 0.60, 0.60), exp(-reach / 0.30));          // внутри темнее и краснее
+            tint *= select(vec3f(1.06), vec3f(0.96, 0.88, 0.88), above);                                 // верхняя губа смотрит вниз и темнее
+            // К самому краю цвет губ слабеет, поэтому они не похожи на наклейку.
+            color = mix(color, tint, lips * scene.lips.w * (1.0 - 0.30 * smoothstep(0.55, 1.0, reach)));
+            let line = exp(-pow(reach / 0.13, 2.0));
+            color *= 1.0 - 0.62 * line;                                        // линия между губами
+            // Губы влажные, но в бороздках и в самой щели блика нет: иначе рот кажется приоткрытым.
+            let open = smoothstep(0.12, 0.42, reach);
+            mirror = mix(mirror, 0.036 * relief * open, lips);
+            rough = mix(rough, mix(0.95, 0.38 * dry, open), lips);
         }
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p.xy) * step(0.5, p.z) * (1.0 - lips) * 0.62);
         let mole = moles(p.xy) * step(0.3, p.z);
@@ -491,7 +504,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         color = mix(color, scene.hair.rgb * 0.60, scalp * 0.92);
         mirror *= 1.0 - max(stubble * 0.8, scalp);
         let b = brow(p);
-        color = mix(color, scene.hair.rgb * 0.62, b * 0.94);
+        color = mix(color, scene.hair.rgb * 0.62, b * 0.94 * scene.sky_bottom.w);
         mirror *= 1.0 - b;
     }
     if (!face) {                                                              // тело: тот же живой тон, что у лица

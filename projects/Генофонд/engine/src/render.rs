@@ -7,7 +7,7 @@ use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use crate::waist::{self, Strap};
 use bytemuck::{Pod, Zeroable};
-use genofond_core::{Aging, Person, Sex, Slider};
+use genofond_core::{Aging, Person, Sex, Slider, growth};
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -306,14 +306,14 @@ impl Renderer {
         }
         let thick = person.signed(Slider::HairVolume) - 0.35 * Aging::of(person).bone;
         for (slot, name, set, spread) in [
-            (0, &person.hairstyle, &model.hair, if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }),
-            (1, &person.beard, &model.beards, person.signed(Slider::BeardDensity) * 0.25),
+            (0, growth::hairstyle(person), &model.hair, if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }),
+            (1, growth::beard(person), &model.beards, person.signed(Slider::BeardDensity) * 0.25 - 0.10 * (1.0 - growth::beard_strength(person.age))),
         ] {
             let Some(hair) = set.get(name) else {
                 self.pieces[slot] = None;
                 continue;
             };
-            if self.pieces[slot].as_ref().is_none_or(|p| p.name != *name) {
+            if self.pieces[slot].as_ref().is_none_or(|p| p.name != name) {
                 self.pieces[slot] = Some(Piece::new(&self.device, name, hair, &model));
             }
             show(self.pieces[slot].as_ref().unwrap(), hair, spread);

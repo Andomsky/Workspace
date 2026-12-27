@@ -5,6 +5,7 @@ pub mod aging;
 pub mod code;
 pub mod fat;
 pub mod genes;
+pub mod growth;
 pub mod history;
 pub mod metabolism;
 pub mod parts;

@@ -23,6 +23,8 @@ struct Shot {
     random: Option<u64>,
     /// Случайный человек этого народа: 0 негроиды, 1 монголоиды, 2 европеоиды.
     people: Option<usize>,
+    /// Возраст, в котором показать случайного человека.
+    age: Option<f32>,
     view: String,
     yaw: f32,
     pitch: f32,
@@ -39,7 +41,7 @@ struct Shot {
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), random: None, people: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, pan: 0.0, closed: 0.0, linen: false, stoop: 0.0 }
+        Shot { person: Person::default(), random: None, people: None, age: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, pan: 0.0, closed: 0.0, linen: false, stoop: 0.0 }
     }
 }
 
@@ -54,10 +56,12 @@ fn main() {
     let rows = (sheet.shots.len() as u32).div_ceil(sheet.columns);
     let mut out = image::RgbaImage::new(w * sheet.columns, h * rows);
     for (i, shot) in sheet.shots.iter().enumerate() {
-        renderer.set_person(&shot.random.map_or_else(|| shot.person.clone(), |seed| match shot.people {
+        let mut person = shot.random.map_or_else(|| shot.person.clone(), |seed| match shot.people {
             Some(k) => Random::new(seed).settler(std::array::from_fn(|i| (i == k) as u8 as f32)),
             None => Random::new(seed).person(),
-        }));
+        });
+        person.age = shot.age.unwrap_or(person.age);
+        renderer.set_person(&person);
         let framing = match shot.view.as_str() { "body" => Framing::Body, "bust" => Framing::Bust, _ => Framing::Face };
         let mut camera = renderer.camera(framing, w as f32 / h as f32);
         camera.yaw = shot.yaw.to_radians();

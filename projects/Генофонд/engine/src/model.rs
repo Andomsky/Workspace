@@ -5,6 +5,8 @@ use glam::Vec3;
 use serde::Deserialize;
 use std::collections::HashMap;
 use crate::blend::Blend;
+use crate::lips::Lips;
+use crate::relief::Relief;
 use crate::ruler::Ruler;
 use crate::seam::Seams;
 use crate::tissue::Skin;
@@ -32,6 +34,8 @@ struct Head {
     wrinkle_map: [f32; 3],
     /// Кромки век и губ: левый глаз, правый, рот; у каждого верхняя и нижняя.
     seams: Vec<[Vec<(usize, f32)>; 2]>,
+    /// Губы: столбцы точек от линии рта наружу.
+    lips: Vec<[usize; 11]>,
 }
 
 /// Развёртка головы с глубиной морщин: крупные борозды и сетка трещин.
@@ -81,7 +85,7 @@ pub struct Model {
     pub offset: Vec<f32>,
     /// Расстояние до края одежды, для каймы.
     pub edge: Vec<f32>,
-    /// Губы, веки, уши и сколько света доходит до точки.
+    /// Губы (1 линия рта, 0.5 край красной каймы), веки, уши и сколько света доходит до точки.
     pub masks: Vec<[u8; 4]>,
     /// Насколько кожа закрыта одеждой и бельём: 0 открыта, 255 далеко от края ткани.
     pub cover: Vec<[u8; 3]>,
@@ -111,8 +115,10 @@ pub struct Model {
     /// Основа народа по частям лица и линейка для пределов анатомии.
     pub blend: Blend,
     pub ruler: Ruler,
+    pub relief: Relief,
     /// Кромки век и губ.
     pub seams: Seams,
+    pub lips: Lips,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
     /// Картинка ресниц: ширина, высота и непрозрачность точек.
@@ -241,12 +247,16 @@ impl Model {
         let fat_places: Vec<[u8; 7]> = r.bytes("fat_places").chunks_exact(7).map(|c| c.try_into().unwrap()).collect();
         let corners = |name: &str| { let (_, start, count) = r.head.parts.iter().find(|p| p.0 == name).unwrap_or_else(|| panic!("в модели нет части {name}")); &triangles[*start..start + count] };
         let layers = [(Layer::Skin, skin), (Layer::Tunic, corners("shirt")), (Layer::Skirt, corners("skirt")), (Layer::Linen, corners("shorts")), (Layer::Linen, corners("top")), (Layer::Trousers, corners("trousers"))];
+        let ruler = Ruler::new(&rest, skin, &masks, &sliders);
+        let race = genofond_core::Race::of("human");
         Model {
+            relief: Relief::new(&rest, skin, &masks, &sliders, |s, side| ruler.reach(race, s, side)),
             torso: Torso::new(&rest, |i| fat_places[i][4], &layers),
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
-            ruler: Ruler::new(&rest, skin, &masks, &sliders),
+            ruler,
             skin: Skin::new(&rest, skin),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
+            lips: Lips::new(&rest, &r.head.lips),
             hair,
             beards,
             lashes,

@@ -5,7 +5,7 @@
 use crate::model::Morph;
 use crate::shape::AGING;
 use genofond_core::race::LIMIT;
-use genofond_core::{COUNT, Person, Race, Size, Slider};
+use genofond_core::{COUNT, Group, Person, Race, Size, Slider};
 use glam::Vec3;
 
 /// Размер это сумма координат нескольких точек с весами.
@@ -18,6 +18,8 @@ struct Rule {
 
 pub struct Ruler {
     rules: Vec<Rule>,
+    /// Нейтральный человек: от него считаем, сколько хода есть у ползунка.
+    rest: Vec<Vec3>,
 }
 
 /// Точки лица (левая половина): переносица, под носом, подбородок и так далее.
@@ -34,6 +36,16 @@ const NOSE_SIDE: [f32; 3] = [0.33, 7.12, 1.20];
 const EYE_INNER: [f32; 3] = [0.145, 7.36, 1.28];
 const EYE_OUTER: [f32; 3] = [0.445, 7.375, 1.12];
 const MOUTH_CORNER: [f32; 3] = [0.215, 6.75, 1.36];
+const MOUTH_LINE: [f32; 3] = [0.0, 6.73, 1.44];
+const CROWN: [f32; 3] = [0.0, 8.45, 0.50];
+const CROWN_SIDE: [f32; 3] = [0.62, 8.08, 0.45];
+const FOREHEAD: [f32; 3] = [0.0, 7.95, 1.30];
+const BROW: [f32; 3] = [0.25, 7.58, 1.34];
+const CHEEK_SIDE: [f32; 3] = [0.55, 6.82, 0.95];
+const CHEEK_FRONT: [f32; 3] = [0.40, 7.02, 1.14];
+
+/// Сколько крайностей помещается в одной части лица: 2 это четыре ползунка на самом краю.
+const EXTREMES: f32 = 2.0;
 
 impl Ruler {
     pub fn new(rest: &[Vec3], skin: &[u16], masks: &[[u8; 4]], sliders: &[[Morph; 2]]) -> Ruler {
@@ -66,13 +78,23 @@ impl Ruler {
             rule(Size::NoseHeight, vec![near(NASION, y), near(SUBNASAL, -y)]),
             rule(Size::NoseWidth, vec![near(NOSTRIL, x)]),
             rule(Size::NoseForward, vec![near(NOSE_TIP, z), near(NOSE_SIDE, -z)]),
+            rule(Size::TipUp, vec![near(NOSE_TIP, y), near(NOSTRIL, -y)]),
             rule(Size::EyeLength, vec![near(EYE_OUTER, Vec3::X), near(EYE_INNER, -Vec3::X)]),
             rule(Size::EyeSpacing, vec![near(EYE_INNER, x)]),
             rule(Size::MouthWidth, vec![near(MOUTH_CORNER, x)]),
             rule(Size::EarLength, vec![ends(&ear[ear.len() - 5..], 1.0), ends(&ear[..5], -1.0)]),
             rule(Size::EarUp, vec![ends(&ear, 1.0), near(CHEEK, -y)]),
+            rule(Size::Crown, vec![near(CROWN, y), near(NASION, -y)]),
+            rule(Size::CrownWidth, vec![near(CROWN_SIDE, x)]),
+            rule(Size::ForeheadForward, vec![near(FOREHEAD, z), near(NASION, -z)]),
+            rule(Size::BrowForward, vec![near(BROW, z), near(FOREHEAD, -z)]),
+            rule(Size::ChinHeight, vec![near(MOUTH_LINE, y), near(CHIN_LOW, -y)]),
+            rule(Size::CheekFull, vec![near(CHEEK_SIDE, x)]),
+            rule(Size::CheekForward, vec![near(CHEEK_FRONT, z), near(TEMPLE, -z)]),
             rule(Size::MouthOverNose, vec![near(MOUTH_CORNER, x), near(NOSTRIL, -x)]),
-        ] }
+            rule(Size::CheekOverJaw, vec![near(CHEEK, x), near(JAW, -x)]),
+            rule(Size::CheekOverFull, vec![near(CHEEK, x), near(CHEEK_SIDE, -x)]),
+        ], rest: rest.to_vec() }
     }
 
     /// Размер в миллиметрах у этих точек.
@@ -81,10 +103,17 @@ impl Ruler {
     }
 
     /// Какую часть хода даёт ползунку раса: на краю он приводит размер ровно к пределу, не дальше.
-    fn reach(&self, race: &Race, slider: Slider, side: usize) -> f32 {
-        race.spread.iter().filter(|(size, _)| *size != Size::MouthOverNose)
-            .map(|(size, spread)| LIMIT * spread / self.rule(*size).by_slider[slider as usize][side].abs().max(1e-3))
-            .fold(1.0, f32::min)
+    pub fn reach(&self, race: &Race, slider: Slider, side: usize) -> f32 {
+        race.spread.iter().map(|(size, spread)| {
+            let effect = self.rule(*size).by_slider[slider as usize][side];
+            let room = match size.least() {
+                // Отношение рта к носу у каждого народа своё, его проверяем только в сумме.
+                Some(_) if effect >= 0.0 || *size == Size::MouthOverNose => return 1.0,
+                Some(least) => self.measure(*size, &self.rest) - least,
+                None => LIMIT * spread,
+            };
+            room / effect.abs().max(1e-3)
+        }).fold(1.0, f32::min)
     }
 
     fn rule(&self, size: Size) -> &Rule {
@@ -101,14 +130,23 @@ impl Ruler {
             if race.has(s) { v * self.reach(race, s, (v > 0.0) as usize) } else { 0.0 }
         });
         let mut v = own;
+        // Запас на крайности у каждой части лица общий: сразу во всём необычных носов не бывает.
+        for group in [Group::Face, Group::Eyes, Group::Brows, Group::Nose, Group::Mouth] {
+            let ours = || Slider::ALL.into_iter().filter(move |s| s.info().group == group && !AGING.contains(s)).map(|s| s as usize);
+            let size = ours().map(|s| v[s] * v[s]).sum::<f32>().sqrt();
+            if size > EXTREMES {
+                let k = (EXTREMES + (size - EXTREMES) * 0.2) / size;
+                ours().for_each(|s| v[s] *= k);
+            }
+        }
         for _ in 0..3 {
             for (size, spread) in race.spread {
                 let limit = LIMIT * spread;
                 let adds: Vec<f32> = v.iter().zip(&self.rule(*size).by_slider).map(|(v, [low, high])| if *v < 0.0 { -v * low } else { v * high }).collect();
                 let total: f32 = adds.iter().sum();
-                let want = if *size == Size::MouthOverNose {
-                    // Рот почти не бывает уже носа, на 2 мм самое большее. Широкий рот при узком носе бывает.
-                    total.max(-self.measure(*size, base).max(0.0) - 2.0)
+                let want = if let Some(least) = size.least() {
+                    // Ограничиваем только снизу: широкий рот при узком носе бывает.
+                    total.max((least - self.measure(*size, base)).min(0.0))
                 } else {
                     let largest = adds.iter().filter(|a| a.signum() == total.signum()).fold(0.0f32, |m, a| m.max(a.abs()));
                     soften(total, largest, limit)
@@ -143,7 +181,7 @@ mod tests {
     /// Самое сильное отклонение среди размеров лица, в долях предела.
     fn worst(model: &Model, p: &Person) -> f32 {
         let v = model.ruler.effective(p, &model.rest).0;
-        p.race().spread.iter().filter(|(size, _)| *size != Size::MouthOverNose).map(|(size, spread)| {
+        p.race().spread.iter().filter(|(size, _)| size.least().is_none()).map(|(size, spread)| {
             let rule = model.ruler.rule(*size);
             let total: f32 = v.iter().zip(&rule.by_slider).map(|(v, [low, high])| if *v < 0.0 { -v * low } else { v * high }).sum();
             total.abs() / (LIMIT * spread)

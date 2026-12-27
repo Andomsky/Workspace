@@ -2,9 +2,11 @@
 
 mod blend;
 pub mod camera;
+pub mod lips;
 pub mod look;
 pub mod model;
 pub mod pose;
+mod relief;
 pub mod render;
 mod ruler;
 mod sack;

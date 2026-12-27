@@ -180,6 +180,10 @@ sliders! {
     MouthWidth "mouth_width" Mouth Main true 50 "Ширина рта" "узкий" "широкий";
     LipFullness "lip_fullness" Mouth Main true 50 "Полнота губ" "тонкие" "полные";
     LipShape "lip_shape" Mouth Detail true 50 "Форма губ" "ровные" "дугой";
+    BowWidth "bow_width" Mouth Detail false 50 "Вершины верхней губы" "близко" "далеко";
+    LipEnds "lip_ends" Mouth Detail false 50 "Губы к уголкам" "сходят на нет" "полные";
+    LipLine "lip_line" Mouth Detail false 50 "Линия рта" "прямая" "волной";
+    LipSplit "lip_split" Mouth Detail false 50 "Середина нижней губы" "выпуклая" "с ложбинкой";
     MouthHeight "mouth_height" Mouth Detail false 50 "Посадка рта" "ниже" "выше";
     MouthForward "mouth_forward" Mouth Detail false 50 "Выпирание рта" "утоплен" "выпирает";
     LipsOut "lips_out" Mouth Detail false 50 "Выпирание губ" "поджаты" "выпирают";
