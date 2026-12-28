@@ -154,7 +154,7 @@ def balding():
 def body():
     """Кожа тела: волосы, возраст, осанка и детский комбинезон."""
     linen = dict(view="body", linen=True, yaw=14)
-    shots = [{"person": person("male", 34, 2, "crop", body_hair=80, body_hair_kind=kind(k, 6)), **linen} for k in range(6)]
+    shots = [{"person": person("male", 34, 2, "crop", body_hair=80, body_hair_kind=kind(k, 6)), **linen, "yaw": 165 if k == 5 else 14} for k in range(6)]
     names = [f"волосы: {name.lower()}" for name in words(rust("pelt.rs"), "KINDS")]
     for title, p in (("30 лет", person("male", 30, 0, "shortafro")), ("78 лет, худой", person("male", 78, 2, "crop", weight=25, age_wrinkle=85, stoop=20)), ("82 года, полная", person("female", 82, 2, "lowbun", weight=62, age_sag=80, stoop=45)),
                      ("88 лет, с горбом", person("male", 88, 1, "topknot", stoop=95)), ("3 года", person("male", 3, 2, "crop")), ("9 лет", person("female", 9, 1, "twobraids"))):

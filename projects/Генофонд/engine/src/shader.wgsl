@@ -553,7 +553,8 @@ fn pelt(p: vec3f, place: Place) -> vec4f {
     // Дорожка идёт снизу до пупка (он на высоте 2,08) и выше не поднимается.
     let wide = 0.13 + 0.05 * exp(-pow((p.y - 2.02) / 0.10, 2.0)) + 0.24 * smoothstep(1.7, 0.9, p.y);
     let trail = scene.pelt[0].y * smoothstep(-0.25, 0.35, 1.0 - x / wide + 0.5 * wander) * (1.0 - smoothstep(2.04, 2.14, p.y)) * front;
-    let belly = scene.pelt[0].z * smoothstep(0.0, 0.7, 1.05 - length(vec2f(x / 1.05, (p.y - 2.2) / 1.15)) + wander) * front;
+    // Волосы живота сходят с груди к пупку сужаясь, а не лежат отдельным пятном.
+    let belly = scene.pelt[0].z * smoothstep(0.0, 0.7, 1.05 - length(vec2f(x / mix(0.62, 0.95, smoothstep(2.0, 3.4, p.y)), (p.y - 2.55) / 1.55)) + wander) * front;
     let back = scene.pelt[0].w * smoothstep(-0.10, 0.60, 1.05 - length(vec2f((x - 0.85) / 0.95, (p.y - 4.6) / 0.95)) + wander) * (1.0 - front);
     let arms = scene.pelt[1].x * (0.95 * place.forearm + 0.35 * place.upper + 0.18 * place.hand * step(distance(vec3f(x, p.yz), WRIST), 0.55));
     let legs = scene.pelt[1].y * mix(0.45 * smoothstep(0.6, -1.2, p.y), 1.0, place.shin) * (1.0 - place.foot) * smoothstep(0.25, 0.60, 1.0 - 0.5 * place.fold + wander);
