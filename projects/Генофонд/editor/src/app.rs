@@ -9,7 +9,7 @@ use genofond_core::barber::{self, BEARDS, ChildHair, HAIRSTYLES, MOUSTACHES, She
 use genofond_core::person::{ADULT, DYES, MAX_AGE, MAX_MOLES, MAX_UNSHAVEN, Mole};
 use genofond_core::random::Random;
 use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, balding, genes, growth, lashes, marks, metabolism, pelt, place, units};
-use genofond_engine::{Framing, LONGEST_BELT, Outfit, look, shape};
+use genofond_engine::{Activity, Framing, LONGEST_BELT, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 
 /// С такой ширины окна панель стоит справа, у́же она снизу.
@@ -452,6 +452,11 @@ impl App {
                 self.saved.person.clothes[i] = DYES[pick];
                 self.tuned("clothes", "Одежда");
             }
+        }
+        heading(ui, "Движение");
+        let kinds = [(Activity::Stand, "Стоит"), (Activity::Walk, "Шагает на месте"), (Activity::Hop, "Подпрыгивает")];
+        if let Some(activity) = widgets::chips(ui, "activity", &kinds, Some(self.view.activity())) {
+            self.view.start(activity, ui.input(|i| i.time));
         }
         if ui.checkbox(&mut self.view.alive, "Персонаж дышит и моргает").changed() {
             self.saved.alive = self.view.alive;

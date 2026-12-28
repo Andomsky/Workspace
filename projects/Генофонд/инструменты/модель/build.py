@@ -742,6 +742,10 @@ def underwear(mesh, N, bodies, figure):
             rows = replaced(rows, ids, onto(spots[ids], *figure, N), tight[ids])
         # Комбинезон висит прямым мешком: на талии ткань дальше всего от тела, поэтому фигуру он не обрисовывает.
         away = np.interp(spots[:, 1], [-2.95, -0.8, 0.9, 1.7, 2.7, 3.3, 3.9, 4.6], [0.15, 0.13, 0.12, 0.26, 0.28, 0.15, 0.08, 0.05]) if name == "suit" else 0.042
+        if name == "shorts":
+            # Льняные брэ: на бёдрах собраны шнурком, а штанины свободные и висят. Друг в друга не заходят.
+            hang = np.interp(spots[:, 1], [-2.05, -1.2, -0.4, 0.4, 1.0, 1.55], [0.20, 0.17, 0.12, 0.075, 0.055, 0.042])
+            away = np.minimum(hang, np.maximum(np.abs(spots[:, 0]) - 0.04, 0.03))
         mesh.add(name, rows, faces, offset=away, edge=to_rim)
 
 

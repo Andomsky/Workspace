@@ -1071,7 +1071,23 @@ fn fs_suit(raw: Pixel) -> @location(0) vec4f {
 @fragment
 fn fs_linen(raw: Pixel) -> @location(0) vec4f {
     let at = side_view(raw.local) * CLOTH_PIXELS;
-    let in = snapped(raw, to_texel(at));
+    var in = snapped(raw, to_texel(at));
+    let y = in.rest.y;
+    if (y < 1.7) {
+        // Брэ: под шнурком ткань собрана мелкими сборками, ниже штанина висит крупными складками.
+        let from_axis = vec2f(abs(in.rest.x) - mix(0.95, 1.25, smoothstep(0.6, -1.8, y)), in.rest.z - 0.30);
+        let leg = atan2(from_axis.y, from_axis.x);
+        let hip = atan2(in.rest.x, in.rest.z - 0.30);
+        let gathers = smoothstep(0.35, 1.45, y);
+        in.normal += vec3f(cos(hip), 0.0, -sin(hip)) * fold(hip * 1.7, y, 0.30, 0.17 * gathers);
+        in.normal += vec3f(-sin(leg) * sign(in.rest.x), 0.0, cos(leg)) * fold(leg * 1.1, y, 0.85, 0.15 * smoothstep(0.7, -0.7, y));
+        // От паха к бедру ткань тянется наискосок.
+        in.normal.y += fold(y + 0.55 * abs(in.rest.x), abs(in.rest.x), 0.42, 0.10 * exp(-pow((y - 0.15) / 0.40, 2.0)) * smoothstep(0.3, 0.8, in.rest.z));
+    } else {
+        // Рубаха без рукавов: складки сходят от груди вниз.
+        let turn = atan2(in.rest.x, in.rest.z - 0.30);
+        in.normal += vec3f(cos(turn), 0.0, -sin(turn)) * fold(turn * 1.5, y, 0.46, 0.13 * smoothstep(4.4, 3.2, y));
+    }
     let seam = step(0.04, in.edge) * (1.0 - step(0.08, in.edge));
     return cloth(vec3f(0.56, 0.50, 0.41) * (1.0 - 0.28 * seam), in, at);
 }

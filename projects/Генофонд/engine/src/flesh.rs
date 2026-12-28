@@ -225,13 +225,15 @@ impl Wobble {
         }
         let now = flesh.placed(model, shape, bones, self);
         let pushes = flesh.pushes(model, shape, bones, &now);
-        let shove: Vec3 = (0..2).map(|k| now.thighs[k].z_axis.truncate() * (pushes[k] - flesh.rest[k]).max(0.0)).sum();
+        // Две ноги вместе толкают не вдвое дальше: живот уходит туда, куда давит сильнее.
+        let extra: [f32; 2] = std::array::from_fn(|k| (pushes[k] - flesh.rest[k]).max(0.0));
+        let shove = (0..2).map(|k| now.thighs[k].z_axis.truncate() * extra[k] * extra[k]).sum::<Vec3>() / (extra[0] + extra[1]).max(1e-4);
         let carried = (anchor - before) / dt;
         let steps = (dt * 480.0).ceil().max(1.0);
         let h = dt / steps;
         let (stiff, slow) = (flesh.pace * flesh.pace, 2.0 * flesh.calm * flesh.pace);
         // Кожа растягивается не бесконечно: чем дальше груз ушёл, тем сильнее его держит.
-        let limit = 0.85 * flesh.size;
+        let limit = 0.50 * flesh.size;
         let pull = |off: Vec3, limit: f32| -off * (1.0 + off.length_squared() / (limit * limit));
         for _ in 0..steps as usize {
             let force = pull(self.core.off, limit) * stiff + shove * SHOVE * stiff - (self.core.speed - carried) * slow;
@@ -428,7 +430,8 @@ mod tests {
                     far = far.max(wobble.reach());
                     last = wobble.reach();
                 });
-                assert!((0.25..1.6).contains(&far), "{} лет, {rate} кадров: сдвиг живота до {:.1} см", p.age, far * 10.0);
+                println!("{} лет, {rate} кадров: живот сдвигается до {:.1} см", p.age, far * 10.0);
+                assert!((0.25..1.25).contains(&far), "{} лет, {rate} кадров: сдвиг живота до {:.1} см", p.age, far * 10.0);
                 assert!(last < 0.12 * far, "{} лет, {rate} кадров: к концу качается ещё на {:.1} см из {:.1}", p.age, last * 10.0, far * 10.0);
             }
         }

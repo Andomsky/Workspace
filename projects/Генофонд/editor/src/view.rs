@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, TextureId, Ui, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use genofond_core::{Person, barber::ChildHair, growth, random::Random};
-use genofond_engine::{Backdrop, Camera, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
+use genofond_engine::{Activity, Backdrop, Camera, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
 use std::sync::Arc;
 
 /// Один кадр: движок и текстура, в которую он рисует.
@@ -14,8 +14,10 @@ struct Screen {
 }
 
 impl Screen {
-    fn paint(&mut self, ui: &Ui, state: &RenderState, rect: Rect, person: &Person, frame: &Frame) {
+    /// `dt`: сколько прошло с прошлого кадра. За это время живот успевает качнуться.
+    fn paint(&mut self, ui: &Ui, state: &RenderState, rect: Rect, person: &Person, frame: &Frame, dt: f32) {
         self.renderer.set_person(person);
+        self.renderer.live(frame.motion, dt);
         let view = self.renderer.draw(frame).create_view(&Default::default());
         let id = match self.texture {
             Some((id, size)) if size == frame.size => id,
@@ -40,6 +42,11 @@ pub struct View {
     /// Персонаж дышит, моргает и следит за камерой.
     pub alive: bool,
     pub outfit: Outfit,
+    /// Чем занят персонаж и с какого времени. `was`: чем был занят до этого, оно плавно затихает.
+    activity: Activity,
+    since: f64,
+    was: (Activity, f64),
+    last_frame: f64,
     blink_at: f64,
     random: Random,
     started: bool,
@@ -52,7 +59,7 @@ impl View {
         View {
             now: Screen { renderer, texture: None },
             before: None,
-            camera, goal: camera, framing: Framing::Face, alive: true, outfit: Outfit::Dressed, blink_at: 2.0, random: Random::new(1), started: false,
+            camera, goal: camera, framing: Framing::Face, alive: true, outfit: Outfit::Dressed, activity: Activity::Stand, since: 0.0, was: (Activity::Stand, 0.0), last_frame: 0.0, blink_at: 2.0, random: Random::new(1), started: false,
         }
     }
 
@@ -97,6 +104,19 @@ impl View {
         self.now.renderer.set_person(person);
     }
 
+    pub fn activity(&self) -> Activity {
+        self.activity
+    }
+
+    /// Начинает другое движение. Чтобы его было видно, отходим на весь рост.
+    pub fn start(&mut self, activity: Activity, time: f64) {
+        self.was = (self.activity, self.since);
+        (self.activity, self.since) = (activity, time);
+        if activity != Activity::Stand && self.framing != Framing::Body {
+            self.look_at(Framing::Body);
+        }
+    }
+
     /// Плавно переводит камеру на лицо, бюст или весь рост. Поворот остаётся прежним.
     pub fn look_at(&mut self, framing: Framing) {
         self.framing = framing;
@@ -134,6 +154,11 @@ impl View {
         };
 
         let (motion, eyes) = self.life(time);
+        // Прошлое движение затихает за полсекунды, новое в это время начинается.
+        let (new, old) = (self.activity.motion((time - self.since) as f32), self.was.0.motion((time - self.was.1) as f32));
+        let fades = 1.0 - ((time - self.since) as f32 / 0.5).clamp(0.0, 1.0);
+        let motion = Motion { step: if new.stride > 0.0 { new.step } else { old.step }, stride: new.stride.max(old.stride * fades), squat: new.squat.max(old.squat * fades), air: new.air.max(old.air * fades), ..motion };
+        let passed = (time - std::mem::replace(&mut self.last_frame, time)) as f32;
         // На телефоне полная плотность точек не видна, а батарею ест.
         let density = ui.ctx().pixels_per_point().min(2.0);
         let size = ((rect.width() / halves * density) as u32, (rect.height() * density) as u32);
@@ -148,20 +173,20 @@ impl View {
                 let (left, right) = rect.split_left_right_at_fraction(0.5);
                 let model = self.model().clone();
                 let screen = self.before.get_or_insert_with(|| Screen { renderer: Renderer::new(&state.device, &state.queue, model), texture: None });
-                self.now.paint(ui, state, right, person, &frame);
+                self.now.paint(ui, state, right, person, &frame, passed);
                 // Лица сравниваем на одной высоте, а в полный рост разница видна как есть.
                 if self.framing != Framing::Body {
                     screen.renderer.set_person(old);
                     frame.camera.target += screen.renderer.camera(self.framing, aspect).target - self.now.renderer.camera(self.framing, aspect).target;
                 }
-                screen.paint(ui, state, left, old, &frame);
+                screen.paint(ui, state, left, old, &frame, passed);
             }
-            None => self.now.paint(ui, state, rect, person, &frame),
+            None => self.now.paint(ui, state, rect, person, &frame, passed),
         }
         if self.alive {
             ui.ctx().request_repaint_after_secs(1.0 / 30.0);
         }
-        if moving {
+        if moving || self.activity != Activity::Stand || fades > 0.0 || self.now.renderer.wobbles() {
             ui.ctx().request_repaint();
         }
         tap.map(|p| {
@@ -218,7 +243,7 @@ impl View {
         let near = |a: f32, limit: f32| a.clamp(-limit, limit) * (1.0 - ((a.abs() - 1.1) / 0.6).clamp(0.0, 1.0));
         let head = [near(self.camera.yaw, 0.12), near(self.camera.pitch, 0.06)];
         let gaze = [near(self.camera.yaw, 0.55) - head[0], near(self.camera.pitch, 0.30) - head[1]];
-        (Motion { time: time as f32, head, stoop: 0.0 }, Eyes { gaze, closed })
+        (Motion { time: time as f32, head, ..Default::default() }, Eyes { gaze, closed })
     }
 }
 
