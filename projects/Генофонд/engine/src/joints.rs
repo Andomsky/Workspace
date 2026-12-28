@@ -72,9 +72,11 @@ pub fn joints(model: &Model, p: &Person, heavy: f32) -> Joints {
             "upperarm" => (model.bone_index("spine_03"), Vec3::NEG_Y, Vec3::Z, [ARM_UP.of(p), 40.0, 150.0, 30.0 * (1.0 - 0.389 * heavy)], [40.0, 90.0]),
             // Вбок локоть смотрит наружу на 10–15 градусов и дальше не идёт.
             "lowerarm" => (parent, axis(of("upperarm")), Vec3::Z, [ELBOW_BEND.of(p), ELBOW_BACK.of(p), 15.0, 5.0], [PALM_DOWN.of(p), PALM_UP.of(p)]),
-            "hand" => (parent, axis(of("lowerarm")), Vec3::NEG_Y, [70.0, 60.0, 30.0, 20.0], [PALM_DOWN.of(p), PALM_UP.of(p)]),
+            // Наружу у кисти это к большому пальцу, внутрь к мизинцу.
+            "hand" => (parent, axis(of("lowerarm")), Vec3::NEG_Y, [70.0, 60.0, 20.0, 30.0], [PALM_DOWN.of(p), PALM_UP.of(p)]),
             "thigh" => (parent, Vec3::NEG_Y, Vec3::Z, [HIP_BEND.of(p), HIP_BACK.of(p), 40.0, 20.0], [40.0, 50.0]),
-            "calf" => (parent, axis(of("thigh")), Vec3::NEG_Z, [KNEE_BEND.of(p) * (1.0 - 0.111 * heavy), KNEE_BACK.of(p), 4.6, 3.1], [10.0, 10.0]),
+            // Колено гнётся назад, поэтому стороны здесь наоборот: сначала внутрь, потом наружу.
+            "calf" => (parent, axis(of("thigh")), Vec3::NEG_Z, [KNEE_BEND.of(p) * (1.0 - 0.111 * heavy), KNEE_BACK.of(p), 3.1, 4.6], [10.0, 10.0]),
             "foot" => (parent, axis(of("foot")), Vec3::Y, [FOOT_UP.of(p), FOOT_DOWN.of(p), 20.0, 20.0], [30.0, 20.0]),
             "ball" => (parent, axis(of("ball")), Vec3::Y, [80.0, 45.0, 5.0, 5.0], [5.0, 5.0]),
             "spine_01" | "spine_02" | "spine_03" => (parent, Vec3::Y, Vec3::Z, [30.0, 10.0, 10.0, 10.0], [10.0, 10.0]),
@@ -193,5 +195,33 @@ mod tests {
         assert!((bend(Sex::Male, 32.0, 0.0) - 137.7).abs() < 0.1 && (bend(Sex::Female, 57.0, 0.0) - 137.8).abs() < 0.1);
         assert!(bend(Sex::Male, 5.0, 0.0) > bend(Sex::Male, 32.0, 0.0) && bend(Sex::Male, 32.0, 0.0) > bend(Sex::Male, 90.0, 0.0));
         assert!((bend(Sex::Male, 32.0, 1.0) / bend(Sex::Male, 32.0, 0.0) - 0.889).abs() < 0.001);
+    }
+
+    /// Кисть уходит вбок к мизинцу дальше, чем к большому пальцу, а колено наружу дальше, чем внутрь.
+    #[test]
+    fn sideways_limits_face_the_right_way() {
+        let model = Model::load();
+        let limits = joints(&model, &Person::default(), 0.0);
+        let at = |name: &str| model.rest[model.joints + 2 * model.bone_index(name)];
+        for side in ["_l", "_r"] {
+            // Насколько кость может уйти в эту сторону от прямого положения.
+            let most = |bone: &str, toward: Vec3| {
+                let b = model.bone_index(&format!("{bone}{side}"));
+                let limit = limits[b].unwrap();
+                let still = vec![Quat::IDENTITY; model.bones.len()];
+                let axis = (model.rest[model.joints + 2 * b + 1] - model.rest[model.joints + 2 * b]).normalize();
+                let toward = (toward - limit.zero * toward.dot(limit.zero)).normalize();
+                let straight = Quat::from_rotation_arc(axis, limit.zero);
+                let held = limit.within(&still, Quat::from_axis_angle(limit.zero.cross(toward), 60f32.to_radians()) * straight, axis);
+                (held * axis).angle_between(limit.zero).to_degrees()
+            };
+            let thumb = at(&format!("index_01{side}")) - at(&format!("pinky_01{side}"));
+            let (to_thumb, to_little) = (most("hand", thumb), most("hand", -thumb));
+            let out = Vec3::X * if side == "_l" { 1.0 } else { -1.0 };
+            let (knee_out, knee_in) = (most("calf", out), most("calf", -out));
+            // Большой палец смотрит чуть в сторону от чистого «вбок», поэтому выходит немного больше 20 и 30.
+            assert!((18.0..27.0).contains(&to_thumb) && (28.0..38.0).contains(&to_little), "{side}: к большому пальцу {to_thumb:.0}, к мизинцу {to_little:.0}");
+            assert!((2.9..3.3).contains(&knee_in) && (4.4..4.8).contains(&knee_out), "{side}: колено наружу {knee_out:.1}, внутрь {knee_in:.1}");
+        }
     }
 }
