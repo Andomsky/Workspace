@@ -96,6 +96,13 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     // ноги встают шире. Сутулость при этом остаётся наверху спины.
     let sway_back = sway_back(shape.belly);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
+    // Насколько бока шире плеч: 0 у стройного, 1 у очень полного.
+    let propped = {
+        let shoulder = joint(model.bone_index("upperarm_l")).0;
+        let wide = shape.flanks[1][0].iter().map(|&i| shape.points[i as usize]).filter(|p| p.y > joint(PELVIS).0.y).map(|p| p.x).fold(0.0, f32::max);
+        let t = ((wide / shoulder.x - 0.90) / 0.40).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
     // Левая и правая рука: предплечье считается вместе с плечом.
     let mut arms = [Arm::default(); 2];
     // Ноги шагают по очереди: одна идёт вверх, на другой стоят. Руки качаются навстречу.
@@ -155,8 +162,9 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
             "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop + 0.78 * raise(left) + 0.95 * squat),
             "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.62 * squat),
             "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left) * Quat::from_rotation_x(0.42 * raise(left) + 0.35 * (motion.air / 1.6).min(1.0)),
-            // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают.
-            "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.185) * left) * Quat::from_rotation_y(-0.03 * left),
+            // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают. У полного руки лежат на
+            // боках, и бока держат плечи выше.
+            "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.185 + 0.13 * propped) * left) * Quat::from_rotation_y(-0.03 * left),
             _ => match name {
                 "pelvis" => Quat::from_rotation_y(-turning) * Quat::from_rotation_x(pelvis_tilt(shape.belly) + 0.30 * squat),
                 "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back + 0.34 * squat),
@@ -410,6 +418,28 @@ mod tests {
             assert!(upper > slim + 0.08 && upper > 0.22, "{sex:?}: плечо отведено на {upper:.2}, у стройного {slim:.2}");
             // У женщин бёдра шире, и предплечье ещё обходит их, но всё равно идёт круче плеча.
             assert!(fore < upper - 0.03 && back < 0.0 && front > 0.3, "{sex:?}: предплечье {fore:.2}, локоть {back:.2}, кисть {front:.2}");
+        }
+    }
+
+    /// У толстых женщин есть плечи: от шеи до сустава скат пологий, и только за ним рука идёт вниз. Раньше от шеи
+    /// до локтя была одна прямая.
+    #[test]
+    fn shoulders_come_before_the_arms() {
+        let model = Model::load();
+        for (sex, age, weight) in [(Sex::Female, 25.0, 100.0), (Sex::Female, 50.0, 100.0), (Sex::Female, 75.0, 90.0)] {
+            let p = Person { sex, age, weight, ..Default::default() };
+            let shape = Shape::new(&model, &p);
+            let bones = bones(&model, &shape, Motion { stoop: stoop(&p), undressed: true, ..Default::default() });
+            let range = model.part("skin");
+            let points: Vec<Vec3> = model.triangles[range.start as usize..range.end as usize].iter().map(|&i| i as usize).filter(|&i| model.rest[i].x > 0.3 && (2.5..6.0).contains(&model.rest[i].y)).map(|i| shape.stand(&model, &bones, i)).collect();
+            let at = |name: &str| { let b = model.bone_index(name); bones[b].transform_point3(shape.points[model.joints + 2 * b]) };
+            let (shoulder, elbow) = (at("upperarm_l"), at("lowerarm_l"));
+            // Самая высокая точка кожи над каждым местом: у шеи, над суставом и дальше наружу.
+            let top = |x: f32| points.iter().filter(|p| (p.x - x).abs() < 0.10).map(|p| p.y).fold(f32::MIN, f32::max);
+            let half = 0.5 * shoulder.x;
+            let slope = (top(half) - top(shoulder.x)) / half;
+            let after = (top(shoulder.x) - top(shoulder.x + 0.35 * (elbow.y - shoulder.y).abs().min(1.2))) / (0.35 * (elbow.y - shoulder.y).abs().min(1.2));
+            assert!(slope < 0.5 && after > 0.8, "{sex:?} {age} лет, вес {weight}: скат до плеча {slope:.2}, за плечом {after:.2}");
         }
     }
 

@@ -287,8 +287,9 @@ impl Model {
                 Taut::new(corners("shorts"), 14, 0, |i| edge[i]),
                 Taut::new(corners("top"), 14, 0, |i| edge[i]),
                 Taut::new(corners("suit"), 14, 0, |i| edge[i]),
-                // Туника от груди падает на живот, а не затекает под грудь. Ниже её держат живот и ремень, рукава не трогаем.
-                Taut::new(corners("shirt"), 40, 4, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
+                // Тунику уже натянул `Torso::span`, здесь только разглаживаем её сетку. Поднимать впадины нельзя: над
+                // ремнём ткань раздувалась бы уступом. Рукава не трогаем.
+                Taut::new(corners("shirt"), 0, 5, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
             ].into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
             lips: Lips::new(&rest, &r.head.lips),

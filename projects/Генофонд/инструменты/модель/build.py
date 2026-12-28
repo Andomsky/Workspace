@@ -279,6 +279,12 @@ def whole_shapes():
         wrists += sum(table[:, i] for i, name in enumerate(order) if name.endswith(f"_{side}") and name.split("_")[0] in ("hand", "thumb", "index", "middle", "ring", "pinky"))
     for age in AGES:
         shapes[f"fat-female-{age}"] += np.clip(wrists, 0, 1)[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"])
+    # Плечи у полных женщин в MakeHuman узкие и покатые: от шеи до локтя выходила одна прямая. Полнота ложится и на
+    # сами плечи, поэтому округлость у них как у мужчин, а суставы чуть шире, чем у стройных.
+    joint = here[list(bones[order.index("upperarm_l")][2])].mean(0)
+    cap = np.exp(-(((np.abs(here[:, 0]) - joint[0]) / 0.80) ** 2 + ((here[:, 1] - joint[1] + 0.15) / 0.75) ** 2 + ((here[:, 2] - joint[2]) / 0.90) ** 2) ** 2)
+    for age in ("young", "old"):
+        shapes[f"fat-female-{age}"] += cap[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.35 * mh.target("torso/measure-shoulder-dist-incr")
     # Грудь полных женщин MakeHuman опускает почти до пояса и разводит в стороны острыми углами, а вперёд она
     # не выступает. Вместо этого кладём на грудь ровный слой жира, как у мужчин, и на него свою чашку: самое
     # выпуклое место остаётся около середины плеча. Проверка: engine/src/shape.rs, тест про грудь.
@@ -408,19 +414,24 @@ def divide(rows, faces, at):
     return sparse.vstack([rows, sparse.diags(1 - t) @ rows[a] + sparse.diags(t) @ rows[b]]).tocsr(), out
 
 
-def on_belly(points, low, high):
-    """Точки спереди и с боков туловища между этими высотами, без рук."""
+def on_belly(points, low, high, wide=1.9):
+    """Точки спереди и с боков туловища между этими высотами, без рук. wide: насколько вбок, в радианах."""
     side, y = np.abs(points[:, 0]), points[:, 1]
-    return (y > low) & (y < high) & (side < np.interp(y, [2.0, 4.0], [1.95, 1.75])) & (np.arctan2(side, points[:, 2] - 0.3) < 1.9)
+    return (y > low) & (y < high) & (side < np.interp(y, [2.0, 4.0], [1.95, 1.75])) & (np.arctan2(side, points[:, 2] - 0.3) < wide)
 
 
-def belly_rows(N, rows, faces, spans):
+def belly_rows(N, rows, faces, spans, columns=None):
     """Живот у полных растягивается в несколько раз, а рядов точек в исходной сетке там мало.
     Делит его вертикальные рёбра пополам на каждом отрезке высот из spans (внизу, где живот
-    круглится сильнее всего, дважды) и проводит ровные ряды по краям ремня."""
+    круглится сильнее всего, дважды) и проводит ровные ряды по краям ремня. columns: между какими
+    высотами разделить пополам ещё и горизонтальные рёбра."""
     P = rows @ N
-    for low, high in spans:
-        inside = on_belly(P, low, high)
+    if columns:
+        inside = on_belly(P, *columns, 9)
+        rows, faces = divide(rows, faces, lambda a, b: 0.5 if inside[a] and inside[b] and np.hypot(*(P[a] - P[b])[[0, 2]]) > max(0.14, abs(P[a, 1] - P[b, 1])) else None)
+        P = rows @ N
+    for span in spans:
+        inside = on_belly(P, *span)
 
         def half(a, b):
             d = np.abs(P[a] - P[b])
@@ -682,17 +693,16 @@ def clothes(mesh, N, bodies, figure):
     offset = np.where(y > 4.4, offset * np.interp(from_edge, [0, 1, 2, 3], [0.35, 0.60, 0.85, 1.0]), offset)
     offset = np.where((y < -5.55) & ~arms, 0.095, offset)            # сапоги толще штанов
     offset = np.where(np.abs(N[:, 0]) > 4.3, 0.050, offset)          # манжеты
-    # Над ремнём ткань собрана напуском: туника не обтягивает талию и уже всего у ремня.
-    blouse = np.interp(y, [BELT_EDGES[1] + 0.09, 2.15, 2.45, 2.95, 3.50], [0, 0.11, 0.15, 0.10, 0])
-    offset = offset + np.where(arms, 0, blouse * np.interp(np.degrees(np.arctan2(np.abs(N[:, 0]), N[:, 2] - 0.3)), [20, 60], [0.55, 1]))
     centre = N[suit].mean(1)
     shirt = np.array([arms[f].any() or c[1] > 0.75 for f, c in zip(suit, centre)])
     # Брюки целые, с шагом: верх заходит под тунику с запасом, у согнутых и полных она задирается.
     whole = sparse.identity(size, format="csr")
-    grid, tris = belly_rows(N, whole, suit[shirt], [(1.2, 3.75), (BELT_EDGES[1] - 0.03, 2.8)])
+    # Туловище туники делим и поперёк: из длинных узких полосок ткань у ремня рвалась бы. Спереди рядов вдвое больше,
+    # там её растягивает живот.
+    grid, tris = belly_rows(N, whole, suit[shirt], [(1.2, 3.75), (BELT_EDGES[1] - 0.03, 2.8, 1.0)], columns=(1.2, 4.6))
     border_dist = edge_distance(N, suit[shirt], [v for v in edge if N[v, 1] > 1.3])
     used, local = np.unique(tris, return_inverse=True)
-    some, small = fewer(local.reshape(-1, 3), (grid @ smooth)[used], bodies, 1.04 * shirt.sum() + 900, needed)
+    some, small = fewer(local.reshape(-1, 3), (grid @ smooth)[used], bodies, 1.04 * shirt.sum() + 2300, needed)
     used = used[some]
     lie, collar_dist = (grid @ smooth)[used], (grid @ border_dist)[used]
     at = lie @ N

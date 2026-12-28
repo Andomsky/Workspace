@@ -498,7 +498,7 @@ impl Torso {
             self.flatten(points, &below, &fold, size);
         }
         self.drape(points, &sacks, &build);
-        self.span(points, belted);
+        self.span(points, belted, ramp(0.10, 0.45, on(&wider, 6.0, 3.8) / size));
         let belly = sacks[..4].iter().map(|s| s.apex().0.x).fold(0.0, f32::max) - self.neutral(0.0, 2.2);
         Waist { belly: belly.max(0.0), belted, girth_cm, squeeze: vec![], bare, soft }
     }
@@ -523,7 +523,9 @@ impl Torso {
                 (if s.layer.tunic() { hoop } else { out.min(hoop - 0.03 * b.size) }, level)
             } else if s.y > BELT {
                 let sack = at(&b.full, s.bin);
-                (out.min(hoop + (1.4 + 8.0 * sack) * away * b.size), q.y + (level - q.y) * (1.0 - ramp(0.0, 1.5, away)) * (1.0 - sack))
+                // Ткань выходит из-под ремня вровень с ним и только выше ложится на тело: иначе над ремнём была бы канавка.
+                let from_belt = if s.layer.tunic() { hoop + (out - hoop) * ramp(0.0, 0.9, away) } else { out };
+                (out.min(hoop + (1.4 + 8.0 * sack) * away * b.size).max(from_belt.min(hoop)), q.y + (level - q.y) * (1.0 - ramp(0.0, 1.5, away)) * (1.0 - sack))
             } else {
                 (out.min(self.trousers(s, b, out, away)), q.y + (level - q.y) * (1.0 - ramp(0.0, 1.4, away)))
             };
@@ -622,9 +624,10 @@ impl Torso {
         }
     }
 
-    /// Туника выше ремня натянута между выпуклыми местами: от груди падает на живот или прямо к ремню, а между
-    /// грудями лежит ровно. Под грудь и в складки она не заходит: это ткань, а не вторая кожа.
-    fn span(&self, points: &mut [Vec3], belted: bool) {
+    /// Туника спереди натянута между выпуклыми местами: от груди падает на живот или прямо к ремню, а между
+    /// грудями лежит ровно. Под грудь и в складки она не заходит: это ткань, а не вторая кожа. На боках и спине
+    /// она идёт по талии, иначе над ремнём нависал бы уступ. `stout`: у полных грудь заходит и на бок.
+    fn span(&self, points: &mut [Vec3], belted: bool, stout: f32) {
         let out = self.wrap(|s| points[s.index].x * s.sin + (points[s.index].z - AXIS) * s.cos);
         let up = self.wrap(|s| points[s.index].y);
         // Снизу ткань держит ремень, а без него сам живот.
@@ -657,7 +660,8 @@ impl Torso {
             let flat = taut(std::array::from_fn(|k| far[k][r]));
             let more = smooth(smooth(std::array::from_fn(|k| (flat[k] - out[k][r]).max(0.0))));
             let lower = smooth(smooth(std::array::from_fn(|k| down[k][r])));
-            (0..BINS).for_each(|k| (far[k][r], down[k][r]) = (more[k], lower[k]));
+            let front = |k: usize| 1.0 - ramp(5.0 + 2.5 * stout, 8.0 + 2.5 * stout, k as f32);
+            (0..BINS).for_each(|k| (far[k][r], down[k][r]) = (more[k] * front(k), lower[k] * front(k)));
         }
         for s in self.spots.iter().filter(|s| s.layer == Layer::Tunic && s.y > low) {
             let part = s.share * ramp(low, low + 0.35, s.y);
