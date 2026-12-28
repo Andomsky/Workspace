@@ -11,6 +11,7 @@
 import ctypes
 import hashlib
 import json
+import os
 import pickle
 import struct
 import sys
@@ -23,6 +24,7 @@ import brotli
 import meshoptimizer
 import numpy as np
 from scipy import sparse
+from scipy.interpolate import RBFInterpolator
 from scipy.spatial import cKDTree
 
 import hair
@@ -105,6 +107,117 @@ def figure(weight, muscle, sex):
     return max(-fat, 0), max(fat, 0), np.interp(muscle, [0, 50, 100], [FIGURE["muscle"][0], 0, FIGURE["muscle"][1]])
 
 
+# Во сколько раз изменить размеры лица младенца (1 год) и ребёнка (12 лет) из MakeHuman, чтобы они
+# стали как в жизни. Там дети это взрослые в уменьшении: голова мала, глаза посажены тесно, рот узкий,
+# носа почти нет. Числа это доля взрослого размера по замерам Фаркаша (KNOWLEDGE.md), делённая на
+# ту, что была в модели. Проверка: cargo run --release -p genofond-engine --example ages.
+# Глаза оставлены чуть крупнее замеров: так просил владелец, и так читается детское лицо.
+GROWN = {
+    #                    череп: ширина, длина, высота | лицо: высота, низ, скулы, челюсть | глаза: внутри, снаружи | нос: высота, ширина, вылет | рот, губа | ухо: длина, ширина
+    ("male", "baby"): dict(wide=1.12, long=1.20, tall=1.14, face=1.16, low=1.18, cheeks=1.09, jaw=1.08, inner=1.42, outer=1.14, nose=1.05, nostrils=0.96, tip=1.62, mouth=1.27, lip=1.03, ear=1.09, earwide=1.03),
+    ("female", "baby"): dict(wide=1.11, long=1.13, tall=1.16, face=1.08, low=1.08, cheeks=1.05, jaw=0.92, inner=1.25, outer=1.10, nose=1.01, nostrils=0.93, tip=1.56, mouth=1.20, lip=0.99, ear=1.03, earwide=1.05),
+    ("male", "child"): dict(wide=0.98, long=1.02, tall=1.01, face=1.04, low=1.05, cheeks=0.96, jaw=1.02, inner=1.05, outer=0.99, nose=1.01, nostrils=0.95, tip=1.26, mouth=1.14, lip=0.98, ear=1.03, earwide=1.00),
+    ("female", "child"): dict(wide=0.97, long=0.99, tall=1.06, face=1.04, low=1.02, cheeks=1.00, jaw=1.00, inner=1.02, outer=0.99, nose=1.07, nostrils=1.00, tip=1.32, mouth=1.16, lip=0.97, ear=1.12, earwide=1.07),
+}
+FACE_MARKS = {
+    "n": (0, 7.39, 1.41), "sn": (0, 6.93, 1.50), "gn": (0, 6.30, 1.25), "pg": (0, 6.42, 1.42), "prn": (0, 7.02, 1.59), "sto": (0, 6.73, 1.44), "ls": (0, 6.80, 1.50), "li": (0, 6.64, 1.47),
+    "v": (0, 8.45, 0.50), "front": (0, 7.80, 1.36), "back": (0, 7.70, -0.52), "nape": (0, 7.05, -0.35), "crown": (0, 8.25, -0.15),
+    "eu": (0.75, 7.85, 0.35), "side": (0.62, 8.08, 0.45), "ft": (0.60, 7.62, 0.95), "zy": (0.70, 7.12, 0.70), "cheek": (0.55, 6.90, 0.98), "apple": (0.40, 7.02, 1.14), "go": (0.62, 6.52, 0.45), "chinside": (0.30, 6.42, 1.22),
+    "en": (0.145, 7.36, 1.28), "ex": (0.445, 7.375, 1.12), "lidup": (0.29, 7.455, 1.27), "liddown": (0.29, 7.325, 1.24), "brow": (0.25, 7.58, 1.34), "al": (0.17, 7.00, 1.38), "ch": (0.215, 6.75, 1.36),
+}
+
+
+def like_a_child(points, neutral, k, corners):
+    """Двигает точки лица на новые места, а кожу между ними тянет плавно. Ниже шеи ничего не меняется."""
+    face = np.arange(13380)
+    at = {name: face[np.linalg.norm(neutral[face] - np.array(v), axis=1).argmin()] for name, v in FACE_MARKS.items()} | dict(zip(("en", "ex"), corners))
+    p = {name: points[i] for name, i in at.items()}
+    ears = np.flatnonzero((mh.uv_mask("ears") > 0.6) & (neutral[:, 0] > 0))
+    ears = ears[ears < 13380]
+    root = points[ears].mean(0) * [1, 1, 1]                                     # середина уха: от неё считаем глубину
+    # Высота: от подбородка вверх, у низа лица, носа и черепа доли свои.
+    ys = np.array([p["gn"][1], p["sn"][1], p["n"][1], p["v"][1]])
+    low, nose = (ys[1] - ys[0]) * k["low"], (ys[2] - ys[1]) * k["nose"]
+    fit = (ys[2] - ys[0]) * k["face"] / (low + nose)                            # низ и нос вместе дают высоту лица
+    new = ys[0] + np.array([0, low * fit, (low + nose) * fit, (low + nose) * fit + (ys[3] - ys[2]) * k["tall"]])
+    up = lambda y: np.interp(y, ys, new) + np.where(y < ys[0], y - ys[0], 0) + np.where(y > ys[3], (y - ys[3]) * k["tall"], 0)
+    deep = lambda z: root[2] + (z - root[2]) * k["long"]
+    chin = lambda z: root[2] + (z - root[2]) * (0.5 * k["long"] + 0.5 * k["face"])
+    to = {}
+    for name, (x, y, z) in p.items():
+        wide = {"eu": "wide", "side": "wide", "ft": "wide", "zy": "cheeks", "cheek": "cheeks", "apple": "cheeks", "go": "jaw", "chinside": "jaw", "en": "inner", "ex": "outer", "brow": "outer", "al": "nostrils", "ch": "mouth"}.get(name)
+        to[name] = np.array([x * (k[wide] if wide else 1), up(y), (chin if name in ("gn", "pg", "sto", "li", "chinside", "go") else deep)(z)])
+    lips = k["lip"] * fit
+    for name in ("sto", "ls", "li", "ch"):
+        to[name][1] = to["sn"][1] + (p[name][1] - p["sn"][1]) * lips
+        to[name][2] = to["sn"][2] + (p[name][2] - p["sn"][2]) * (k["mouth"] if name == "ch" else 1)
+    to["prn"][2] = to["sn"][2] + (p["prn"][2] - p["sn"][2]) * k["tip"]
+    to["al"][2] = to["sn"][2] + (p["al"][2] - p["sn"][2]) * k["nose"]
+    # Глаз сохраняет форму: растёт одинаково во все стороны вокруг своей середины.
+    middle, size = (p["en"] + p["ex"]) / 2, (to["ex"][0] - to["en"][0]) / (p["ex"][0] - p["en"][0])
+    centre = (to["en"] + to["ex"]) / 2
+    for name in ("en", "ex", "lidup", "liddown"):
+        to[name] = centre + (p[name] - middle) * size
+    old, moved = [p[n] for n in to], [to[n] for n in to]
+    for shift in ([0, 0, -0.14], [0.05, 0.05, -0.08], [-0.05, -0.05, -0.08]):    # само глазное яблоко
+        old.append(middle + shift), moved.append(centre + np.array(shift) * size)
+    base = np.array([root[0] * k["cheeks"], up(root[1]), root[2]])
+    for i in ears[::max(len(ears) // 14, 1)]:                                    # ухо целиком
+        old.append(points[i]), moved.append(base + (points[i] - root) * [1, k["ear"], k["earwide"]])
+    for a in np.linspace(0, 2 * np.pi, 8, endpoint=False):                      # шея остаётся на месте
+        for y, r in ((6.05, 0.55), (5.75, 0.75)):
+            i = np.linalg.norm(neutral[:13380] - [r * np.sin(a), y, 0.25 + r * 0.9 * np.cos(a)], axis=1).argmin()
+            old.append(points[i]), moved.append(points[i])
+    old, moved = np.array(old), np.array(moved)
+    old, moved = np.vstack([old, old * [-1, 1, 1]]), np.vstack([moved, moved * [-1, 1, 1]])
+    old, first = np.unique(old.round(5), axis=0, return_index=True)
+    field = RBFInterpolator(old, moved[first] - old, kernel="thin_plate_spline", smoothing=1e-3, degree=1)
+    out = points.copy()
+    head = neutral[:, 1] > 5.9
+    fade = ramp(5.95, 6.35, neutral[head][:, 1])[:, None]
+    out[head] += field(points[head]) * fade
+    return out
+
+
+def ramp(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def eye_corners(neutral):
+    """Уголки левого глаза: крайние точки кромки век. Соседние точки не годятся, у них свой наклон."""
+    body, kind = mh.quads("body"), mh.face_classes()
+    head, inside = set(np.unique(body[kind == "head"])), np.unique(body[kind == "eye_cavity.L"])
+    away = rings(neighbours(body), [v for v in inside if v in head])
+    loop = [v for v, d in away.items() if v in head and d == 3 and neutral[v, 0] > 0]
+    return min(loop, key=lambda v: neutral[v, 0]), max(loop, key=lambda v: neutral[v, 0])
+
+
+def eye_slope(points, corners):
+    """Наклон глазной щели и её ширина."""
+    a, b = points[corners[0]], points[corners[1]]
+    return (b[1] - a[1]) / (b[0] - a[0]), b[0] - a[0]
+
+
+def tilted(points, neutral, corners, slope):
+    """Сдвиг, который даёт глазам нужный наклон: у человека он один и тот же от рождения до старости."""
+    now, width = eye_slope(points, corners)
+    x, y = np.abs(neutral[:, 0]), neutral[:, 1]
+    near = np.exp(-((x - 0.295) / 0.26) ** 2 - ((y - 7.40) / 0.22) ** 2) * (neutral[:, 2] > 0.6)
+    near[13380:] = 0                                                            # само яблоко круглое, его не трогаем
+    out = np.zeros_like(points)
+    out[:, 1] = (slope - now) * width * np.clip((x - 0.295) / 0.30, -0.6, 0.6) * near
+    return out
+
+
+def same_tilt(points, neutral, corners, slope):
+    """Поправка в два-три шага: поле у самых уголков чуть слабее, чем в середине."""
+    shift = np.zeros_like(points)
+    for _ in range(5):
+        shift += tilted(points + shift, neutral, corners, slope)
+    return shift
+
+
 def whole_shapes():
     """Словарь: имя -> смещения всех точек. Формы хранятся как разница с нейтральной."""
     style = combine(STYLE)
@@ -128,6 +241,19 @@ def whole_shapes():
                 shapes[f"muscle-{sex}-{age}"] = 0.35 * universal(sex, age, "max", "average") \
                     + 0.65 * universal(sex, age, "max", "max") - average
     neutral = (full["female", "young"] + full["male", "young"]) / 2
+    here = mh.BASE + neutral
+    corners = eye_corners(here)
+    for sex, age in [*GROWN, ("male", "old"), ("female", "old")]:
+        adult = mh.BASE + full[sex, "young"]
+        child = mh.BASE + full[sex, age]
+        if (sex, age) in GROWN:
+            child = like_a_child(child, here, GROWN[sex, age], corners)
+        child += same_tilt(child, here, corners, eye_slope(adult, corners)[0])
+        full[sex, age] = child - mh.BASE
+        for kind in TYPES[:2]:                          # у каждого народа наклон свой, но тоже один на всю жизнь
+            own = f"{kind}-{sex}"
+            shapes[f"{own}-{age}"] = shapes[f"{own}-{age}"] + same_tilt(child + shapes[f"{own}-{age}"], here, corners, eye_slope(adult + shapes[f"{own}-young"], corners)[0])
+        print(f"глазная щель, {sex} {age}: {eye_slope(child, corners)[1] / eye_slope(adult, corners)[1]:.2f} от взрослой в единицах модели, см. growth::strength")
     # У полных MakeHuman кладёт жир сзади слишком высоко, и над ягодицами выходит полка.
     # Опускаем его: на пояснице меньше, на самих ягодицах больше.
     here = mh.BASE + neutral
@@ -187,6 +313,37 @@ def reduce(tris, shapes, count, hold=None):
         target_index_count=int(count) * 3, target_error=1.0,
         options=meshoptimizer.SIMPLIFY_LOCK_BORDER)
     return used[out[:n].reshape(-1, 3)]
+
+
+def flip_slivers(tris, points):
+    """Убирает вырожденные треугольники: у такого все три точки почти на одной прямой, он ложится
+    ребром к свету, и на гладкой коже видна складка. Поворачиваем его длинное ребро к соседу."""
+    tris = np.asarray(tris).copy()
+    normal = lambda t: np.cross(points[t[..., 1]] - points[t[..., 0]], points[t[..., 2]] - points[t[..., 0]])
+    for _ in range(4):
+        own, turned = {}, 0
+        for i, t in enumerate(tris):
+            for a, b in ((0, 1), (1, 2), (2, 0)):
+                own[t[a], t[b]] = i
+        sides = np.stack([np.linalg.norm(points[tris[:, a]] - points[tris[:, b]], axis=1) for a, b in ((0, 1), (1, 2), (2, 0))], 1)
+        thin = np.linalg.norm(normal(tris), axis=1) / sides.max(1) ** 2 < 0.16          # высота меньше шестой части основания
+        busy = set()
+        for i in np.flatnonzero(thin):
+            k = int(sides[i].argmax())
+            a, b, c = tris[i][k], tris[i][(k + 1) % 3], tris[i][(k + 2) % 3]
+            j = own.get((b, a))
+            if j is None or i in busy or j in busy:
+                continue
+            d = next(v for v in tris[j] if v not in (a, b))
+            old, new = normal(tris[j]), [np.array([a, d, c]), np.array([d, b, c])]
+            fits = [n @ old > 0.5 * np.linalg.norm(n) * np.linalg.norm(old) for n in map(normal, new)]
+            if all(fits) and (c, d) not in own and (d, c) not in own:
+                tris[i], tris[j] = new
+                busy |= {i, j}
+                turned += 1
+        if not turned:
+            break
+    return tris
 
 
 # Середина ремня и половина его ширины, как в engine/src/waist.rs: чуть ниже пупка, на верху таза.
@@ -367,6 +524,7 @@ def build_mesh(neutral, shapes):
     used, local = np.unique(np.vstack(parts), return_inverse=True)
     mesh.skin_place = {int(v): mesh.count + k for k, v in enumerate(used)}
     skin = ((grid @ same.tocsr())[used], local.reshape(-1, 3))
+    skin = (skin[0], flip_slivers(skin[1], skin[0] @ N))
     mesh.add("skin", *skin, **{k: (grid @ v)[used] for k, v in masks.items()})
 
     for side in "lr":
@@ -557,20 +715,26 @@ def underwear(mesh, N, bodies, figure):
     side, back = np.abs(N[:, 0]), N[:, 2] < 0.35
     neckline = np.where(back, np.interp(side, [0.0, 0.6, 0.92, 1.0], [5.02, 5.12, 5.7, 7]), np.interp(side, [0.0, 0.5, 0.90, 1.0], [4.62, 4.76, 5.7, 7]))
     armhole = np.interp(y, [2.5, 3.6, 4.5, 5.0, 5.4], [2.05, 1.72, 1.44, 1.34, 1.32])
+    # Детский комбинезон: из одного куска, без рукавов и застёжек, до колен. Ворот выше, чем у рубахи.
+    high = np.where(back, np.interp(side, [0.0, 0.6, 0.92, 1.0], [5.25, 5.30, 5.7, 7]), np.interp(side, [0.0, 0.5, 0.90, 1.0], [5.02, 5.10, 5.7, 7]))
     linen = {"shorts": np.minimum.reduce([BELT_EDGES[1] - y, y + 2.02, 2.5 - side]),
-             "top": np.minimum.reduce([y - 2.86, neckline - y, armhole - side])}
+             "top": np.minimum.reduce([y - 2.86, neckline - y, armhole - side]),
+             "suit": np.minimum.reduce([y + 2.95, high - y, np.where(y > 1.3, armhole + 0.06 - side, 2.7 - side)])}
     snug = drape(suit, skin, np.full(len(N), 0.5), 4, bodies)
+    loose = drape(suit, skin, np.full(len(N), 0.85), 16, bodies)       # свободная ткань тело не обрисовывает
     grid, tris = belly_rows(N, sparse.identity(len(N), format="csr"), suit, [(-0.1, 3.75)])
     for name, inside in linen.items():
         # Бельё не упрощаем: от этого край становится рваным, а рисуют его редко.
-        rows, faces, rim = cut((grid @ snug).tocsr(), tris, grid @ inside)
+        rows, faces, rim = cut((grid @ (loose if name == "suit" else snug)).tocsr(), tris, grid @ inside)
         spots = rows @ N
         to_rim = cKDTree(spots[rim]).query(spots)[0]
-        if name == "top":                                              # бретели и края лежат прямо на коже
-            tight = np.maximum(np.clip((spots[:, 1] - 4.4) / 0.4, 0, 1), np.clip(1.5 - to_rim / 0.25, 0, 1))
+        if name != "shorts":                                           # бретели и края лежат прямо на коже
+            tight = np.clip((spots[:, 1] - 4.6) / 0.4, 0, 1) if name == "suit" else np.maximum(np.clip((spots[:, 1] - 4.4) / 0.4, 0, 1), np.clip(1.5 - to_rim / 0.25, 0, 1))
             ids = np.flatnonzero(tight > 0)
             rows = replaced(rows, ids, onto(spots[ids], *figure, N), tight[ids])
-        mesh.add(name, rows, faces, offset=0.042, edge=to_rim)
+        # Комбинезон висит прямым мешком: на талии ткань дальше всего от тела, поэтому фигуру он не обрисовывает.
+        away = np.interp(spots[:, 1], [-2.95, -0.8, 0.9, 1.7, 2.7, 3.3, 3.9, 4.6], [0.15, 0.13, 0.12, 0.26, 0.28, 0.15, 0.08, 0.05]) if name == "suit" else 0.042
+        mesh.add(name, rows, faces, offset=away, edge=to_rim)
 
 
 def trousers(N, faces, points):
@@ -859,11 +1023,20 @@ def hairstyles(mesh, neutral, rest, bones):
         heads[covered].used, heads[covered].near = used, cKDTree(rest[used])
     roots = np.vstack([rest[np.unique(skin)], rest[skin].mean(1)])
     root_normals = np.vstack([normals[np.unique(skin)], hair.unit(normals[skin].sum(1))])
+    if "HAIR_BASE" in os.environ:                       # голова для быстрых проб причёсок без всей модели
+        Path(os.environ["HAIR_BASE"]).write_bytes(pickle.dumps((heads, roots, root_normals)))
     order = [b[0] for b in bones]
-    jobs = [("hair", key) for key in hair.styles()] + [("beard", key) for key in hair.beards()]
+    jobs = [(kind, key) for kind, set_ in hair.SETS.items() for key in set_()]
     made = cached("hair", [Path(hair.__file__).read_bytes(), rest[faces].tobytes(), ear.tobytes()],
                   lambda: sculpt(jobs, partial(hair.build_named, heads=heads, points=roots, normals=root_normals)))
-    # Причёска это линии прядей и, если есть, облака. Линии: место, нормаль, ширина и тень в каждом ряду.
+    cuts, columns = packed_hair(jobs, made)
+    b, out, i, w, look, f = eyelashes(neutral, rest, np.unique(skin))
+    lash = {"lash_rest": b, "lash_out": out, "lash_near": i, "lash_pull": w * 255, "lash_uv": look[:, :2] * 255, "lash_triangles": f}
+    return cuts, columns | lash, [order.index("head"), order.index("spine_03")]
+
+
+def packed_hair(jobs, made):
+    """Причёска это линии прядей и, если есть, облака. Линии: место, нормаль, ширина и тень в каждом ряду."""
     cuts, columns, lines, corners, dots = [], defaultdict(list), 0, 0, 0
     for (kind, key), h in zip(jobs, made):
         first, cloud = lines, [dots, corners]
@@ -879,10 +1052,23 @@ def hairstyles(mesh, neutral, rest, bones):
             columns["cloud_triangles"].append(np.asarray(tris) + dots - cloud[0])
             dots += len(points_)
             corners += len(tris) * 3
-        cuts.append([kind, key, first, lines - first, cloud[0], dots - cloud[0], cloud[1], corners - cloud[1], h["firm"]])
-    b, out, i, w, look, f = eyelashes(neutral, rest, np.unique(skin))
-    lash = {"lash_rest": b, "lash_out": out, "lash_near": i, "lash_pull": w * 255, "lash_uv": look[:, :2] * 255, "lash_triangles": f}
-    return cuts, {k: np.vstack(v) for k, v in columns.items()} | lash, [order.index("head"), order.index("spine_03")]
+        # Одинаковые карты корней храним один раз: у большинства причёсок волосы растут везде.
+        maps = columns["root_maps"]
+        same = next((i for i, m in enumerate(maps) if np.array_equal(m, h["roots"])), len(maps))
+        if same == len(maps):
+            maps.append(h["roots"])
+        cuts.append([kind, key, first, lines - first, cloud[0], dots - cloud[0], cloud[1], corners - cloud[1], h["firm"], same, h["shaved"]])
+    return cuts, {k: np.vstack(v) for k, v in columns.items()}
+
+
+# Массивы волос: имя, множитель, вид числа. Места сдвинуты, чтобы не было минусов.
+HAIR_ARRAYS = (("strands", 1, "|u1"), ("strand_rest", 2000, "<u2"), ("strand_up", 1, "|i1"), ("strand_look", 1, "|u1"),
+               ("cloud_rest", 2000, "<u2"), ("cloud_look", 1, "|u1"), ("cloud_triangles", 1, "<u2"), ("root_maps", 1, "|u1"))
+LASH_ARRAYS = (("lash_rest", 2000, "<u2"), ("lash_out", 5000, "<i2"), ("lash_near", 1, "<u2"), ("lash_pull", 1, "|u1"), ("lash_uv", 1, "|u1"), ("lash_triangles", 1, "<u2"))
+
+
+def rounded(name, value, scale):
+    return np.rint((value + ([4, 0, 4] if name.endswith("_rest") else 0)) * scale)
 
 
 # --- Запись ----------------------------------------------------------------------------
@@ -963,7 +1149,7 @@ def main():
     for key, scale in (("offset", 1000), ("edge", 100)):
         out.array(key, np.clip(np.concatenate(mesh.attr[key]) * scale, 0, 65535), "<u2")
     # Закрытую кожу движок отодвигает в глубину: если она вылезет сквозь ткань, её не будет видно.
-    cover = [covered(mesh, rest, names, 0.30) for names in (("shirt", "skirt", "trousers"), ("shorts",), ("top",))]
+    cover = [covered(mesh, rest, names, 0.30) for names in (("shirt", "skirt", "trousers"), ("shorts",), ("top",), ("suit",))]
     under = np.unique(np.vstack(parts["trousers"]))                    # верх брюк спрятан под подолом так же
     cover[0][under] = 0.85 * np.clip((rest[under, 1] + 1.36) / 0.3, 0, 1)
     out.array("cover", np.stack(cover, 1) * 255, "|u1")
@@ -997,11 +1183,8 @@ def main():
     out.array("slider_index", np.concatenate(index), "<u2")
     out.array("slider_delta", np.concatenate(delta).T, "<i2")
     out.head["hair"], columns, out.head["hair_bones"] = hairstyles(mesh, neutral, rest, bones)
-    for name, scale, dtype in (("strands", 1, "|u1"), ("strand_rest", 2000, "<u2"), ("strand_up", 1, "|i1"), ("strand_look", 1, "|u1"),
-                               ("cloud_rest", 2000, "<u2"), ("cloud_look", 1, "|u1"), ("cloud_triangles", 1, "<u2"),
-                               ("lash_rest", 2000, "<u2"), ("lash_out", 5000, "<i2"), ("lash_near", 1, "<u2"), ("lash_pull", 1, "|u1"), ("lash_uv", 1, "|u1"), ("lash_triangles", 1, "<u2")):
-        value = columns[name] + ([4, 0, 4] if name.endswith("_rest") else 0)      # сдвиг, чтобы не было минусов
-        out.array(name, np.rint(value * scale), dtype)
+    for name, scale, dtype in HAIR_ARRAYS + LASH_ARRAYS:
+        out.array(name, rounded(name, columns[name], scale), dtype)
     out.array("wrinkles", wrinkles.layers().transpose(2, 0, 1), "|u1")
     out.head["wrinkle_map"] = [wrinkles.SPAN, wrinkles.LOW, wrinkles.HIGH]
     raw, packed = out.save(OUT)

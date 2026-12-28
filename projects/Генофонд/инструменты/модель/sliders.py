@@ -23,8 +23,9 @@ SLIDERS = {
                  [("nose/nose-point-up", 0.78), ("nose/nose-base-up", 0.60)]),
     "eye_size": ([("eyes/@-eye-scale-decr", 1.35)], [("eyes/@-eye-scale-incr", 1.45)]),
     "eye_spacing": ([("eyes/@-eye-trans-in", 1.7)], [("eyes/@-eye-trans-out", 1.1)]),
-    "eye_tilt": ([("eyes/@-eye-corner1-up", 1.2), ("eyes/@-eye-corner2-down", 1.2)],
-                 [("eyes/@-eye-corner1-down", 1.2), ("eyes/@-eye-corner2-up", 1.2)]),
+    # В MakeHuman corner1 это внешний уголок, а corner2 внутренний.
+    "eye_tilt": ([("eyes/@-eye-corner1-down", 1.2), ("eyes/@-eye-corner2-up", 1.2)],
+                 [("eyes/@-eye-corner1-up", 1.2), ("eyes/@-eye-corner2-down", 1.2)]),
     "eyelid": ([("eyes/@-eye-height2-incr", 0.7), ("eyes/@-eye-eyefold-concave", 1.0)],
                [("eyes/@-eye-eyefold-down", 1.0), ("eyes/@-eye-eyefold-convex", 1.0),
                 ("eyes/@-eye-height2-decr", 0.5)]),
@@ -53,13 +54,13 @@ SLIDERS = {
     "chin_cleft": ([], [("chin/chin-cleft-incr", 2.2)]),
     "jaw_drop": ([("chin/chin-jaw-drop-decr", 0.8)], [("chin/chin-jaw-drop-incr", 0.8)]),
     "prognathism": ([("chin/chin-prognathism-decr", 0.8)], [("chin/chin-prognathism-incr", 0.8)]),
-    "eye_depth": ([("eyes/@-eye-push1-in", 1.0)], [("eyes/@-eye-push1-out", 1.0)]),
+    "eye_depth": ([], []),                              # см. BUMPS: в MakeHuman такой формы нет
     "eye_height": ([("eyes/@-eye-trans-down", 0.8)], [("eyes/@-eye-trans-up", 0.8)]),
     "eye_open": ([("eyes/@-eye-height2-decr", 1.0)], [("eyes/@-eye-height2-incr", 1.0)]),
     "epicanthus": ([("eyes/@-eye-epicanthus-in", 1.0)], [("eyes/@-eye-epicanthus-out", 1.3)]),
     "eye_bags": ([], [("eyes/@-eye-bag-incr", 1.2), ("eyes/@-eye-bag-out", 0.6)]),
     "brow_ridge": ([("eyebrows/eyebrows-trans-backward", 0.9)], [("eyebrows/eyebrows-trans-forward", 0.9)]),
-    "brow_angle": ([("eyebrows/eyebrows-angle-down", 1.0)], [("eyebrows/eyebrows-angle-up", 1.0)]),
+    "brow_angle": ([("eyebrows/eyebrows-angle-up", 0.6)], [("eyebrows/eyebrows-angle-down", 0.45)]),
     "nose_depth": ([("nose/nose-scale-depth-decr", 0.8)], [("nose/nose-scale-depth-incr", 0.8)]),
     "nose_height": ([("nose/nose-trans-down", 0.8)], [("nose/nose-trans-up", 0.8)]),
     "nose_volume": ([("nose/nose-volume-decr", 0.8)], [("nose/nose-volume-incr", 1.0)]),
@@ -86,12 +87,12 @@ SLIDERS = {
     "hand_size": ([("hands/@-hand-scale-decr", 0.8)], [("hands/@-hand-scale-incr", 0.8)]),
 
     # Положение, наклон и выпирание отдельных частей.
-    "eye_bulge": ([("eyes/@-eye-push2-in", 1.0)], [("eyes/@-eye-push2-out", 1.2)]),
-    "eye_inner_corner": ([("eyes/@-eye-corner1-down", 0.9)], [("eyes/@-eye-corner1-up", 0.9)]),
-    "eye_outer_corner": ([("eyes/@-eye-corner2-down", 0.9)], [("eyes/@-eye-corner2-up", 0.9)]),
+    "eye_bulge": ([], []),
+    "eye_inner_corner": ([("eyes/@-eye-corner2-down", 0.9)], [("eyes/@-eye-corner2-up", 0.9)]),
+    "eye_outer_corner": ([("eyes/@-eye-corner1-down", 0.9)], [("eyes/@-eye-corner1-up", 0.9)]),
     "eye_inner_open": ([("eyes/@-eye-height1-decr", 1.0)], [("eyes/@-eye-height1-incr", 1.0)]),
     "eye_outer_open": ([("eyes/@-eye-height3-decr", 1.0)], [("eyes/@-eye-height3-incr", 1.0)]),
-    "lid_angle": ([("eyes/@-eye-eyefold-angle-down", 1.2)], [("eyes/@-eye-eyefold-angle-up", 1.2)]),
+    "lid_angle": ([("eyes/@-eye-eyefold-angle-up", 1.2)], [("eyes/@-eye-eyefold-angle-down", 1.2)]),
     "nose_forward": ([("nose/nose-trans-backward", 0.9)], [("nose/nose-trans-forward", 0.7)]),
     "nostril_angle": ([("nose/nose-nostrils-angle-down", 0.8)], [("nose/nose-nostrils-angle-up", 0.7)]),
     "septum": ([("nose/nose-septumangle-decr", 1.0)], [("nose/nose-septumangle-incr", 0.75)]),
@@ -139,7 +140,7 @@ SLIDERS = {
     ]),
     # Усталость: мешки, нависшие веки, опущенные уголки, складки от носа ко рту.
     "age_droop": ([], [
-        ("eyes/@-eye-bag-incr", 1.4), ("eyes/@-eye-bag-out", 0.8), ("eyes/@-eye-eyefold-down", 1.3), ("eyes/@-eye-corner2-down", 0.75),
+        ("eyes/@-eye-bag-incr", 1.4), ("eyes/@-eye-bag-out", 0.8), ("eyes/@-eye-eyefold-down", 1.3), ("eyes/@-eye-corner1-down", 0.75),
         ("eyebrows/eyebrows-trans-down", 0.5), ("mouth/mouth-laugh-lines-in", 0.85),
     ]),
 
@@ -201,6 +202,12 @@ BUMPS = {
     # Углы нижней челюсти.
     "jaw_width": ([((0.60, 6.60, 0.58), (0.24, 0.24, 0.42), (-0.062, 0.008, 0.000))],
                   [((0.60, 6.58, 0.55), (0.24, 0.22, 0.40), (0.058, -0.006, 0.000))]),
+    # Глаз вместе с веками глубже или ближе. Бровь и нос стоят на месте.
+    "eye_depth": ([((0.29, 7.39, 1.20), (0.23, 0.15, 0.90), (0.000, 0.000, -0.040))],
+                  [((0.29, 7.39, 1.20), (0.23, 0.15, 0.90), (0.000, 0.000, 0.034))]),
+    # Сами веки площе или круглее, уголки на месте.
+    "eye_bulge": ([((0.29, 7.39, 1.28), (0.125, 0.09, 0.90), (0.000, 0.000, -0.020))],
+                  [((0.29, 7.39, 1.28), (0.125, 0.09, 0.90), (0.000, 0.000, 0.028))]),
     # «Пивной» живот твёрдый: круглая выпуклость с верхом под рёбрами, без складки внизу.
     "belly": ([], [((0.00, 2.00, 1.20), (1.30, 1.45, 1.50), (0.000, 0.080, 1.000)),
                    ((0.00, 0.25, 1.10), (1.15, 0.80, 1.20), (0.000, -0.260, 0.480)),

@@ -9,6 +9,7 @@ use crate::hair::{Cut, Hair, HairPoint, Salon};
 use crate::lips::Lips;
 use crate::marks::Marks;
 use crate::relief::Relief;
+use crate::roots::Roots;
 use crate::ruler::Ruler;
 use crate::seam::Seams;
 use crate::tissue::Skin;
@@ -31,8 +32,9 @@ struct Head {
     /// Доля жира в каждом месте у обычных полных: по полу.
     fat: HashMap<String, [f32; 7]>,
     body: Vec<(f32, Vec<f32>)>,
-    /// Причёска или борода: первая прядь и сколько их, потом то же для точек и углов облака; сколько прядей обязательны.
-    hair: Vec<(String, String, usize, usize, usize, usize, usize, usize, usize)>,
+    /// Причёска, борода или усы: первая прядь и сколько их, потом то же для точек и углов облака;
+    /// сколько прядей обязательны; карта корней и закраска кожи.
+    hair: Vec<(String, String, usize, usize, usize, usize, usize, usize, usize, usize, f32)>,
     hair_bones: [u8; 2],
     wrinkle_map: [f32; 3],
     /// Кромки век и губ: левый глаз, правый, рот; у каждого верхняя и нижняя.
@@ -72,7 +74,7 @@ pub struct Model {
     /// Губы (1 линия рта, 0.5 край красной каймы), веки, уши и сколько света доходит до точки.
     pub masks: Vec<[u8; 4]>,
     /// Насколько кожа закрыта одеждой и бельём: 0 открыта, 255 далеко от края ткани.
-    pub cover: Vec<[u8; 3]>,
+    pub cover: Vec<[u8; 4]>,
     /// Сколько точка принадлежит каждому месту, где лежит жир, см. `genofond_core::fat`.
     pub fat_places: Vec<[u8; 7]>,
     pub fat_volume: HashMap<String, [f32; 7]>,
@@ -172,11 +174,14 @@ fn read_hair(r: &Reader, skin: Vec<u16>) -> (Salon, Hair) {
     let pairs = |name: &str| -> Vec<[u8; 2]> { r.bytes(name).chunks_exact(2).map(|c| [c[0], c[1]]).collect() };
     let mut row = 0;
     let strands = r.quads("strands").into_iter().map(|s| { row += s[0] as usize; (s, row - s[0] as usize) }).collect();
-    let cut = |c: &(String, String, usize, usize, usize, usize, usize, usize, usize)| Cut { strands: c.2..c.2 + c.3, cloud: c.4..c.4 + c.5, corners: c.6..c.6 + c.7, firm: c.8 };
-    let of = |kind: &str| r.head.hair.iter().filter(|c| c.0 == kind).map(|c| (c.1.clone(), cut(c))).collect();
+    let of = |kind: &str| r.head.hair.iter().filter(|c| c.0 == kind).map(|(_, name, first, strands, dot, dots, corner, corners, firm, map, shade)| {
+        (name.clone(), Cut { strands: *first..first + strands, cloud: *dot..dot + dots, corners: *corner..corner + corners, firm: *firm, map: *map, shade: *shade })
+    }).collect();
     let salon = Salon {
         hair: of("hair"),
         beards: of("beard"),
+        moustaches: of("moustache"),
+        roots: Roots::new(&r.bytes("root_maps")),
         strands,
         rest: places(&r.u16s("strand_rest")),
         up: r.bytes("strand_up").chunks_exact(3).map(|c| Vec3::from([0, 1, 2].map(|k| c[k] as i8 as f32 / 127.0))).collect(),
@@ -201,8 +206,13 @@ fn read_hair(r: &Reader, skin: Vec<u16>) -> (Salon, Hair) {
 
 impl Model {
     pub fn load() -> Model {
+        Model::read(DATA)
+    }
+
+    /// Модель из файла, который собрал `инструменты/модель/build.py`.
+    pub fn read(data: &[u8]) -> Model {
         let mut raw = Vec::new();
-        brotli_decompressor::BrotliDecompress(&mut &DATA[..], &mut raw).expect("данные модели повреждены");
+        brotli_decompressor::BrotliDecompress(&mut &data[..], &mut raw).expect("данные модели повреждены");
         assert_eq!(&raw[..4], b"GNFD", "это не файл модели");
         let size = u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
         let head: Head = serde_json::from_slice(&raw[12..12 + size]).expect("заголовок модели");
@@ -249,7 +259,7 @@ impl Model {
         let head_bone = r.head.bones.iter().position(|b| b.0 == "head").expect("в скелете нет головы");
         let fat_places: Vec<[u8; 7]> = r.bytes("fat_places").chunks_exact(7).map(|c| c.try_into().unwrap()).collect();
         let corners = |name: &str| { let (_, start, count) = r.head.parts.iter().find(|p| p.0 == name).unwrap_or_else(|| panic!("в модели нет части {name}")); &triangles[*start..start + count] };
-        let layers = [(Layer::Skin, skin), (Layer::Tunic, corners("shirt")), (Layer::Skirt, corners("skirt")), (Layer::Linen, corners("shorts")), (Layer::Linen, corners("top")), (Layer::Trousers, corners("trousers"))];
+        let layers = [(Layer::Skin, skin), (Layer::Tunic, corners("shirt")), (Layer::Skirt, corners("skirt")), (Layer::Linen, corners("shorts")), (Layer::Linen, corners("top")), (Layer::Linen, corners("suit")), (Layer::Trousers, corners("trousers"))];
         // Волосы держатся за кожу и ворот, но не за уши: ухо у каждого своё, и причёска прыгала бы за ним.
         let mut firm: Vec<u16> = skin.iter().chain(corners("shirt")).copied().filter(|&i| rest[i as usize].y > 3.8 && masks[i as usize][2] < 76 && masks[i as usize][3] > 100).collect();
         firm.sort_unstable();
@@ -281,7 +291,7 @@ impl Model {
             masks,
             fat_places,
             fat_volume: r.head.fat.clone(),
-            cover: r.bytes("cover").chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
+            cover: r.bytes("cover").chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect(),
             triangles,
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
             shapes,
@@ -337,7 +347,8 @@ fn nearest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use genofond_core::person::{BEARDS, HAIRSTYLES};
+    use crate::roots::Baldness;
+    use genofond_core::barber::{BEARDS, HAIRSTYLES, MOUSTACHES};
 
     #[test]
     fn mesh_has_no_torn_triangles() {
@@ -356,17 +367,16 @@ mod tests {
     #[test]
     fn hairstyles_match_the_catalogue() {
         let m = Model::load();
-        // «Без волос», «без бороды» и щетина формы не имеют.
-        for (id, _) in &HAIRSTYLES[1..] {
-            assert!(m.salon.hair.contains_key(*id), "{id}");
+        for (list, set) in [(HAIRSTYLES.iter().map(|s| s.id).collect::<Vec<_>>(), &m.salon.hair), (BEARDS[1..].iter().map(|b| b.id).collect(), &m.salon.beards), (MOUSTACHES[1..].iter().map(|b| b.id).collect(), &m.salon.moustaches)] {
+            assert!(list.iter().all(|id| set.contains_key(*id)), "нет в данных: {:?}", list.iter().filter(|id| !set.contains_key(**id)).collect::<Vec<_>>());
+            assert_eq!(set.len(), list.len(), "в данных есть лишнее");
         }
-        for (id, _) in &BEARDS[2..] {
-            assert!(m.salon.beards.contains_key(*id), "{id}");
-        }
-        assert_eq!((m.salon.hair.len(), m.salon.beards.len()), (HAIRSTYLES.len() - 1, BEARDS.len() - 2));
-        for (name, cut) in m.salon.hair.iter().chain(&m.salon.beards) {
-            let h = m.salon.weave(cut, &m.rest, 0.0);
-            let curly = m.salon.weave(cut, &m.rest, 1.0);
+        for (name, cut) in m.salon.hair.iter().chain(&m.salon.beards).chain(&m.salon.moustaches) {
+            if cut.is_bare() {                          // бритая голова и щетина формы не имеют
+                continue;
+            }
+            let h = m.salon.weave(cut, &m.rest, 0.0, Baldness::default());
+            let curly = m.salon.weave(cut, &m.rest, 1.0, Baldness::default());
             assert!(curly.points.len() < 40000 && curly.points.iter().all(|p| p.rest.is_finite()), "{name}: с кудрями {} точек", curly.points.len());
             assert!(h.points.len() > 40 && h.points.len() < u16::MAX as usize, "{name}: {} точек", h.points.len());
             assert!(h.triangles.iter().all(|i| (*i as usize) < h.points.len()), "{name}");

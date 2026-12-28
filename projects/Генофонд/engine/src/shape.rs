@@ -26,6 +26,8 @@ pub struct Shape {
     pub weight_kg: f32,
     /// Во сколько раз голова крупнее нейтральной: для причёсок и ползунков лица.
     pub head_scale: f32,
+    /// Высота головы от подбородка до макушки.
+    pub head_tall: f32,
     /// Какая доля хода осталась у каждого ползунка: меньше 1, если вместе с другими он упёрся в предел анатомии.
     pub kept: [f32; COUNT],
     /// На какой высоте над полом босые ступни: толщина подошвы сапог.
@@ -52,6 +54,12 @@ fn mix(p: &Person) -> [(usize, usize, f32); 8] {
     let male = if p.sex == Sex::Male { 1.0 + look * 0.4 } else { -0.1 - look.min(0.0) * -0.15 + look.max(0.0) * 0.45 };
     let next = AGES.iter().position(|a| a.1 >= p.age).unwrap_or(3).max(1);
     let t = ((p.age - AGES[next - 1].1) / (AGES[next].1 - AGES[next - 1].1)).clamp(0.0, 1.0);
+    // Растут неровно: быстрее всего в первые годы, а к концу взросления всё медленнее. Девочки раньше.
+    let t = match next {
+        1 => t.powf(0.72),
+        2 => 1.0 - (1.0 - t).powf(if p.sex == Sex::Female { 3.0 } else { 2.0 }),
+        _ => t,
+    };
     let mut out = [(0, 0, 0.0); 8];
     for sex in 0..2 {
         for age in 0..4 {
@@ -131,6 +139,7 @@ impl Shape {
         model.lips.sculpt(p, &mut points);
         if p.age > 30.0 {
             grow_old(model, p, &mut points);
+            bony_hands(model, p, &mut points);
         }
         model.seams.close_lips(&mut points);
         model.seams.part_lids(&mut points);
@@ -170,6 +179,10 @@ impl Shape {
         points.iter_mut().for_each(|p| p.y -= sole);
         let barefoot = skin.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
 
+        // Голова от подбородка до макушки: по ней встаёт камера, у малышей голова меньше.
+        let head_points = skin.iter().map(|i| *i as usize).filter(|&i| model.rest[i].y > 6.35 && is_head[i] > 0.9).map(|i| points[i].y);
+        let head_tall = head_points.clone().fold(f32::MIN, f32::max) - head_points.fold(f32::MAX, f32::min);
+
         let strap = waist.belted.then(|| model.torso.strap(&points, scale * waist::size(p.age)));
 
         let mut closing = model.seams.close_eyes(&points, ["eye_l", "eye_r"].map(|eye| ball(model, eye, &points)));
@@ -177,7 +190,7 @@ impl Shape {
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, kept, barefoot,
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
@@ -278,6 +291,29 @@ fn grow_old(model: &Model, p: &Person, points: &mut [Vec3]) {
         points[i] -= normals[i] * depth.min(0.16) * aging.shrink * 0.75 * tissue::dries(model.rest[i]);
     }
     model.skin.settle(&young, &normals, &thinned(model, p, &normals), points);
+}
+
+/// Худое старение кистей: пальцы между суставами теряют мякоть, а сами суставы остаются, и рука
+/// выглядит костлявой. Точки сходятся к кости, а не сдвигаются внутрь: так соседние не расходятся.
+fn bony_hands(model: &Model, p: &Person, points: &mut [Vec3]) {
+    // У истощённых мякоти уже почти нет, им убавляем меньше.
+    let loss = 0.34 * Aging::of(p).shrink.min(1.2) * (0.3 + 0.7 * (p.weight / 30.0).min(1.0));
+    if loss < 1e-3 {
+        return;
+    }
+    let bones: Vec<Option<(Vec3, Vec3)>> = (0..model.bones.len())
+        .map(|b| pose::is_finger(&model.bones[b].name).then(|| (points[model.joints + 2 * b], points[model.joints + 2 * b + 1]))).collect();
+    for i in 0..model.joints {
+        // Палец ведут одна-две кости: берём сдвиг по каждой с её весом, тогда на суставе нет уступа.
+        let mut shift = Vec3::ZERO;
+        for (bone, weight) in model.bone[i].iter().zip(model.weight[i]) {
+            let Some((a, b)) = bones[*bone as usize] else { continue };
+            let t = ((points[i] - a).dot(b - a) / (b - a).length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let flesh = 4.0 * t * (1.0 - t);
+            shift += (a + (b - a) * t - points[i]) * (loss * flesh * weight as f32 / 255.0);
+        }
+        points[i] += shift;
+    }
 }
 
 /// Раскладывает жир по местам: где-то его больше обычного, где-то меньше, всего столько же.
@@ -566,7 +602,7 @@ mod tests {
         use genofond_core::Slider::*;
         // Губы лепит `lips`, остальные ползунки рисует шейдер или причёска: готовых сдвигов точек у них нет.
         let painted = [LipFullness, LipShape, LipsOut, MouthTall, MouthCorners, UpperLip, LowerLip, UpperLipMiddle, BowWidth, LipEnds, LipLine, LipSplit, FatGain, MuscleGain, ObesityRisk, Lashes, LashSet, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
-            Blush, Freckles, Moles, MolePlace, FreckleKind, MoleKind, Vitiligo, VitiligoKind, VitiligoPlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Height, SexLook, AsymSag, AgeWrinkle];
+            Blush, Freckles, Moles, MolePlace, FreckleKind, MoleKind, Vitiligo, VitiligoKind, VitiligoPlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Balding, BaldingKind, BodyHair, BodyHairKind, Stoop, Height, SexLook, AsymSag, AgeWrinkle];
         let model = Model::load();
         for s in Slider::ALL {
             let [low, high] = &model.sliders[s as usize];

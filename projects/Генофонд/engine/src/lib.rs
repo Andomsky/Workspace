@@ -10,6 +10,7 @@ pub mod model;
 pub mod pose;
 mod relief;
 pub mod render;
+pub mod roots;
 mod ruler;
 mod sack;
 mod seam;

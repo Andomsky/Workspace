@@ -119,7 +119,7 @@ sliders! {
     FaceOval "face_oval" Face Detail false 50 "Контур лица" "квадратный" "овальный";
     FaceTriangle "face_triangle" Face Detail false 50 "Сужение лица" "к верху" "к низу";
     ForeheadSlope "forehead_slope" Face Detail false 50 "Наклон лба" "назад" "вперёд";
-    ForeheadBulge "forehead_bulge" Face Detail false 50 "Выпуклость лба" "плоский" "выпуклый";
+    ForeheadBulge "forehead_bulge" Face Detail false 50 "Темя" "плоское" "высокое";
     Temples "temples" Face Detail false 50 "Виски" "впалые" "полные";
     CheekVolume "cheek_volume" Face Detail false 50 "Объём щёк" "впалые" "полные";
     CheekInner "cheek_inner" Face Detail false 50 "Щёки у носа" "впалые" "полные";
@@ -174,7 +174,7 @@ sliders! {
     Nostrils "nostrils" Nose Detail false 50 "Размер ноздрей" "узкие" "широкие";
     NostrilFlare "nostril_flare" Nose Detail false 50 "Крылья носа" "прижаты" "раздуты";
     NostrilAngle "nostril_angle" Nose Detail false 50 "Наклон ноздрей" "вниз" "вверх";
-    Septum "septum" Nose Detail false 50 "Наклон перегородки" "вверх" "вниз";
+    Septum "septum" Nose Detail false 50 "Наклон перегородки" "вниз" "вверх";
     NosePinch "nose_pinch" Nose Detail false 50 "Сжатость носа" "нет" "сжат";
 
     // Рот
@@ -193,7 +193,7 @@ sliders! {
     UpperLip "upper_lip" Mouth Detail false 50 "Верхняя губа" "тонкая" "полная";
     LowerLip "lower_lip" Mouth Detail false 50 "Нижняя губа" "тонкая" "полная";
     UpperLipMiddle "upper_lip_middle" Mouth Detail false 50 "Середина верхней губы" "опущена" "приподнята";
-    Philtrum "philtrum" Mouth Detail false 50 "Желобок над губой" "глубокий" "плоский";
+    Philtrum "philtrum" Mouth Detail false 50 "Желобок над губой" "плоский" "глубокий";
     Dimples "dimples" Mouth Detail false 50 "Ямочки у рта" "нет" "глубокие";
     LaughLines "laugh_lines" Mouth Detail false 50 "Носогубная складка" "нет" "глубокая";
     LipColor "lip_color" Mouth Color true 45 "Цвет губ" "бледные" "яркие";
@@ -231,6 +231,10 @@ sliders! {
     HairVolume "hair_volume" Hair Detail true 50 "Густота волос" "жидкие" "густые";
     BeardDensity "beard_density" Hair Detail false 60 "Густота бороды" "редкая" "густая";
     Graying "graying" Hair Detail false 50 "Седина" "поздняя" "ранняя";
+    Balding "balding" Hair Detail false 0 "Склонность к облысению" "нет" "сильная";
+    BaldingKind "balding_kind" Hair Detail false 40 "Откуда лысеет" "ото лба" "с макушки";
+    BodyHair "body_hair" Hair Detail false 40 "Волосы на теле" "нет" "густые";
+    BodyHairKind "body_hair_kind" Hair Detail false 25 "Рисунок волос на теле" "" "";
 
     // Тело
     Height "height" Body Main true 50 "Рост" "низкий" "высокий";
@@ -243,6 +247,7 @@ sliders! {
     NeckForward "neck_forward" Body Detail false 50 "Наклон шеи" "назад" "вперёд";
     HeadForward "head_forward" Body Detail false 50 "Посадка головы" "назад" "вперёд";
     Nape "nape" Body Detail false 50 "Загривок" "плоский" "выпирает";
+    Stoop "stoop" Body Detail false 50 "Сутулость в старости" "прямая спина" "горб";
     TorsoLength "torso_length" Body Detail false 50 "Длина туловища" "короткое" "длинное";
     ChestDepth "chest_depth" Body Detail false 50 "Глубина груди" "плоская" "бочкой";
     TorsoVshape "torso_vshape" Body Detail false 50 "Форма туловища" "прямая" "клином";

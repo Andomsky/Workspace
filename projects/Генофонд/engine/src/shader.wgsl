@@ -14,13 +14,15 @@ struct Scene {
     boots: vec4f,      // w: насколько велик живот
     trim: vec4f,       // w: в короткой рубахе
     brow: vec4f,       // половина толщины, изгиб, наклон, длина
-    brow_more: vec4f,  // промежуток, закраска кожи под волосами, место пробора (9: нет), зона причёски
-    marks: vec4f,      // веснушки, зона бороды (с 10 плотная), место отметин, щетина
+    brow_more: vec4f,  // промежуток, закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски
+    marks: vec4f,      // веснушки, закраска под бородой, место отметин, закраска под усами
     age: vec4f,        // крупные морщины, мелкие морщины, сколько родинок, пигментные пятна
     gaze: vec4f,       // взгляд в координатах головы; w: вид ресниц
-    sky_top: vec4f,
+    sky_top: vec4f,    // w: во сколько раз радужка крупнее для своего глаза, у детей больше 1
     sky_bottom: vec4f, // w: насколько густы брови, у малышей меньше
-    freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело, доля седины
+    flesh: vec4f,      // костлявость старых рук, соски у взрослых мужчин, детский комбинезон, есть ли волосы на теле
+    pelt: array<vec4f, 2>, // волосы на теле: грудь, дорожка, живот, спина; руки, ноги, свой рисунок
+    freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело, доля седины, щетина на лице
     // Витилиго (engine/src/marks.rs): предел, сторона, размах неровностей, сколько очагов; очаги; рисунок края.
     patch_reach: vec4f,
     patch_centres: array<vec4f, 12>,
@@ -35,6 +37,7 @@ struct Scene {
 @group(1) @binding(2) var wrinkle_map: texture_2d<f32>;
 @group(1) @binding(3) var wrinkle_sampler: sampler;
 @group(1) @binding(4) var lash_art: texture_2d_array<f32>;
+@group(1) @binding(5) var root_map: texture_2d<f32>;
 
 const SUN = vec3f(0.46, 0.62, 0.64);
 const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
@@ -80,7 +83,7 @@ fn pose(v: Vertex) -> mat4x4f {
 /// внутрь на 6 мм, а большой живот на 2 см: на крутом изгибе ткань срезает угол сильнее.
 /// Где ткань разошлась, кожа видна как обычно.
 fn hidden(v: Vertex) -> f32 {
-    return max(v.cover.x * scene.shirt.w, max(v.cover.y * scene.trousers.w, v.cover.z * scene.trim.w)) * scene.iris.w;
+    return max(max(v.cover.x * scene.shirt.w, v.tangent.x * scene.flesh.z), max(v.cover.y * scene.trousers.w, v.cover.z * scene.trim.w)) * scene.iris.w;
 }
 
 fn tucked(v: Vertex) -> vec3f {
@@ -388,73 +391,12 @@ fn brow(p: vec3f) -> f32 {
     return ends * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes), half * (0.80 + 0.40 * strokes) + 0.005, d));
 }
 
-/// Ломаная по пяти точкам.
-fn table(x: f32, xs: array<f32, 5>, ys: array<f32, 5>) -> f32 {
-    var a = xs;
-    var b = ys;
-    var y = b[0];
-    for (var i = 0; i < 4; i++) { y = mix(y, b[i + 1], clamp((x - a[i]) / (a[i + 1] - a[i]), 0.0, 1.0)); }
-    return y;
-}
-
-/// Зона роста волос: больше 0 внутри. Те же числа, что в инструменты/модель/hair.py.
-fn hairline(p: vec3f) -> f32 {
-    let front = table(abs(p.x), array(0.0, 0.30, 0.50, 0.62, 0.72), array(8.00, 7.97, 7.86, 7.70, 7.50));
-    let temple = table(p.z, array(0.45, 0.62, 0.80, 0.95, 1.10), array(7.02, 7.12, 7.42, 7.62, 8.0));
-    let nape = table(p.z, array(-0.6, -0.2, 0.15, 0.40, 0.41), array(6.72, 6.70, 6.92, 7.30, 7.30));
-    return p.y - select(select(nape, temple, p.z > 0.42), front, p.z > 0.95);
-}
-
-/// Зона бороды.
-fn beardline(p: vec3f) -> f32 {
-    let x = abs(p.x);
-    let top = table(x, array(0.22, 0.34, 0.50, 0.66, 0.78), array(6.865, 6.80, 6.92, 7.12, 7.30));
-    let under = table(p.z, array(0.2, 0.6, 1.0, 1.1, 1.2), array(6.45, 6.28, 6.12, 6.12, 6.12));
-    let lips = length(vec2f(x / 0.258, (p.y - 6.705) / 0.114)) - 1.0;
-    let back = mix(0.30, 0.56, clamp((p.y - 6.66) / 0.26, 0.0, 1.0));
-    return min(min(top - p.y, p.y - under), min(p.z - back, lips * 0.15));
-}
-
-/// Насколько закрашена кожа под причёской: 1 под волосами, 0.45 где виски выбриты, 0 на лысине.
-/// Зоны те же, что в инструменты/модель/hair.py.
-fn scalp_paint(p: vec3f, dots: f32) -> f32 {
-    let inside = smoothstep(-0.03, 0.07, hairline(p) + 0.05 * (dots - 0.8));
-    let zone = u32(scene.brow_more.w + 0.5);
-    let back = 0.25 * clamp(-p.z, 0.0, 1.0);
-    let x = abs(p.x);
-    if (zone == 1u) { return inside * mix(0.45, 1.0, smoothstep(-0.04, 0.03, p.y - 7.86 - back)); }
-    if (zone == 2u) { return inside * mix(0.45, 1.0, smoothstep(-0.04, 0.03, p.y - 7.62 - back)); }
-    if (zone == 3u) { return inside * mix(0.45, 1.0, smoothstep(0.20, 0.15, x)); }
-    // Лысина начинается не по линейке: у края волосы редеют.
-    let ragged = 0.16 * (noise3(p * 9.0) - 0.5) + 0.10 * (dots - 0.8);
-    if (zone == 4u) { return inside * smoothstep(0.04, -0.16, p.y - 7.70 - 0.10 * smoothstep(0.3, -0.5, p.z) + ragged); }
-    if (zone == 5u) {
-        let edge = table(x, array(0.0, 0.16, 0.34, 0.60, 0.61), array(1.10, 0.98, 0.42, 0.62, 0.62));
-        return inside * smoothstep(-0.05, 0.10, edge + 0.70 * smoothstep(7.86, 7.46, p.y) - p.z + ragged);
-    }
-    if (zone == 6u) { return inside * smoothstep(0.02, -0.05, p.y - 8.08 + 0.4 * ragged); }
-    if (zone == 7u) { return inside * 0.42; }                                  // между косичками видна кожа
-    return inside;
-}
-
-/// Зона бороды или усов: больше 0 внутри.
-fn beard_area(p: vec3f, zone: u32) -> f32 {
-    let x = abs(p.x);
-    let whole = beardline(p);
-    let under = table(p.z, array(0.7, 1.05, 1.3, 1.31, 1.32), array(6.50, 6.30, 6.24, 6.24, 6.24));
-    let wide = table(p.y, array(6.40, 6.50, 6.57, 6.62, 6.63), array(0.27, 0.23, 0.12, 0.07, 0.07));
-    let chin = min(min(whole, wide - x), min(6.62 - p.y, p.y - under));
-    let lip = min(whole, min(p.y - 6.79, 0.33 - x));
-    if (zone == 2u) { return max(chin, lip); }
-    if (zone == 3u) { return max(max(chin, lip), min(min(whole, 0.36 - x), min(min(x - 0.20, p.y - 6.45), 6.90 - p.y))); }
-    if (zone == 4u) { return min(whole, table(x, array(0.0, 0.25, 0.45, 0.60, 0.72), array(6.52, 6.55, 6.70, 6.95, 7.30)) - p.y); }
-    if (zone == 5u) { return min(whole, x - table(p.y, array(6.4, 6.8, 7.2, 7.21, 7.22), array(0.36, 0.44, 0.60, 0.60, 0.60))); }
-    if (zone == 6u) { return lip; }
-    if (zone == 7u) {
-        let over = p.y - 6.705 - 0.114 * sqrt(clamp(1.0 - x * x / 0.0666, 0.0, 1.0));
-        return min(min(whole, 0.27 - x) + 0.02, min(0.062 - over, over + 0.008));
-    }
-    return whole;
+/// Насколько точка внутри зон роста: волосы, щетина на голове и на лице, борода, усы. Больше 0 внутри,
+/// в десятках сантиметров. Числа те же, что в engine/src/roots.rs.
+fn rooted(p: vec3f) -> vec4f {
+    let v = p - vec3f(0.0, 7.45, 0.35);
+    let uv = vec2f(atan2(v.x, v.z) / 6.2832 + 0.5, acos(clamp(v.y / length(v), -1.0, 1.0)) / 3.1416);
+    return (textureSampleLevel(root_map, wrinkle_sampler, uv, 0.0) - 0.502) * 0.241;
 }
 
 /// Место точки лица на развёртке головы. Те же числа, что в инструменты/модель/wrinkles.py.
@@ -521,13 +463,204 @@ fn age_spots(p: vec3f) -> f32 {
     return blots * (0.25 + 0.75 * k) * smoothstep(6.2, 7.0, p.y);
 }
 
+// --- Кожа тела ----------------------------------------------------------------------
+// Морщины, пятна и вены на теле рисуем формулами: у головы для этого есть карта, у тела нет.
+// Места суставов это точки скелета нейтрального тела.
+
+const ELBOW = vec3f(3.41, 3.23, 0.20);
+const WRIST = vec3f(4.64, 1.97, 1.85);
+const KNEE = vec3f(1.39, -3.25, 0.70);
+const NAVEL = 2.08;
+/// Наружу от тыльной стороны ладони.
+const HAND_BACK = vec3f(0.776, 0.629, 0.046);
+
+struct Place {
+    hand: f32,
+    forearm: f32,
+    upper: f32,       // плечо
+    shin: f32,
+    foot: f32,
+    fold: f32,        // сгибы: локоть, колено
+    knuckle: f32,
+    axis: vec3f,      // вдоль чего идёт рука, нога или туловище: морщины лежат поперёк
+};
+
+/// Расстояние до ближайшей костяшки: четыре у основания пальцев, четыре посередине.
+fn knuckles(q: vec3f) -> f32 {
+    var joints = array(vec3f(4.91, 1.57, 2.77), vec3f(5.07, 1.47, 2.60), vec3f(5.14, 1.39, 2.43), vec3f(5.16, 1.30, 2.24),
+                       vec3f(4.94, 1.42, 2.98), vec3f(5.14, 1.21, 2.80), vec3f(5.23, 1.15, 2.57), vec3f(5.22, 1.12, 2.32));
+    var near = 9.0;
+    for (var i = 0; i < 8; i++) { near = min(near, distance(q, joints[i])); }
+    return near;
+}
+
+fn placed(p: vec3f) -> Place {
+    let q = vec3f(abs(p.x), p.yz);
+    let bone = WRIST - ELBOW;
+    let t = dot(q - ELBOW, bone) / dot(bone, bone);                           // 0 у локтя, 1 у запястья
+    let arm = smoothstep(1.85, 2.15, q.x) * step(0.4, q.y);
+    var o: Place;
+    o.hand = arm * smoothstep(0.98, 1.06, t);
+    o.forearm = arm * smoothstep(-0.02, 0.25, t) * (1.0 - o.hand);
+    o.upper = arm * (1.0 - smoothstep(-0.02, 0.25, t));
+    o.shin = smoothstep(-3.3, -4.2, q.y);
+    o.foot = smoothstep(-7.3, -7.7, q.y);
+    o.fold = max(arm * exp(-dot(q - ELBOW, q - ELBOW) / 0.20), exp(-dot(q - KNEE, q - KNEE) / 0.22));
+    o.knuckle = o.hand * (1.0 - smoothstep(0.07, 0.13, knuckles(q)));
+    o.axis = normalize(select(select(vec3f(0.0, 1.0, 0.0), vec3f(1.59, -1.79, 0.0), arm > 0.5), bone, arm > 0.5 && t > 0.0));
+    o.axis.x *= sign(p.x) * f32(arm > 0.5) + 1.0 - f32(arm > 0.5);
+    return o;
+}
+
+/// Тонкие извилистые линии поперёк оси: 1 на самой линии. wide и tall: как часто меняется рисунок
+/// вдоль линии и поперёк неё.
+fn crease(p: vec3f, axis: vec3f, wide: f32, tall: f32) -> f32 {
+    let e1 = normalize(cross(axis, vec3f(0.31, 0.05, 0.95)));
+    let e2 = cross(axis, e1);
+    return 1.0 - abs(2.0 * noise3(vec3f(dot(p, e1) * wide, dot(p, axis) * tall, dot(p, e2) * wide) + 40.0) - 1.0);
+}
+
+/// Мятая старая кожа: две сетки линий, поперёк и наискось.
+fn crepe(p: vec3f, axis: vec3f) -> f32 {
+    let slant = normalize(axis + 0.75 * normalize(cross(axis, vec3f(0.31, 0.05, 0.95))));
+    return max(crease(p, axis, 3.6, 17.0), 0.95 * crease(p, slant, 4.4, 19.0));
+}
+
+/// Волоски чёрточками: столбики в один пиксель вдоль way, в каждом отрезки случайной длины.
+/// share: какая доля отрезков занята.
+fn bristle(p: vec3f, way: vec3f, long: f32, share: f32, seed: f32) -> f32 {
+    let a = normalize(cross(way, vec3f(0.21, 0.13, 0.97)));
+    let b = cross(way, a);
+    let column = vec2f(floor(dot(p, a) * SKIN_PIXELS), floor(dot(p, b) * 7.0));
+    let along = dot(p, way) / long + hash(column + seed) * 7.0;
+    let cell = floor(along);
+    let own = hash(vec2f(column.x * 1.7 + column.y * 13.0 + seed, cell));
+    return step(own, share) * step(fract(along), 0.40 + 0.55 * hash(vec2f(cell + seed, column.x + 3.0)));
+}
+
+/// Насколько густо растут волосы в этой точке тела, 0..1, и в какую сторону лежат.
+fn pelt(p: vec3f, place: Place) -> vec4f {
+    let x = abs(p.x);
+    let front = smoothstep(0.30, 0.75, p.z);
+    // У каждого рисунок свой: край зон гуляет.
+    let own = scene.pelt[1].z;
+    let wander = 0.55 * (noise3(vec3f(p.xy * 2.4, own * 17.0)) - 0.5) + 0.25 * (noise3(vec3f(p.xy * 6.0, own * 31.0)) - 0.5);
+    let torso = 1.0 - max(place.upper, max(place.forearm, place.hand));
+    let pads = 1.15 - length(vec2f((x - 0.72) / 0.78, (p.y - 4.05) / 0.72));
+    let middle = min(0.95 - x / 0.34, 1.0 - abs(p.y - 3.95) / 1.15);
+    let chest = scene.pelt[0].x * smoothstep(-0.10, 0.60, max(pads, middle) + wander) * front;
+    // Дорожка идёт снизу до пупка (он на высоте 2,08) и выше не поднимается.
+    let wide = 0.13 + 0.05 * exp(-pow((p.y - 2.02) / 0.10, 2.0)) + 0.24 * smoothstep(1.7, 0.9, p.y);
+    let trail = scene.pelt[0].y * smoothstep(-0.25, 0.35, 1.0 - x / wide + 0.5 * wander) * (1.0 - smoothstep(2.04, 2.14, p.y)) * front;
+    let belly = scene.pelt[0].z * smoothstep(0.0, 0.7, 1.05 - length(vec2f(x / 1.05, (p.y - 2.2) / 1.15)) + wander) * front;
+    let back = scene.pelt[0].w * smoothstep(-0.10, 0.60, 1.05 - length(vec2f((x - 0.85) / 0.95, (p.y - 4.6) / 0.95)) + wander) * (1.0 - front);
+    let arms = scene.pelt[1].x * (0.95 * place.forearm + 0.35 * place.upper + 0.18 * place.hand * step(distance(vec3f(x, p.yz), WRIST), 0.55));
+    let legs = scene.pelt[1].y * mix(0.45 * smoothstep(0.6, -1.2, p.y), 1.0, place.shin) * (1.0 - place.foot) * smoothstep(0.25, 0.60, 1.0 - 0.5 * place.fold + wander);
+    let on_torso = max(max(chest, trail), max(belly, back)) * torso;
+    // На груди волосы ложатся к середине и вниз, на животе к дорожке, на руках и ногах вдоль и чуть наискось.
+    let lie = select(place.axis * vec3f(1.0, -1.0, 1.0) + vec3f(0.35, 0.0, 0.2), vec3f(-sign(p.x) * 0.8, -0.75, 0.0), on_torso > 0.02);
+    return vec4f(normalize(lie), max(on_torso, max(arms, legs)));
+}
+
+/// Тело: цвет, а в w насколько кожа сухая и матовая. normal поправляет свет на складках.
+fn body_skin(p: vec3f, at: vec2f, base: vec3f, normal: ptr<function, vec3f>) -> vec4f {
+    var color = base;
+    let q = vec3f(abs(p.x), p.yz);
+    let place = placed(p);
+    let bit = hash(floor(at) + 0.5);
+    let old = scene.age.y;
+    // Живая кожа не ровная: два близких тона переходят друг в друга через пиксель, без мягкого края.
+    let blotch = noise3(p * 2.7) * 0.62 + noise3(p * 7.0) * 0.38;
+    color *= mix(0.955, 1.025, step(0.5, blotch + 0.34 * (bit - 0.5))) * (1.0 + (0.055 + 0.05 * min(old, 1.0)) * (hash(floor(at) + 7.5) - 0.5));
+    // Локти, колени, костяшки, пальцы и стопы розовее.
+    let warm = scene.skin.w * (0.55 * place.fold + 0.60 * place.knuckle * (1.0 - 0.6 * min(old, 1.0)) + 0.22 * place.hand + 0.25 * place.foot);
+    color *= mix(vec3f(1.0), vec3f(1.06, 0.76, 0.70), clamp(warm + 0.10 * (bit - 0.5) * step(0.02, warm), 0.0, 0.85));
+    var dry = 0.0;
+    if (max(old, scene.age.x) > 0.04) {
+        // Морщится всё тело: сильнее кисти, сгибы и предплечья, слабее грудь, спина и бёдра.
+        let where_ = clamp(0.16 + 0.70 * place.hand + 0.42 * place.forearm + 0.34 * place.upper + 0.75 * place.fold + 0.22 * place.shin
+                         + 0.26 * smoothstep(1.1, 0.5, abs(q.y - 2.2)) * (1.0 - place.upper - place.forearm), 0.0, 1.15);
+        let k = min(old, 1.4) * where_;
+        let e = 0.013;
+        let line = crepe(p, place.axis);
+        let slope = crepe(p + place.axis * e, place.axis) - crepe(p - place.axis * e, place.axis);
+        *normal = normalize(*normal - place.axis * slope * 0.60 * min(k, 1.0));
+        color *= mix(vec3f(1.0), vec3f(0.70, 0.57, 0.51), smoothstep(0.96 - 0.16 * k, 1.0, line) * min(0.22 + 0.42 * k, 0.66) * smoothstep(0.03, 0.25, k));
+        // Кожа бледнее и желтее, местами пятнистая.
+        color *= mix(vec3f(1.0), vec3f(0.97, 0.95, 0.89), min(old, 1.0) * 0.8) * (1.0 - 0.10 * min(old, 1.0) * smoothstep(0.55, 0.72, noise3(p * 4.6 + 9.0)));
+        // Пигментные пятна там, где кожу всю жизнь жгло солнце.
+        let sun = 0.12 + 0.88 * max(max(place.hand, 0.85 * place.forearm), max(0.55 * smoothstep(4.4, 5.2, q.y), 0.30 * place.shin));
+        let edge = mix(0.92, 0.60, scene.age.w * sun);
+        let blots = smoothstep(edge, edge + 0.08, noise3(p * 6.1 + 3.0)) * mix(1.0, smoothstep(0.25, 0.60, noise3(p * 19.0)), 0.6);
+        color *= mix(vec3f(1.0), vec3f(0.66, 0.49, 0.38), blots * scene.age.w * (0.25 + 0.75 * sun));
+        // Вены: синеватые, вдоль руки и по стопе. У худых старых рук видны сильнее.
+        let bony = clamp(scene.flesh.x * 0.75 + 0.35 * scene.age.w, 0.0, 1.2);
+        let side = normalize(cross(place.axis, vec3f(0.31, 0.05, 0.95)));
+        let vein = smoothstep(0.90, 0.985, crease(p, side, 1.5, 7.5)) * (0.9 * place.hand + 0.45 * place.forearm + 0.55 * place.foot + 0.15 * place.shin);
+        let back = mix(1.0, smoothstep(-0.03, 0.05, dot(q - WRIST, HAND_BACK)), place.hand);
+        color *= mix(vec3f(1.0), vec3f(0.66, 0.74, 0.84), vein * back * bony);
+        // Тыльная сторона ладони: сухожилия светлее, между ними впадины.
+        if (place.hand > 0.1) {
+            var tips = array(vec3f(4.91, 1.57, 2.77), vec3f(5.07, 1.47, 2.60), vec3f(5.14, 1.39, 2.43), vec3f(5.16, 1.30, 2.24));
+            var near = 9.0;
+            var along = 0.0;
+            for (var i = 0; i < 4; i++) {
+                let way = tips[i] - WRIST;
+                let t = dot(q - WRIST, way) / dot(way, way);
+                let off = distance(q - HAND_BACK * dot(q - WRIST, HAND_BACK), WRIST + way * t);
+                if (off < near) { near = off; along = t; }
+            }
+            let hollow = smoothstep(0.028, 0.062, near) * smoothstep(0.15, 0.40, along) * (1.0 - smoothstep(0.88, 1.0, along)) * back;
+            color *= mix(vec3f(1.0), vec3f(0.62, 0.52, 0.48), hollow * min(bony, 1.0) * 0.75);
+            color *= mix(vec3f(1.0), vec3f(1.08, 1.05, 1.02), (1.0 - smoothstep(0.012, 0.030, near)) * back * min(bony, 1.0) * smoothstep(0.1, 0.3, along));
+            color *= mix(vec3f(1.0), vec3f(0.72, 0.60, 0.55), place.knuckle * step(0.55, crease(p, place.axis, 2.0, 20.0)) * min(old, 1.0) * 0.7);
+        }
+        dry = min(old, 1.0);
+    }
+    if (scene.flesh.w > 0.5) {
+        let grown = pelt(p, place);
+        if (grown.w > 0.02) {
+            // Волоски лежат вразнобой: большинство по росту, остальные вниз и наискось.
+            let down = normalize(vec3f(0.30 * sign(p.x), -1.0, 0.0) * 0.75 + grown.xyz * 0.25);
+            let slant = normalize(grown.xyz + 0.9 * cross(grown.xyz, vec3f(0.21, 0.13, 0.97)));
+            let main = bristle(p, grown.xyz, 0.13, 0.42 * grown.w, 1.0);
+            let other = max(bristle(p, down, 0.11, 0.30 * grown.w, 5.0), bristle(p, slant, 0.09, 0.20 * grown.w, 9.0));
+            // Кожа под густыми волосами чуть темнее: видны корни.
+            color *= mix(vec3f(1.0), vec3f(0.86, 0.82, 0.80), grown.w * 0.7);
+            color = mix(color, scene.hair.rgb * 0.50 + color * 0.12, max(main, other * 0.85) * (0.52 + 0.30 * min(grown.w * 1.3, 1.0)));
+        }
+    }
+    if (p.z > 0.8 && abs(p.y - NAVEL) < 0.25 && q.x < 0.25) {
+        // Пупок: ямка, сверху тень, снизу светлый край. У худых вытянут вверх, у полных шире и прикрыт
+        // складкой, с годами опускается и она.
+        let plump = clamp(scene.boots.w + 0.25 * scene.age.x, 0.0, 1.0);
+        let v = vec2f(p.x, p.y - NAVEL) / mix(vec2f(0.042, 0.064), vec2f(0.082, 0.044), plump);
+        let r = length(v) + 0.16 * (bit - 0.5);
+        let rim = exp(-pow((r - 1.30) / 0.28, 2.0));
+        color *= mix(vec3f(1.0), vec3f(1.07, 1.05, 1.04), rim * step(v.y, 0.0));
+        color *= mix(vec3f(1.0), vec3f(0.80, 0.72, 0.69), rim * step(0.0, v.y) * (0.75 + 0.25 * plump));
+        color *= mix(vec3f(1.0), vec3f(0.40, 0.28, 0.25), (1.0 - smoothstep(0.55, 1.05, r)) * (0.80 + 0.20 * smoothstep(-0.6, 0.5, v.y)));
+    }
+    if (scene.flesh.y > 0.5 && p.z > 0.9) {
+        let r = length(vec2f(q.x - 1.005, q.y - 3.925)) + 0.012 * (bit - 0.5);
+        color = mix(color, color * vec3f(0.74, 0.52, 0.48), 1.0 - smoothstep(0.095, 0.115, r));
+        color *= mix(vec3f(1.0), vec3f(0.80, 0.68, 0.66), 1.0 - smoothstep(0.030, 0.042, r));
+    }
+    return vec4f(color, dry);
+}
+
 @fragment
 fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
     let side_uv = side_view(raw.local);
     let head_uv = around_head(raw.rest);
     // На губах и бровях пиксель вдвое мельче: в двух миллиметрах потерялся бы изгиб края и волоски.
-    let coarse = to_texel(select(side_uv, head_uv, head) * SKIN_PIXELS);
+    // Тело крупнее головы, и пиксель на нём крупнее: 4 мм. На кистях, стопах, сосках и пупке 2 мм, как на лице.
+    let chest = min(length(vec2f(abs(raw.rest.x) - 1.005, raw.rest.y - 3.925)), length(raw.rest.xy - vec2f(0.0, NAVEL))) < 0.20 && raw.rest.z > 0.8;
+    // У старых мелкая сетка морщин по всему телу: на крупном пикселе она стала бы полосами.
+    let detail = scene.age.y > 0.25 || scene.flesh.w > 0.5 || chest || raw.rest.y < -7.2 || (abs(raw.rest.x) > 4.2 && raw.rest.y > 0.3);
+    let body_pixels = select(CLOTH_PIXELS, SKIN_PIXELS, detail);
+    let coarse = to_texel(select(side_uv * body_pixels, head_uv * SKIN_PIXELS, head));
     let fine = to_texel(head_uv * EYE_PIXELS);
     let on_mouth = head && raw.masks.x > 0.36 && raw.rest.z > 0.9;
     let on_brow = head && abs(raw.rest.y - 7.60) < 0.20 && abs(raw.rest.x) < 0.62 && raw.rest.z > 0.75;
@@ -541,6 +674,8 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     var mirror = 0.024;                                                       // кожа отражает около 2,5% света
     var rough = 0.60 + 0.10 * scene.age.y;                                    // с годами суше
     var normal = normalize(in.normal);
+    let base_normal = normal;
+    let body_tone = color;
     let side = vec2f(abs(p.x), p.y);
     let uv = unroll(p);
     // Производные считаем до любых условий: иначе браузер с WebGPU не примет шейдер.
@@ -596,31 +731,48 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         color *= mix(vec3f(1.0), vec3f(0.40, 0.29, 0.26), lines.w);
         color *= mix(vec3f(1.0), vec3f(0.70, 0.54, 0.44), age_spots(p) * (1.0 - lips) * 0.75);
         let dots = 0.55 + 0.45 * smoothstep(0.35, 0.65, noise3(p * 118.0));
-        let zone = u32(scene.marks.y + 0.5);
-        var stubble = 0.0;
-        if (zone >= 10u) {
-            // Под настоящей бородой кожа темнее: между прядями видна не щека, а гуща волос.
-            stubble = smoothstep(0.0, 0.05, beard_area(p, zone - 10u)) * (1.0 - lips);
-            color = mix(color, scene.hair.rgb * 0.42, stubble * min(0.25 + 0.85 * scene.marks.w, 0.90) * (0.75 + 0.25 * dots));
-        } else if (zone > 0u) {
-            stubble = scene.marks.w * smoothstep(-0.02, 0.09, beard_area(p, zone)) * (1.0 - lips);
-            color = mix(color, scene.hair.rgb * 0.55 + scene.skin.rgb * 0.18, stubble * dots * 0.62);
-        }
-        // Кожа под причёской: чтобы между прядями не светилась лысина.
-        // Здесь просвечивает не краска, а гуща тёмных корней, поэтому цвет глубокий и в тени.
-        // Вдоль пробора остаётся полоска кожи в два пикселя.
-        let parting = step(abs(p.x - scene.brow_more.z - 0.012 * (noise(vec2f(p.z * 9.0, 3.0)) - 0.5)), 0.011) * step(7.9, p.y) * smoothstep(-0.30, -0.10, p.z);
-        scalp = scene.brow_more.y * scalp_paint(p, dots) * (1.0 - smoothstep(0.10, 0.35, in.masks.z)) * (1.0 - 0.75 * parting);
+        let zones = rooted(p);
+        let torn = 0.05 * (dots - 0.8);
+        // Щетина и пушок: короткие чёрточки вдоль роста, кожа между ними видна.
+        let hairs = hash(floor(head_uv * vec2f(SKIN_PIXELS, 0.5 * SKIN_PIXELS)) + 3.5);
+        // Борода и усы. До 1 бледная щетина, дальше гуща: между прядями видна не щека, а тёмные корни.
+        let grown = vec2f(scene.marks.y, scene.marks.w) * smoothstep(vec2f(-0.02), vec2f(0.05), zones.zw + torn) * (1.0 - lips);
+        // Чья здесь щетина: спереди под скулой и на шее борода, выше и на затылке голова.
+        let on_cheek = step(p.y, 7.12) * step(mix(0.42, 0.02, smoothstep(7.0, 6.75, p.y)), p.z);
+        let regrown = scene.freckles[1].z * smoothstep(-0.03, 0.05, zones.y + 0.08 * (hairs - 0.6)) * on_cheek * (1.0 - lips);
+        let beard = max(max(grown.x, grown.y), regrown);
+        let thick = clamp(beard - 1.0, 0.0, 1.0);
+        color = mix(color, mix(scene.hair.rgb * 0.45 + scene.skin.rgb * 0.12, scene.hair.rgb * 0.36, thick), min(beard, 1.0) * mix(0.45 + 0.50 * hairs, 0.97, thick));
+        // Кожа под причёской: чтобы между прядями не светилась лысина. Здесь просвечивает не краска,
+        // а гуща тёмных корней, поэтому цвет глубокий и в тени. Вдоль пробора корни светлее, и видно
+        // мелкие волоски: сам пробор в один пиксель.
+        let away = abs(p.x - scene.brow_more.z - 0.012 * (noise(vec2f(p.z * 9.0, 3.0)) - 0.5));
+        let parting = (1.0 - smoothstep(0.006, 0.014, away)) * step(7.9, p.y) * smoothstep(-0.30, -0.10, p.z);
+        let bare = 1.0 - smoothstep(0.10, 0.35, in.masks.z);                  // на ушах волосы не растут
+        scalp = scene.brow_more.y * smoothstep(-0.03, 0.07, zones.x + torn) * bare;
+        let fuzz = scene.brow_more.w * smoothstep(-0.05, 0.05, zones.y + 0.10 * (hairs - 0.6)) * (0.40 + 0.60 * hairs) * bare * (1.0 - scalp) * (1.0 - on_cheek);
+        color = mix(color, scene.hair.rgb * 0.62 + scene.skin.rgb * 0.10, fuzz);
         let roots = 0.75 + 0.50 * hash(floor(head_uv * CLOTH_PIXELS) + 9.5);
-        color = mix(color, scene.hair.rgb * mix(0.62, 0.30 * roots, scalp), min(scalp * 1.15, 0.97));
-        mirror *= 1.0 - max(stubble * 0.8, scalp);
+        let deep = scene.hair.rgb * mix(0.62, 0.30 * roots, scalp);
+        color = mix(color, mix(deep, scene.hair.rgb * 0.55 + scene.skin.rgb * 0.22, parting * (0.45 + 0.55 * hairs)), min(scalp * 1.15, 0.97));
+        mirror *= 1.0 - max(max(min(beard, 1.0) * 0.8, fuzz * 0.8), scalp);
+        scalp = max(scalp, max(fuzz * 0.7, min(beard, 1.0) * thick));             // под гущей волос кожа не светится
         let b = brow(p);
         // В пятне витилиго волоски тоже белые.
         color = mix(color, mix(scene.hair.rgb * 0.62, vec3f(0.78, 0.74, 0.70), step(0.9, pale)), b * 0.94 * scene.sky_bottom.w);
         mirror *= 1.0 - b;
     }
-    if (!face) {                                                              // тело: тот же живой тон, что у лица
-        color *= 1.0 + 0.045 * (hash(floor(side_uv * SKIN_PIXELS) + 0.5) - 0.5) + 0.06 * (noise3(p * 2.3) - 0.5);
+    // Шея общая: от челюсти к плечам рисунок лица плавно сменяется рисунком тела, и границы не видно.
+    let trunk = select(1.0, smoothstep(6.42, 5.72, p.y), face);
+    if (trunk > 0.0) {
+        var bent = base_normal;
+        let skin = body_skin(p, select(side_uv * body_pixels, head_uv * SKIN_PIXELS, face), body_tone, &bent);
+        color = mix(color, skin.rgb, trunk);
+        normal = normalize(mix(normal, bent, trunk));
+        rough += 0.12 * skin.w * trunk;
+        mirror = mix(mirror, 0.024, trunk);
+    }
+    if (!face) {
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, side_uv, false) * (1.0 - pale) * 0.55);
     }
     let mole = moles(p);
@@ -643,7 +795,7 @@ fn fs_eye(raw: Pixel) -> @location(0) vec4f {
     let mm = 100.0 / EYE_PIXELS;
     let cell = mix(floor(q + 0.5), q, smoothstep(0.45, 0.9, wide));
     let gaze = floor(normalize(scene.gaze.xyz).xy * 15.5 / mm + 0.5);         // радиус глаза 15,5 мм
-    let at = (cell - gaze) * mm;
+    let at = (cell - gaze) * mm / scene.sky_top.w;
     let r = length(at);
     // У каждой клетки радужки свой оттенок: лучики. Край темнее, низ светлее, верх в тени века.
     let ray = floor(atan2(at.y, at.x) * 3.2) + floor(r / 2.6) * 31.0;
@@ -822,6 +974,37 @@ fn fs_shirt(raw: Pixel, @builtin(front_facing) front: bool) -> @location(0) vec4
     let out = cloth(mix(trim, scene.shirt.rgb, step(0.15, in.edge)), in, at);
     // Изнанка в вороте и рукавах всегда в тени: у края светлее, в глубине темно.
     return select(vec4f(screen(scene.shirt.rgb * mix(0.30, 0.10, smoothstep(0.05, 0.5, in.edge))), 1.0), out, front);
+}
+
+/// Детский комбинезон из старой мешковины: толстые неровные нитки, выцветшие места, заплатка на
+/// бедре и обтрёпанный край.
+@fragment
+fn fs_suit(raw: Pixel) -> @location(0) vec4f {
+    let at = side_view(raw.local) * CLOTH_PIXELS;
+    var in = snapped(raw, to_texel(at));
+    let cell = floor(at);
+    if (in.edge < 0.05 * hash(vec2f(cell.x, 9.0)) + 0.02 * hash(cell)) { discard; }
+    // Ткань висит мешком: складки сверху вниз, у шага и под мышками глубже.
+    let turn = atan2(in.rest.x, in.rest.z - 0.30);
+    let from_axis = vec2f(abs(in.rest.x) - 1.05, in.rest.z - 0.35);
+    let round_ = select(turn * 1.35, atan2(from_axis.x, from_axis.y) * 0.95, in.rest.y < 0.3);
+    in.normal += vec3f(cos(turn), 0.0, -sin(turn)) * fold(round_, in.rest.y, 0.62, 0.13);
+    // Плетение: одни нитки толще, другие тоньше, местами узелки.
+    let checker = f32(u32(abs(cell.x + cell.y)) & 1u);
+    let thread = 0.80 + 0.13 * checker + 0.17 * hash(vec2f(cell.x, 3.0)) * hash(vec2f(floor(cell.y / 5.0), cell.x)) + 0.17 * hash(vec2f(7.0, cell.y)) * hash(vec2f(floor(cell.x / 5.0), cell.y));
+    let slub = step(0.965, hash(floor(cell / vec2f(3.0, 1.0)) + 21.0)) * 0.20;
+    // Заношена: где-то выцвела, где-то потемнела.
+    let worn = noise3(in.rest * 1.4 + 5.0) * 0.65 + noise3(in.rest * 4.1) * 0.35;
+    var sack = mix(vec3f(0.300, 0.232, 0.145), vec3f(0.368, 0.296, 0.196), smoothstep(0.25, 0.75, worn));
+    let patch_ = max(abs(in.rest.x - 0.98) - 0.36, abs(in.rest.y + 1.45) - 0.33);
+    let on_patch = step(patch_, 0.0) * step(0.55, in.rest.z);
+    sack = mix(sack, vec3f(0.235, 0.180, 0.120) * (0.92 + 0.16 * f32(u32(abs(cell.x)) & 1u)), on_patch);
+    let stitch = step(abs(patch_ + 0.035), 0.022) * step(0.45, fract((cell.x + cell.y) / 4.0)) * step(0.55, in.rest.z);
+    sack = mix(sack, vec3f(0.52, 0.46, 0.35), stitch);
+    let hem = step(0.09, in.edge) * (1.0 - step(0.14, in.edge)) * step(0.4, fract((cell.x + cell.y) / 5.0));
+    let color = sack * (thread + slub) * (1.0 - 0.30 * hem);
+    let s = Surface(color, vec3f(0.24), vec3f(0.0), 1.0, in.masks.w, color * 0.55 + 0.010, 0.20);
+    return vec4f(screen(lit(s, in.normal, in.world)), 1.0);
 }
 
 /// Бельё: некрашеный лён с простым швом по краю.

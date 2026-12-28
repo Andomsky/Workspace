@@ -43,6 +43,12 @@ impl Seams {
         Seams { eyes: [hole(0), hole(1)], mouth: hole(2) }
     }
 
+    /// Уголки левого глаза: внутренний и внешний.
+    pub fn eye_corners(&self) -> (usize, usize) {
+        let edge = &self.eyes[0].edges[0];
+        (edge[0].0, edge[edge.len() - 1].0)
+    }
+
     /// Сводит губы: щель и наезд делим поровну между верхней и нижней.
     pub fn close_lips(&self, points: &mut [Vec3]) {
         self.mouth.meet(points, 0.0);

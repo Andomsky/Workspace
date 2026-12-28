@@ -1,9 +1,10 @@
 //! Окна поверх редактора: история, персонажи, новый ген.
 
-use crate::app::{App, heading, note, plural};
+use crate::app::{App, Sweep, heading, note, plural};
 use crate::theme::{self, INK, MUTED, PANEL};
-use crate::widgets::{self, Icon};
+use crate::widgets::{self, Change, Icon, Row};
 use eframe::egui::{self, Align2, Id, Ui, vec2};
+use genofond_core::barber::{ChildHair, HAIRSTYLES, Shelf};
 use genofond_core::{Gene, Part, code, units};
 
 pub enum Sheet {
@@ -11,6 +12,10 @@ pub enum Sheet {
     Files,
     /// Какая часть внешности и имя, которое вводят.
     NewGene(Part, String),
+    /// Предупреждение: действие заменит то, что настроили руками.
+    Warning(Sweep, Vec<String>),
+    /// Какие причёски носят дети. Открытая полка.
+    ChildHair(Shelf),
 }
 
 /// Поля окна «Персонажи и код».
@@ -40,6 +45,8 @@ impl App {
                     Sheet::History => "История",
                     Sheet::Files => "Персонажи и код",
                     Sheet::NewGene(..) => "Новый ген",
+                    Sheet::Warning(..) => "Ваши правки пропадут",
+                    Sheet::ChildHair(_) => "Причёски для детей",
                 };
                 let mut close = false;
                 ui.horizontal(|ui| {
@@ -50,6 +57,8 @@ impl App {
                     Sheet::History => self.history_sheet(ui),
                     Sheet::Files => self.files_sheet(ui),
                     Sheet::NewGene(part, name) => self.gene_sheet(ui, part, name),
+                    Sheet::Warning(sweep, lost) => self.warning_sheet(ui, sweep, lost),
+                    Sheet::ChildHair(shelf) => self.child_hair_sheet(ui, shelf),
                 };
                 close
             });
@@ -109,7 +118,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let name = if p.name.is_empty() { "Без имени" } else { &p.name };
                     if ui.button(format!("{name}, {}", units::years(p.age))).clicked() {
-                        self.replace(p.clone(), &format!("Загружен: {name}"));
+                        self.sweep(Sweep::Person(p.clone().into(), format!("Загружен: {name}")));
                         close = true;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -133,7 +142,7 @@ impl App {
             if !self.files.code.trim().is_empty() && ui.button("Загрузить по коду").clicked() {
                 match code::decode(&self.files.code) {
                     Ok(p) => {
-                        self.replace(p, "Загружен по коду");
+                        self.sweep(Sweep::Person(p.into(), "Загружен по коду".into()));
                         self.files = Files::default();
                         close = true;
                     }
@@ -176,6 +185,61 @@ impl App {
                 ui.label(egui::RichText::new(e).color(theme::ACCENT));
             }
         });
+        close
+    }
+
+    /// Правило мира: что детям можно. Действует на всех персонажей, а не только на открытого.
+    fn child_hair_sheet(&mut self, ui: &mut Ui, shelf: &mut Shelf) -> bool {
+        note(ui, "Отмеченные причёски дети носят, остальные появятся, когда вырастут. Правило общее для всех персонажей.");
+        let rules = &mut self.saved.child_hair;
+        let row = Row { label: "Взрослые причёски с", ends: ("", ""), range: (5.0, 18.0), default: Some(ChildHair::default().until), suffix: " лет", shown: None, limited: false };
+        if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique("child hair until"), rules.until, row, &mut self.typing) {
+            rules.until = v.round().clamp(5.0, 18.0);
+        }
+        let shelves = [Shelf::Europe, Shelf::Asia, Shelf::Africa, Shelf::Modern].map(|s| (s, s.name()));
+        if let Some(picked) = widgets::chips(ui, "child shelf", &shelves, Some(*shelf)) {
+            *shelf = picked;
+        }
+        egui::ScrollArea::vertical().max_height(ui.available_height() - 60.0).show(ui, |ui| ui.horizontal_wrapped(|ui| {
+            for s in HAIRSTYLES.iter().filter(|s| s.shelf == *shelf || s.shelf == Shelf::Common) {
+                let allowed = rules.allows(s.id);
+                if widgets::chip(ui, s.name, allowed).clicked() {
+                    rules.set(s.id, !allowed);
+                }
+            }
+        }));
+        if *rules != ChildHair::default() && widgets::link(ui, "Вернуть как было").clicked() {
+            *rules = ChildHair::default();
+        }
+        false
+    }
+
+    fn warning_sheet(&mut self, ui: &mut Ui, sweep: &Sweep, lost: &[String]) -> bool {
+        let what = match sweep {
+            Sweep::Gene(gene) => format!("Ген «{}» задаёт черту целиком.", gene.name),
+            Sweep::Person(_, label) if label == "Случайный персонаж" => "Случайный персонаж заменит нынешнего.".into(),
+            Sweep::Person(..) => "Другой персонаж заменит нынешнего.".into(),
+            Sweep::Reset(group) => format!("Раздел «{}» вернётся к обычным значениям.", group.name()),
+            Sweep::Usual => "Вес и мускулы станут такими, какие дают гены.".into(),
+        };
+        ui.label(what);
+        let shown = lost.len().min(6);
+        let more = lost.len() - shown;
+        let rest = if more > 0 { format!(" и ещё {more}") } else { String::new() };
+        note(ui, &format!("Вы настроили руками: {}{rest}.", lost[..shown].join(", ")));
+        ui.checkbox(&mut self.no_warnings, "Больше не предупреждать, пока программа открыта");
+        let mut close = false;
+        ui.horizontal(|ui| {
+            if ui.button("Оставить мои правки").clicked() {
+                self.no_warnings = false;
+                close = true;
+            }
+            if ui.button("Заменить").clicked() {
+                self.sweep_now(sweep.clone());
+                close = true;
+            }
+        });
+        note(ui, "Замену можно вернуть кнопкой «Отменить».");
         close
     }
 

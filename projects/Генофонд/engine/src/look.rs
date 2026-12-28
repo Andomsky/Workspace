@@ -1,11 +1,12 @@
 //! Внешний вид без формы: цвета из пигментов, брови, веснушки, морщины.
 
 use crate::camera::Camera;
+use crate::hair::Cut;
 use crate::marks::CENTRES;
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
-use genofond_core::{Aging, Part, Person, Sex, Slider, growth, marks};
+use genofond_core::{Aging, Part, Pelt, Person, Sex, Slider, growth, marks};
 use glam::{Mat4, Vec3};
 
 /// То же, что struct Scene в shader.wgsl.
@@ -30,41 +31,13 @@ pub struct Scene {
     gaze: [f32; 4],
     sky_top: [f32; 4],
     sky_bottom: [f32; 4],
+    flesh: [f32; 4],
+    pelt: [[f32; 4]; 2],
     freckles: [[f32; 4]; 2],
     patch_reach: [f32; 4],
     patch_centres: [[f32; 4]; CENTRES],
     patch_cloud: [f32; 4],
     moles: [[f32; 4]; MOLES],
-}
-
-/// Где кожа под причёской закрашена цветом волос: номер зоны для шейдера (`scalp_zone`).
-fn scalp_zone(style: &str) -> f32 {
-    match style {
-        "undercut" => 1.0,
-        "topknot" => 2.0,
-        "mohawk" => 3.0,
-        "balding" => 4.0,
-        "receding" => 5.0,
-        "monk" => 6.0,
-        "cornrows" => 7.0,
-        _ => 0.0,
-    }
-}
-
-/// То же для бороды (`beard_zone`). Щетина бледная, под настоящей бородой кожа закрашена плотно: +10.
-fn beard_zone(style: &str) -> f32 {
-    match style {
-        "none" => 0.0,
-        "stubble" => 1.0,
-        "wisp" => 2.0,
-        "goatee" | "vandyke" => 12.0,
-        "circle" => 13.0,
-        "chinstrap" => 14.0,
-        "sideburns" => 15.0,
-        "moustache" | "handlebar" | "walrus" => 16.0,
-        "pencil" => 17.0,
-        _ => 11.0,
-    }
 }
 
 /// Сколько родинок помещается на человеке: родовые и обычные вместе.
@@ -76,12 +49,18 @@ pub enum Outfit {
     #[default]
     Dressed,
     Linen,
+    /// Вместо белья у тех, кому нет 18: свободный комбинезон без рукавов, до колен.
+    Suit,
 }
 
 impl Outfit {
-    /// Персонажи младше 18 лет всегда одеты, что бы ни попросили.
+    /// Белья на персонажах младше 18 лет не бывает, что бы ни попросили: только комбинезон.
     pub fn allowed(self, p: &Person) -> Outfit {
-        if p.age < ADULT { Outfit::Dressed } else { self }
+        match self {
+            Outfit::Dressed => Outfit::Dressed,
+            _ if p.age < ADULT => Outfit::Suit,
+            _ => Outfit::Linen,
+        }
     }
 }
 
@@ -148,7 +127,7 @@ pub fn hair_color(p: &Person) -> Vec3 {
 /// Какая доля волос седеет при полной седине. То же число в шейдере.
 const GRAYED: f32 = 0.95;
 
-/// Где пробор: на сколько сдвинут от середины. 9 значит, что пробора нет.
+/// Где пробор: на сколько сдвинут от середины. 9 значит, что пробора нет. То же в инструменты/модель/hair.py.
 fn parting(style: &str) -> f32 {
     match style {
         "side" => 0.30,
@@ -158,9 +137,15 @@ fn parting(style: &str) -> f32 {
         "longcurls" => 0.10,
         "longwavy" => 0.22,
         "longside" => 0.34,
-        "long" | "twobraids" => 0.0,
+        "long" | "twobraids" | "rolled" | "halfbraid" | "templebraids" | "looped" | "ramshorns" | "crownbraid" | "doublebun" | "maidenbraid" => 0.0,
         _ => 9.0,
     }
+}
+
+/// Насколько закрашена кожа под бородой или усами: до 1 бледная щетина, больше 1 гуща волос.
+fn under(cut: Option<(&str, &Cut)>, p: &Person) -> f32 {
+    let strength = (0.35 + 0.65 * p.get(Slider::BeardDensity) / 100.0) * growth::beard_strength(p.age);
+    cut.map_or(0.0, |(_, c)| if c.shade < 1.0 { c.shade * strength } else { 1.0 + strength })
 }
 
 pub fn iris_color(p: &Person) -> Vec3 {
@@ -184,8 +169,9 @@ pub struct Eyes {
 pub const SUN: Vec3 = Vec3::new(0.46, 0.62, 0.64);
 
 #[allow(clippy::too_many_arguments)]
-pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop, outfit: Outfit, lash_kind: usize) -> Scene {
+pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop, outfit: Outfit, lash_kind: usize, growing: [Option<(&str, &Cut)>; 3]) -> Scene {
     let aging = Aging::of(p);
+    let pelt = Pelt::of(p);
     let skin = skin_color(p);
     let hair = hair_color(p);
     let child = 1.0 - smooth(4.0, 17.0, p.age);
@@ -221,17 +207,21 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.050 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [
             0.045 + 0.045 * p.signed(Slider::BrowSpacing),
-            (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p),
-            parting(growth::hairstyle(p)),
-            scalp_zone(growth::hairstyle(p)),
+            (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),
+            parting(growing[0].map_or("", |g| g.0)),
+            growing[0].map_or(0.0, |g| g.1.shade).max(0.85 * growth::stubble(p.unshaven)) * growth::scalp(p.age),
         ],
-        marks: [marks::freckles(p), beard_zone(growth::beard(p)), part(Slider::MolePlace), if growth::beard(p) == "none" { 0.0 } else { (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::beard_strength(p.age) }],
+        marks: [marks::freckles(p), under(growing[1], p), part(Slider::MolePlace), under(growing[2], p)],
         age: [aging.coarse, aging.fine, shape.moles.len().min(MOLES) as f32, aging.spots],
         gaze: with(gaze, lash_kind as f32),
-        sky_top: with(linear(backdrop.top), 0.0),
+        // Радужка почти взрослой величины уже в год, а сам глаз ещё мал: поэтому взгляд у детей такой большой.
+        sky_top: with(linear(backdrop.top), 1.0 + 0.15 * (1.0 - smooth(0.0, 13.0, p.age))),
         // У малышей брови светлые и редкие.
         sky_bottom: with(linear(backdrop.bottom), smooth(0.0, 7.0, p.age) * 0.72 + 0.28),
-        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.0, 0.0]] },
+        // Костлявость старых рук, соски (только у взрослых мужчин), комбинезон.
+        flesh: [aging.shrink, (outfit == Outfit::Linen && p.sex == Sex::Male && p.age >= ADULT) as u8 as f32, (outfit == Outfit::Suit) as u8 as f32, (pelt != Pelt::default()) as u8 as f32],
+        pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, part(Slider::MolePlace), 0.0]],
+        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), 0.0]] },
         patch_reach: shape.patches.reach.to_array(),
         patch_centres: shape.patches.centres.map(|c| c.to_array()),
         patch_cloud: shape.patches.cloud.to_array(),

@@ -15,6 +15,8 @@ pub enum Part {
     Ears,
     Body,
     Height,
+    /// Склонность горбиться в старости.
+    Posture,
     #[serde(alias = "skin")]
     SkinTone,
     EyeColor,
@@ -23,6 +25,9 @@ pub enum Part {
     HairKind,
     Beard,
     Graying,
+    Balding,
+    /// Волосы на груди, руках, ногах и спине.
+    BodyHair,
     Marks,
     /// Витилиго: болезнь кожи, поэтому отдельно от веснушек и родинок.
     Vitiligo,
@@ -40,9 +45,9 @@ pub enum Part {
 
 impl Part {
     /// Всё, что наследуется.
-    pub const ALL: [Part; 21] = [
-        Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body, Part::Height,
-        Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Marks, Part::Vitiligo, Part::Aging,
+    pub const ALL: [Part; 24] = [
+        Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body, Part::Height, Part::Posture,
+        Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Balding, Part::BodyHair, Part::Marks, Part::Vitiligo, Part::Aging,
         Part::FatPlace, Part::Breast, Part::Metabolism, Part::Obesity,
     ];
     /// Части, у которых форма зависит от основы народа.
@@ -58,12 +63,15 @@ impl Part {
             Part::Ears => "Уши",
             Part::Body => "Телосложение",
             Part::Height => "Рост",
+            Part::Posture => "Осанка в старости",
             Part::SkinTone => "Тон кожи",
             Part::EyeColor => "Цвет глаз",
             Part::HairColor => "Цвет волос",
             Part::HairKind => "Завиток и густота",
             Part::Beard => "Борода",
             Part::Graying => "Седина",
+            Part::Balding => "Облысение",
+            Part::BodyHair => "Волосы на теле",
             Part::Marks => "Веснушки и родинки",
             Part::Vitiligo => "Витилиго",
             Part::Aging => "Старение",
@@ -80,12 +88,15 @@ impl Part {
         use Slider::*;
         match slider {
             Height => Part::Height,
+            Stoop => Part::Posture,
             SkinTone | SkinWarmth | Blush | LipColor => Part::SkinTone,
             EyeDark | EyeGreen => Part::EyeColor,
             HairDark | HairRed => Part::HairColor,
             HairCurl | HairVolume => Part::HairKind,
             BeardDensity => Part::Beard,
             Graying => Part::Graying,
+            Balding | BaldingKind => Part::Balding,
+            BodyHair | BodyHairKind => Part::BodyHair,
             Freckles | Moles | FreckleKind | MoleKind => Part::Marks,
             Vitiligo | VitiligoKind => Part::Vitiligo,
             MolePlace | VitiligoPlace => Part::Asymmetry,
@@ -116,9 +127,9 @@ impl Part {
             Part::Nose => Group::Nose,
             Part::Mouth => Group::Mouth,
             Part::Ears => Group::Ears,
-            Part::Body | Part::Height => Group::Body,
+            Part::Body | Part::Height | Part::Posture => Group::Body,
             Part::SkinTone | Part::Marks | Part::Vitiligo | Part::Aging => Group::Skin,
-            Part::HairColor | Part::HairKind | Part::Beard | Part::Graying => Group::Hair,
+            Part::HairColor | Part::HairKind | Part::Beard | Part::Graying | Part::Balding | Part::BodyHair => Group::Hair,
             Part::FatPlace | Part::Breast | Part::Metabolism | Part::Obesity => Group::Fat,
             Part::Asymmetry => Group::Asymmetry,
         }

@@ -3,7 +3,7 @@
 
 use crate::marks;
 use crate::metabolism;
-use crate::peoples;
+use crate::{barber, pelt, peoples};
 use crate::person::{DYES, Mole, Person, Sex};
 use crate::place::SPOTS;
 use crate::sliders::Slider;
@@ -59,6 +59,7 @@ impl Random {
         peoples::dress(&mut p, self);
         self.colors(&mut p);
         marks::settle(&mut p, self);
+        pelt::settle(&mut p, self);
         // Родовые родинки на своих местах: у каждого четвёртого одна или две.
         if self.range(0.0, 1.0) < 0.25 {
             for _ in 0..1 + self.next() % 2 {
@@ -72,7 +73,7 @@ impl Random {
         let (weight, muscle) = metabolism::usual(&p);
         p.weight = self.bell(weight, 8.0).clamp(3.0, 98.0).round();
         p.muscle = self.bell(muscle, 8.0).clamp(3.0, 98.0).round();
-        peoples::groom(&mut p, self);
+        barber::groom(&mut p, self);
         // Туника любого цвета, штаны неяркие, сапоги кожаные.
         p.clothes = [&DYES[..], &DYES[5..], &DYES[6..9]].map(|dyes| *self.pick(dyes));
         p
@@ -94,7 +95,7 @@ impl Random {
         all
     }
 
-    /// Средние цвета по долям внешности: кожа, пигменты волос и глаз, завиток.
+    /// Средние цвета по долям внешности: кожа, пигменты волос и глаз. Здесь же завиток, облысение и осанка.
     fn colors(&mut self, p: &mut Person) {
         // Ползунок, середина и разброс у каждого народа. Светлые глаза и волосы почти только у европеоидов.
         let table = [
@@ -105,6 +106,10 @@ impl Random {
             (Slider::EyeDark, [97.0, 95.0, 42.0], [4.0, 5.0, 25.0]),
             (Slider::EyeGreen, [40.0, 40.0, 38.0], [20.0, 20.0, 26.0]),
             (Slider::HairCurl, [90.0, 8.0, 30.0], [7.0, 7.0, 15.0]),
+            // Сверено с частотой облысения по десятилетиям жизни, см. KNOWLEDGE.md.
+            (Slider::Balding, [30.0, 28.0, 55.0], [38.0, 42.0, 35.0]),
+            (Slider::BaldingKind, [40.0; 3], [28.0; 3]),
+            (Slider::Stoop, [50.0; 3], [28.0; 3]),
         ];
         for (slider, means, spreads) in table {
             let mix = |of: [f32; 3]| -> f32 { of.iter().zip(p.ancestry).map(|(m, a)| m * a).sum() };

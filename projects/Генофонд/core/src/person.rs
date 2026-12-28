@@ -13,33 +13,6 @@ pub enum Sex {
     Male,
 }
 
-/// Причёски: имя для файлов и название. Линии прядей лежат в данных модели под теми же именами.
-pub const HAIRSTYLES: [(&str, &str); 46] = [
-    ("bald", "Без волос"), ("buzz", "Ёжик"), ("crop", "Короткая"), ("caesar", "Цезарь"), ("undercut", "Выбритые виски"), ("side", "Набок"),
-    ("quiff", "Кок"), ("spiky", "Торчком"), ("messy", "Растрёпанные"), ("back", "Назад"), ("pixie", "Пикси"), ("bowl", "Под горшок"), ("mohawk", "Ирокез"),
-    ("receding", "С залысинами"), ("balding", "Лысина"), ("monk", "Тонзура"),
-    ("fringe", "С чёлкой"), ("bob", "Каре"), ("bobfringe", "Каре с чёлкой"), ("shoulder", "До плеч"), ("wavy", "Волны"), ("backlong", "Назад до плеч"),
-    ("long", "Длинные"), ("longfringe", "Длинные с чёлкой"), ("longwavy", "Длинные волны"), ("longside", "Длинные набок"), ("halfup", "Полухвост"),
-    ("ponytail", "Хвост"), ("lowpony", "Низкий хвост"), ("topknot", "Узел на макушке"), ("highbun", "Высокий пучок"), ("bun", "Пучок"), ("lowbun", "Низкий пучок"),
-    ("braid", "Коса"), ("sidebraid", "Коса на плече"), ("twobraids", "Две косы"), ("crownbraid", "Коса венцом"),
-    ("shortcurls", "Короткие кудри"), ("curly", "Кудри"), ("longcurls", "Длинные кудри"), ("shortafro", "Короткое афро"), ("afro", "Афро"), ("puffs", "Два шара"),
-    ("cornrows", "Косички по голове"), ("boxbraids", "Афрокосы"), ("locs", "Дреды"),
-];
-/// Полки, по которым причёски разложены в редакторе: название и номер первой причёски.
-pub const SHELVES: [(&str, usize); 6] = [("Короткие", 0), ("С лысиной", 13), ("Средние", 16), ("Длинные", 22), ("Собранные", 26), ("Кудри и афро", 37)];
-
-/// На какой полке лежит причёска с этим номером.
-pub fn shelf(style: usize) -> usize {
-    SHELVES.iter().rposition(|s| s.1 <= style).unwrap_or(0)
-}
-
-/// Бороды и усы.
-pub const BEARDS: [(&str, &str); 18] = [
-    ("none", "Нет"), ("stubble", "Щетина"), ("short", "Короткая"), ("medium", "Средняя"), ("full", "Полная"), ("long", "Длинная"), ("forked", "Раздвоенная"), ("braided", "Заплетённая"),
-    ("goatee", "Эспаньолка"), ("circle", "Вокруг рта"), ("vandyke", "Клинышком"), ("chinstrap", "По краю челюсти"), ("sideburns", "Бакенбарды"), ("wisp", "Редкая прядь"),
-    ("moustache", "Усы"), ("handlebar", "Закрученные усы"), ("walrus", "Моржовые усы"), ("pencil", "Тонкие усы"),
-];
-
 /// Краски для одежды: растительные красители, некрашеный лён и кожа.
 pub const DYES: [[u8; 3]; 10] = [
     [74, 104, 140], [128, 52, 48], [74, 106, 74], [190, 150, 78], [104, 78, 116],
@@ -50,6 +23,8 @@ pub const MAX_AGE: f32 = 100.0;
 /// С этого возраста персонажа можно показать в белье. Младше он всегда одет.
 pub const ADULT: f32 = 18.0;
 pub const MAX_MOLES: usize = 10;
+/// Через месяц щетина уже не щетина, а короткие волосы: дальше начинается рост причёски.
+pub const MAX_UNSHAVEN: f32 = 30.0;
 
 /// Родинка с точным местом: точка на теле нейтрального человека, в десятках сантиметров.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -65,7 +40,7 @@ pub const NOTICEABLE: f32 = 20.0;
 pub const DIFFERENCES: usize = 3;
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, remote = "Self")]
 pub struct Person {
     pub name: String,
     #[serde(skip_serializing_if = "is_human")]
@@ -81,8 +56,14 @@ pub struct Person {
     /// Части со своей основой, не как у всего лица: например, нос от другого народа.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bases: BTreeMap<Part, [f32; 3]>,
+    /// Имена из `barber.rs`. Усы отдельно: их выбирают к любой бороде, кроме той, что уже с усами.
     pub hairstyle: String,
     pub beard: String,
+    #[serde(default)]
+    pub moustache: String,
+    /// Сколько дней прошло после бритья и стрижки, от 0 до `MAX_UNSHAVEN`: проступает щетина.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub unshaven: f32,
     /// Родовые родинки: каждая на своём месте, как татуировка. Не больше `MAX_MOLES`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub moles: Vec<Mole>,
@@ -103,8 +84,10 @@ impl Default for Person {
             muscle: 50.0,
             ancestry: [0.0, 0.0, 1.0],
             bases: BTreeMap::new(),
-            hairstyle: "bob".into(),
+            hairstyle: "long".into(),
             beard: "none".into(),
+            moustache: "none".into(),
+            unshaven: 0.0,
             moles: vec![],
             clothes: [[74, 104, 140], [92, 78, 66], [70, 50, 38]],
             values: Slider::ALL.map(|s| s.info().default),
@@ -172,6 +155,49 @@ impl Person {
     }
 }
 
+impl Serialize for Person {
+    fn serialize<S: Serializer>(&self, out: S) -> Result<S::Ok, S::Error> {
+        Person::serialize(self, out)
+    }
+}
+
+impl<'de> Deserialize<'de> for Person {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Person, D::Error> {
+        let mut p = Person::deserialize(input)?;
+        p.renew();
+        Ok(p)
+    }
+}
+
+impl Person {
+    /// Переводит персонажей, сохранённых раньше. Усы были видом бороды, лысина отдельной причёской.
+    fn renew(&mut self) {
+        let old = self.moustache.is_empty();
+        if old {
+            let only = ["moustache", "handlebar", "walrus", "pencil"].contains(&self.beard.as_str());
+            let with = ["short", "medium", "full", "long", "forked", "braided"].contains(&self.beard.as_str());
+            self.moustache = if only { std::mem::replace(&mut self.beard, "none".into()) } else if with { "moustache".into() } else { "none".into() };
+        }
+        if old {
+            // Наклон глаз и складки века стояли наоборот, а внутренний уголок был перепутан с внешним.
+            // Переворачиваем числа, и лицо остаётся прежним.
+            for s in [Slider::EyeTilt, Slider::LidAngle] {
+                self.set(s, 100.0 - self.get(s));
+            }
+            self.values.swap(Slider::EyeInnerCorner as usize, Slider::EyeOuterCorner as usize);
+        }
+        // Столько лет назад начал лысеть тот, у кого сейчас залысины или один венчик.
+        if let Some(years) = [("receding", 14.0), ("balding", 32.0)].iter().find(|s| s.0 == self.hairstyle).map(|s| s.1) {
+            self.hairstyle = "crop".into();
+            self.set(Slider::Balding, (95.0 - self.age + years) / 0.8);
+        }
+    }
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v < 0.05
+}
+
 fn is_human(race: &str) -> bool {
     race == "human"
 }
@@ -216,17 +242,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_hairstyle_lies_on_its_shelf() {
-        let of = |name: &str| SHELVES[shelf(HAIRSTYLES.iter().position(|s| s.0 == name).unwrap())].0;
-        assert_eq!([of("bald"), of("mohawk"), of("receding"), of("monk"), of("fringe"), of("backlong"), of("long"), of("longside"), of("halfup"), of("crownbraid"), of("shortcurls"), of("locs")],
-            ["Короткие", "Короткие", "С лысиной", "С лысиной", "Средние", "Средние", "Длинные", "Длинные", "Собранные", "Собранные", "Кудри и афро", "Кудри и афро"]);
-        for list in [&HAIRSTYLES[..], &BEARDS[..]] {
-            let names: std::collections::HashSet<&str> = list.iter().flat_map(|s| [s.0, s.1]).collect();
-            assert_eq!(names.len(), list.len() * 2, "одинаковые имена");
-        }
-    }
-
-    #[test]
     fn small_or_few_changes_make_a_double() {
         let a = Person::default();
         let mut b = a.clone();
@@ -265,6 +280,19 @@ mod tests {
         assert!(p.bases.is_empty(), "основа совпала с лицом, отдельная не нужна");
         p.set_base(Part::HairColor, [1.0, 0.0, 0.0]);
         assert!(p.bases.is_empty(), "у цвета основы нет");
+    }
+
+    #[test]
+    fn people_saved_before_separate_moustaches_look_the_same() {
+        let load = |json: &str| -> Person { serde_json::from_str(json).unwrap() };
+        let p = load(r#"{"beard":"walrus","hairstyle":"balding","age":60,"sex":"male"}"#);
+        assert_eq!((p.beard.as_str(), p.moustache.as_str(), p.hairstyle.as_str()), ("none", "walrus", "crop"));
+        assert!(crate::Balding::of(&p).bare() > 0.8, "лысина осталась лысиной");
+        let p = load(r#"{"values":{"eye_tilt":80,"eye_inner_corner":10}}"#);
+        assert_eq!((p.get(Slider::EyeTilt), p.get(Slider::EyeInnerCorner), p.get(Slider::EyeOuterCorner)), (20.0, 50.0, 10.0), "наклон глаз был перевёрнут");
+        assert_eq!(load(r#"{"beard":"full"}"#).moustache, "moustache");
+        let chosen = Person { beard: "full".into(), moustache: "none".into(), ..Default::default() };
+        assert_eq!(load(&serde_json::to_string(&chosen).unwrap()), chosen, "сбритые усы не возвращаются");
     }
 
     #[test]

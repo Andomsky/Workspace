@@ -26,7 +26,7 @@ impl Camera {
     /// Встаёт так, чтобы лицо, бюст или весь человек помещались в кадр.
     pub fn frame(shape: &Shape, face: Vec3, framing: Framing, aspect: f32) -> Camera {
         let top = shape.height_cm * CM;
-        let head = 2.2 * shape.head_scale;
+        let head = 1.05 * shape.head_tall;
         let (target, height, width) = match framing {
             Framing::Face => (face, head * 1.34, head * 1.06),
             Framing::Bust => (face - Vec3::Y * head * 0.30, head * 2.1, head * 1.9),

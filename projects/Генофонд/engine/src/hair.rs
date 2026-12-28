@@ -2,6 +2,7 @@
 //! Здесь из них собираются ленты и жгуты, когда причёску выбрали. Прядь это выпуклая лента с острым
 //! концом, по три точки в ряд; коса и дреды это жгуты. Ёжик и афро хранятся готовой поверхностью.
 
+use crate::roots::{Baldness, Roots};
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
 
@@ -50,12 +51,24 @@ pub struct Cut {
     pub corners: std::ops::Range<usize>,
     /// Сколько первых прядей это сама причёска: коса, пучок, хвост.
     pub firm: usize,
+    /// Карта мест, где растут волосы, и насколько закрашена кожа: у причёски вокруг них (щетина), у бороды под ними.
+    pub map: usize,
+    pub shade: f32,
 }
 
-/// Все причёски и бороды.
+impl Cut {
+    /// Одна краска на коже, без прядей: бритая голова или щетина.
+    pub fn is_bare(&self) -> bool {
+        self.strands.is_empty() && self.cloud.is_empty()
+    }
+}
+
+/// Все причёски, бороды и усы.
 pub struct Salon {
     pub hair: HashMap<String, Cut>,
     pub beards: HashMap<String, Cut>,
+    pub moustaches: HashMap<String, Cut>,
+    pub roots: Roots,
     /// Сколько рядов, сколько сторон у жгута (0 у ленты), оттенок и выпуклость; первый ряд пряди.
     pub strands: Vec<([u8; 4], usize)>,
     pub rest: Vec<Vec3>,
@@ -70,7 +83,8 @@ pub struct Salon {
 
 impl Salon {
     /// Собирает причёску. `rest` это нейтральный человек, `curl` завиток его волос, 0..1.
-    pub fn weave(&self, cut: &Cut, rest: &[Vec3], curl: f32) -> Hair {
+    /// Прядей, у которых корни на лысине, уже нет. Коса и пучок остаются: их собрали из того, что есть.
+    pub fn weave(&self, cut: &Cut, rest: &[Vec3], curl: f32, bald: Baldness) -> Hair {
         let mut out = Hair { points: vec![], triangles: self.cloud_triangles[cut.corners.clone()].to_vec(), ends: vec![], firm: cut.firm };
         let points: Vec<Vec3> = self.cloud[cut.cloud.clone()].iter().map(|c| c.0).collect();
         let normals = crate::shape::normals(&points, &self.cloud_triangles[cut.corners.clone()]);
@@ -78,11 +92,19 @@ impl Salon {
             let hold = self.hold(rest, *p);
             // Направления у облака нет, берём вниз по голове: от него зависит только блик.
             let tangent = normals[i].cross((*p - Vec3::new(0.0, 8.38, 0.10)).cross(normals[i])).normalize_or(Vec3::NEG_Y);
-            out.points.push(HairPoint { tangent, look: [102, *shade, *ao, steady(*p)], uv: Vec2::ZERO, ..hold });
+            // Где волос не осталось, облако уходит под кожу. Чуть раньше, чем кончаются корни: край
+            // лысины рисует кожа, а не крупные треугольники облака.
+            let sunk = 1.0 - ((bald.kept(*p) - 0.35) / 0.60).clamp(0.0, 1.0);
+            out.points.push(HairPoint { rest: *p - (*p - rest[hold.near[0] as usize]) * sunk - crate::roots::way(*p) * 0.06 * sunk, tangent, look: [102, *shade, *ao, steady(*p)], uv: Vec2::ZERO, ..hold });
         }
         out.ends.push(out.triangles.len() as u32);
         for (k, ([rows, sides, shade, arch], first)) in self.strands[cut.strands.clone()].iter().enumerate() {
-            self.strand(&mut out, rest, *first..first + *rows as usize, *sides as usize, *shade, *arch as f32 / 200.0, (k * 16 % 4000 + 8) as f32, curl);
+            // Тугие кудри пышнее прямых волос, поэтому прядей им нужно на четверть меньше.
+            let dice = (k as f32 * 0.618_034).fract();
+            let bushy = *sides == 0 && dice > 1.0 - 0.25 * curl;
+            if k < cut.firm || !bushy && bald.kept(self.rest[*first]) > dice.max(0.4) {
+                self.strand(&mut out, rest, *first..first + *rows as usize, *sides as usize, *shade, *arch as f32 / 200.0, (k * 16 % 4000 + 8) as f32, curl);
+            }
             out.ends.push(out.triangles.len() as u32);
         }
         out
@@ -247,10 +269,10 @@ mod tests {
     #[test]
     fn hair_leaves_the_face_open() {
         let m = Model::load();
-        for (kind, set) in [("причёска", &m.salon.hair), ("борода", &m.salon.beards)] {
+        for (kind, set) in [("причёска", &m.salon.hair), ("борода", &m.salon.beards), ("усы", &m.salon.moustaches)] {
             for (name, cut) in set {
                 for curl in [0.0, 0.5, 1.0] {
-                    let hair = m.salon.weave(cut, &m.rest, curl);
+                    let hair = m.salon.weave(cut, &m.rest, curl, Baldness::default());
                     let over = |x: f32, y: f32, a: f32, b: f32| hair.points.iter().filter(|p| p.rest.z > 1.0 && ((p.rest.x.abs() - x) / a).powi(2) + ((p.rest.y - y) / b).powi(2) < 1.0).count();
                     assert!(over(0.289, 7.392, 0.13, 0.07) == 0, "{kind} {name}, завиток {curl}: перед глазами {} точек", over(0.289, 7.392, 0.13, 0.07));
                     let mouth = over(0.0, 6.70, 0.16, 0.03);
@@ -266,8 +288,10 @@ mod tests {
     fn curl_bends_loose_strands_only() {
         let m = Model::load();
         let path = |name: &str, curl: f32| -> f32 {
-            let h = m.salon.weave(&m.salon.hair[name], &m.rest, curl);
-            h.points.windows(4).filter(|w| w[3].uv.y > w[0].uv.y).map(|w| w[0].tangent.angle_between(w[3].tangent)).sum::<f32>()
+            let h = m.salon.weave(&m.salon.hair[name], &m.rest, curl, Baldness::default());
+            // На одну прядь: у тугих кудрей самих прядей меньше.
+            let drawn = h.ends.windows(2).filter(|w| w[1] > w[0]).count() as f32;
+            h.points.windows(4).filter(|w| w[3].uv.y > w[0].uv.y).map(|w| w[0].tangent.angle_between(w[3].tangent)).sum::<f32>() / drawn
         };
         for name in ["long", "crop", "bob", "shoulder"] {
             let steps = [0.0, 0.25, 0.5, 0.75, 1.0].map(|c| path(name, c));

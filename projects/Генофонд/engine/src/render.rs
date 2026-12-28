@@ -2,14 +2,17 @@
 
 use crate::camera::{Camera, Framing};
 use crate::look::{self, Backdrop, Eyes, Outfit, Scene};
-use crate::hair::Hair;
+use crate::hair::{Cut, Hair};
+use crate::roots::{Baldness, TALL, WIDE, Zones};
 use crate::model::{LASH, Model, Wrinkles};
 use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use crate::waist::{self, Strap};
 use bytemuck::{Pod, Zeroable};
-use genofond_core::{Aging, Person, Sex, Slider, growth, lashes};
+use genofond_core::barber::ChildHair;
+use genofond_core::{Aging, Balding, Person, Sex, Slider, growth, lashes};
 use glam::{Mat4, Vec3};
+use std::collections::HashMap;
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
@@ -41,7 +44,7 @@ struct Fixed {
     weight: [u8; 4],
     masks: [u8; 4],
     edge: f32,
-    /// Направление пряди, у кожи и одежды пусто.
+    /// Направление пряди. У кожи здесь одно число: насколько она закрыта детским комбинезоном.
     tangent: [f32; 3],
     cover: [u8; 4],
 }
@@ -76,6 +79,8 @@ pub struct Renderer {
     model: Arc<Model>,
     shape: Shape,
     person: Option<Person>,
+    /// Какие причёски можно детям: правило мира.
+    rules: ChildHair,
     scene: wgpu::Buffer,
     bones: wgpu::Buffer,
     moving: wgpu::Buffer,
@@ -88,9 +93,11 @@ pub struct Renderer {
     parts: Vec<(&'static str, wgpu::RenderPipeline, std::ops::Range<u32>)>,
     hair_pipeline: wgpu::RenderPipeline,
     lash_pipeline: wgpu::RenderPipeline,
-    /// Причёска и борода текущего человека.
-    /// Причёска и борода: буферы, точки и завиток, с которым их собрали.
-    pieces: [Option<(Piece, Hair, u8)>; 2],
+    /// Причёска, борода и усы: буферы, точки, завиток и облысение, с которыми их собрали.
+    pieces: [Option<(Piece, Hair, u8, Baldness)>; 3],
+    /// Карта корней этого человека и то, для чего её нарисовали.
+    roots: wgpu::Texture,
+    rooted: Option<(Zones, Baldness)>,
     lashes: Piece,
     belt: Belt,
     floor: wgpu::RenderPipeline,
@@ -120,7 +127,7 @@ impl Renderer {
         let moving = buffer("moving", (count * size_of::<Moving>()) as u64, wgpu::BufferUsages::VERTEX);
         let fixed: Vec<Fixed> = (0..count).map(|i| Fixed {
             rest: model.rest[i].into(), bone: model.bone[i], weight: model.weight[i], masks: model.masks[i],
-            edge: model.edge[i], tangent: [0.0; 3], cover: { let [dressed, shorts, top] = model.cover[i]; [dressed, shorts, top, model.fat_places[i][0]] },
+            edge: model.edge[i], tangent: [model.cover[i][3] as f32 / 255.0, 0.0, 0.0], cover: { let [dressed, shorts, top, _] = model.cover[i]; [dressed, shorts, top, model.fat_places[i][0]] },
         }).collect();
         let fixed = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fixed"), contents: bytemuck::cast_slice(&fixed), usage: wgpu::BufferUsages::VERTEX,
@@ -166,6 +173,12 @@ impl Renderer {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
@@ -197,6 +210,7 @@ impl Renderer {
         });
         let lash_art = lash_texture(device, queue, &model.lash_art)
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+        let roots = texture(device, "roots", (WIDE as u32, TALL as u32), 1, COLOR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
         let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shadow"),
             layout: &shadow_layout,
@@ -206,6 +220,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&wrinkles) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&wrinkle_sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&lash_art) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&roots.create_view(&Default::default())) },
             ],
         });
 
@@ -242,7 +257,7 @@ impl Renderer {
             })
         };
         let parts = [("skin", "fs_skin"), ("eye_l", "fs_eye"), ("eye_r", "fs_eye"), ("shirt", "fs_shirt"), ("skirt", "fs_shirt"), ("trousers", "fs_trousers"),
-            ("shorts", "fs_linen"), ("top", "fs_linen")]
+            ("shorts", "fs_linen"), ("top", "fs_linen"), ("suit", "fs_suit")]
             .map(|(part, entry)| (part, pipeline("vs_body", Some(entry), &body, None, true), model.part(part)))
             .into();
         let person = Person::default();
@@ -250,13 +265,16 @@ impl Renderer {
             shadow: pipeline("vs_shadow", None, &body, None, true),
             hair_pipeline: pipeline("vs_hair", Some("fs_hair"), &body, None, true),
             lash_pipeline: pipeline("vs_body", Some("fs_lash"), &body, Some(wgpu::BlendState::ALPHA_BLENDING), false),
-            lashes: Piece::new(device, "lash", &model.lashes, &model),
+            lashes: Piece::new(device, "lash", &model.lashes, &model, true),
             belt: Belt::new(device, pipeline("vs_body", Some("fs_belt"), &body, None, true), &model),
-            pieces: [None, None],
+            pieces: [None, None, None],
+            roots,
+            rooted: None,
             floor: pipeline("vs_floor", Some("fs_floor"), &[], Some(wgpu::BlendState::ALPHA_BLENDING), false),
             sky: pipeline("vs_sky", Some("fs_sky"), &[], None, false),
             shape: Shape::new(&model, &person),
             person: None,
+            rules: ChildHair::default(),
             device: device.clone(),
             queue: queue.clone(),
             model, scene, bones, moving, fixed, index, common, shadow_view, shadow_group, parts,
@@ -278,6 +296,14 @@ impl Renderer {
         let motion = Motion { stoop: self.person.as_ref().map_or(0.0, pose::stoop), ..Default::default() };
         let bones = pose::bones(&self.model, &self.shape, motion);
         Camera::frame(&self.shape, pose::face(&self.model, &self.shape, &bones), framing, aspect)
+    }
+
+    /// Меняет правило, какие причёски носят дети.
+    pub fn set_rules(&mut self, rules: &ChildHair) {
+        if self.rules != *rules {
+            self.rules = rules.clone();
+            self.person = None;
+        }
     }
 
     /// Пересчитывает форму, если человек изменился.
@@ -302,21 +328,35 @@ impl Renderer {
         let beard = person.signed(Slider::BeardDensity);
         // Прямые волосы до 22, дальше волна и кудри. Шаг в 3 единицы: чаще пересобирать пряди незачем.
         let curl = ((person.get(Slider::HairCurl) - 22.0) / 3.0).max(0.0) as u8;
-        for (slot, name, set, spread, share) in [
-            (0, growth::hairstyle(person), &model.salon.hair, if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }, 1.0 + 0.45 * thick.min(0.0)),
-            (1, growth::beard(person), &model.salon.beards, beard * 0.25 - 0.10 * (1.0 - growth::beard_strength(person.age)), (0.92 + 0.62 * beard.min(0.10)) * growth::beard_strength(person.age)),
-        ] {
-            let Some(cut) = set.get(name) else {
+        let bald = Baldness(Balding::of(person).rounded());
+        let bushy = (beard * 0.25 - 0.10 * (1.0 - growth::beard_strength(person.age)), (0.92 + 0.62 * beard.min(0.10)) * growth::beard_strength(person.age));
+        let rules = self.rules.clone();
+        let cuts = growing(&model, person, &rules);
+        for (slot, (cut, (spread, share))) in cuts.into_iter().zip([(if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }, 1.0 + 0.45 * thick.min(0.0)), bushy, bushy]).enumerate() {
+            let Some((name, cut)) = cut.filter(|c| !c.1.is_bare()) else {
                 self.pieces[slot] = None;
                 continue;
             };
-            if self.pieces[slot].as_ref().is_none_or(|p| p.0.name != name || p.2 != curl) {
-                let hair = model.salon.weave(cut, &model.rest, curl as f32 / 26.0);
-                self.pieces[slot] = Some((Piece::new(&self.device, name, &hair, &model), hair, curl));
+            let bald = if slot == 0 { bald } else { Baldness::default() };
+            if self.pieces[slot].as_ref().is_none_or(|p| p.0.name != name || p.2 != curl || p.3 != bald) {
+                let hair = model.salon.weave(cut, &model.rest, curl as f32 / 26.0, bald);
+                self.pieces[slot] = Some((Piece::new(&self.device, name, &hair, &model, slot > 0), hair, curl, bald));
             }
-            let (piece, hair, _) = self.pieces[slot].as_mut().expect("причёску только что собрали");
+            let (piece, hair, ..) = self.pieces[slot].as_mut().expect("причёску только что собрали");
             piece.count = hair.corners(share);
             show(piece, hair, spread);
+        }
+        // Кожа между прядями: где корни, где щетина, где уже лысина.
+        let map = |slot: usize| cuts[slot].map(|c| c.1.map);
+        let zones = Zones { hair: map(0).filter(|_| self.pieces[0].is_some()), scalp: model.salon.hair["bald"].map, face: model.salon.beards["stubble"].map, beard: map(1), moustache: map(2) };
+        if self.rooted != Some((zones, bald)) {
+            self.queue.write_texture(
+                self.roots.as_image_copy(),
+                bytemuck::cast_slice(&model.salon.roots.paint(zones, bald)),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(WIDE as u32 * 4), rows_per_image: None },
+                wgpu::Extent3d { width: WIDE as u32, height: TALL as u32, depth_or_array_layers: 1 },
+            );
+            self.rooted = Some((zones, bald));
         }
         self.person = Some(person.clone());
     }
@@ -338,7 +378,7 @@ impl Renderer {
         let aspect = size.0 as f32 / size.1 as f32;
         let outfit = frame.outfit.allowed(&person);
         let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop, outfit,
-            lashes::set(&person) * lashes::KINDS + lashes::shown(&person));
+            lashes::set(&person) * lashes::KINDS + lashes::shown(&person), growing(&self.model, &person, &self.rules));
         self.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(&person)), ..frame.motion };
         let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
@@ -347,6 +387,7 @@ impl Renderer {
             "shirt" | "skirt" | "trousers" => outfit == Outfit::Dressed,
             "shorts" => outfit == Outfit::Linen,
             "top" => outfit == Outfit::Linen && person.sex == Sex::Female,
+            "suit" => outfit == Outfit::Suit,
             _ => true,
         };
 
@@ -448,6 +489,7 @@ impl Renderer {
             Outfit::Dressed => &["shirt", "skirt", "trousers"],
             Outfit::Linen if person.sex == Sex::Female => &["shorts", "top"],
             Outfit::Linen => &["shorts"],
+            Outfit::Suit => &["suit"],
         };
         let covered = cloth.iter().filter_map(|part| hit(part)).any(|c| c.0 < skin.0 + 0.3);
         (!covered).then_some(skin.1)
@@ -462,12 +504,22 @@ impl Renderer {
 }
 
 impl Piece {
-    fn new(device: &wgpu::Device, name: &str, hair: &Hair, model: &Model) -> Piece {
-        let bones = model.hair_bones;
+    /// `on_face`: борода, усы и ресницы целиком движутся за головой.
+    fn new(device: &wgpu::Device, name: &str, hair: &Hair, model: &Model, on_face: bool) -> Piece {
+        let head = model.hair_bones[0];
         let fixed: Vec<Fixed> = hair.points.iter().map(|p| {
             let [along, shade, ao, hold] = p.look;
+            // Прядь на спине гнётся вместе с ней, иначе у сутулых спина протыкала бы причёску.
+            // Висящая рядом с шеей и локоны спереди движутся за головой.
+            let (free, ahead) = (((1.0 - p.follow) / 0.4).clamp(0.0, 1.0), ((p.rest.z - 0.55) / 0.40).clamp(0.0, 1.0));
+            let hold = if on_face { 255 } else { (hold as f32 * free).max(255.0 * ahead) as u32 };
+            let skin = p.near[0] as usize;
+            let (mut bone, mut weight) = (model.bone[skin], model.weight[skin].map(|w| (w as u32 * (255 - hold) / 255) as u8));
+            let slot = (0..4).find(|&k| bone[k] == head).unwrap_or_else(|| (0..4).min_by_key(|&k| weight[k]).expect("у точки четыре кости"));
+            (bone[slot], weight[slot]) = (head, 0);
+            weight[slot] = 255 - weight.iter().sum::<u8>();
             // Ресницы моргают вместе с веком, у волос на этом месте лежит направление пряди.
-            Fixed { rest: p.rest.into(), bone: [bones[0], bones[1], 0, 0], weight: [hold, 255 - hold, 0, 0],
+            Fixed { rest: p.rest.into(), bone, weight,
                     masks: [along, shade, ao, 0], tangent: p.tangent.into(),
                     // У волос здесь место на развёртке пряди: поперёк и вдоль (двумя байтами).
                     edge: p.uv.x, cover: { let [low, high] = ((p.uv.y * 16.0) as u16).to_le_bytes(); [high, low, 0, 0] } }
@@ -553,6 +605,12 @@ fn wrinkle_texture(device: &wgpu::Device, queue: &wgpu::Queue, map: &Wrinkles) -
         size = half;
     }
     texture
+}
+
+/// Что растёт на этом человеке: причёска, борода и усы вместе с именами. Чего нет, то `None`.
+fn growing<'a>(model: &'a Model, p: &'a Person, rules: &ChildHair) -> [Option<(&'a str, &'a Cut)>; 3] {
+    let find = |set: &'a HashMap<String, Cut>, name: &'a str| set.get(name).map(|cut| (name, cut));
+    [find(&model.salon.hair, growth::hairstyle(p, rules)), find(&model.salon.beards, growth::beard(p)), find(&model.salon.moustaches, growth::moustache(p))]
 }
 
 /// Ресницы: каждый вид отдельным слоем и со своими уменьшенными копиями. Издалека ресницы тоньше точки

@@ -2,7 +2,6 @@
 
 use crate::model::Model;
 use crate::shape::Shape;
-use genofond_core::{Person, aging::Aging};
 use glam::{Mat4, Quat, Vec3};
 
 /// Что сейчас делает персонаж.
@@ -16,11 +15,8 @@ pub struct Motion {
     pub stoop: f32,
 }
 
-/// Своя сутулость человека. Сначала спина чуть сутулится, у глубоких стариков скрючивается.
-pub fn stoop(person: &Person) -> f32 {
-    let a = Aging::of(person);
-    a.sag.min(1.2) * 0.35 + a.bone * 1.25
-}
+/// Своя сутулость человека: зависит от возраста и генов.
+pub use genofond_core::posture::stoop;
 
 /// Матрица одной точки: смесь костей, за которыми она движется.
 pub fn blend(model: &Model, bones: &[Mat4], point: usize) -> Mat4 {
@@ -40,6 +36,12 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     let sway_back = ((shape.belly - 0.50) / 1.6).clamp(0.0, 1.25);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
     let mut open = 0.0;
+    // Кисть висит свободно: ладонь повёрнута к бедру, тыльная сторона наружу и чуть вперёд.
+    let palm = |left: f32| {
+        let side = if left > 0.0 { "_l" } else { "_r" };
+        let [wrist, index, pinky] = ["hand", "index_01", "pinky_01"].map(|b| joint(model.bone_index(&format!("{b}{side}"))).0);
+        (index - wrist).cross(pinky - wrist).normalize_or(Vec3::X) * left
+    };
 
     for (i, bone) in model.bones.iter().enumerate() {
         let (start, end) = joint(i);
@@ -53,14 +55,21 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                 let p = bone.parent.expect("плечо держится за ключицу");
                 let shoulder = place[p] + turn[p] * (start - joint(p).0);
                 open = sides.arm(Vec3::new(shoulder.x * left, start.y, 0.0));
-                toward(open + breath * 0.004, -1.0, -0.04)
+                toward(open + breath * 0.004, -1.0, -0.055)
             }
-            "lowerarm" => toward(open * 0.85 - 0.035, -1.0, 0.24 + 0.22 * motion.stoop),
-            "hand" => parent * Quat::from_rotation_z(-0.06 * left),
+            "lowerarm" => {
+                let hang = toward(open * 0.70 - 0.035, -1.0, 0.13 + 0.26 * motion.stoop);
+                hang * Quat::from_axis_angle(direction, 0.45 * twist(hang, direction, palm(left), left))
+            }
+            "hand" => {
+                let turned = parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left));
+                turned * Quat::from_axis_angle(palm(left).cross(direction).normalize_or(Vec3::X), 0.10)
+            }
             "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop),
             "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop),
             "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left),
-            "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.13) * left),
+            // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают.
+            "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.185) * left) * Quat::from_rotation_y(-0.03 * left),
             _ => match name {
                 "pelvis" => Quat::from_rotation_x(0.13 * sway_back),
                 "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back),
@@ -71,9 +80,27 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                 _ if is_finger(name) => {
                     let (index, pinky) = (joint(model.bone_index(&format!("index_01{}", &name[name.len() - 2..]))).0,
                                           joint(model.bone_index(&format!("pinky_01{}", &name[name.len() - 2..]))).0);
-                    let across = (index - pinky).normalize_or(Vec3::Z);
-                    let curl = if name.starts_with("thumb") { 0.05 } else { 0.16 };
-                    parent * Quat::from_axis_angle(across * left, curl)
+                    // Вокруг этой оси пальцы сгибаются к ладони.
+                    let across = (pinky - index).normalize_or(Vec3::Z);
+                    // Расслабленные пальцы полусогнуты, мизинец сильнее указательного, и не растопырены.
+                    let finger = ["index", "middle", "ring", "pinky"].iter().position(|f| name.starts_with(f));
+                    let first = name.contains("_01");
+                    let Some(finger) = finger else {
+                        // Большой палец лежит вдоль ладони.
+                        let near = Quat::from_rotation_arc(direction, direction.lerp((index - joint(model.bone_index(&format!("thumb_01{}", &name[name.len() - 2..]))).0).normalize_or(direction), 0.35).normalize());
+                        turn[i] = parent * if first { near } else { Quat::from_axis_angle(across * left, 0.10) };
+                        place[i] = place[bone.parent.expect("палец растёт из кисти")] + turn[bone.parent.expect("палец растёт из кисти")] * (start - joint(bone.parent.expect("палец растёт из кисти")).0);
+                        continue;
+                    };
+                    let curl = if first { [0.17, 0.22, 0.27, 0.32][finger] } else if name.contains("_02") { [0.30, 0.35, 0.39, 0.42][finger] } else { 0.18 };
+                    let bend = Quat::from_axis_angle(across * left, curl);
+                    if first {
+                        let middle = joint(model.bone_index(&format!("middle_01{}", &name[name.len() - 2..])));
+                        let along = (middle.1 - middle.0).normalize_or(direction);
+                        parent * bend * Quat::from_rotation_arc(direction, direction.lerp(along, 0.6).normalize())
+                    } else {
+                        parent * bend
+                    }
                 }
                 _ => parent,
             },
@@ -91,6 +118,15 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
         .collect()
 }
 
+/// На какой угол повернуть руку вокруг её оси, чтобы ладонь смотрела на бедро. `back`: куда у нейтрального
+/// тела смотрит тыльная сторона ладони, `turned`: как рука уже повёрнута.
+fn twist(turned: Quat, axis: Vec3, back: Vec3, left: f32) -> f32 {
+    let want = turned.inverse() * Vec3::new(0.90 * left, 0.05, 0.42);
+    let flat = |v: Vec3| (v - axis * v.dot(axis)).normalize_or(Vec3::X);
+    let (from, to) = (flat(back), flat(want));
+    from.cross(to).dot(axis).atan2(from.dot(to))
+}
+
 /// Где сейчас лицо: середина головы в текущей позе. Сюда смотрит камера.
 pub fn face(model: &Model, shape: &Shape, bones: &[Mat4]) -> Vec3 {
     let head = model.bone_index("head");
@@ -98,7 +134,7 @@ pub fn face(model: &Model, shape: &Shape, bones: &[Mat4]) -> Vec3 {
     bones[head].transform_point3(neck + Vec3::new(0.0, 0.36, 0.45) * shape.head_scale)
 }
 
-fn is_finger(name: &str) -> bool {
+pub(crate) fn is_finger(name: &str) -> bool {
     ["thumb", "index", "middle", "ring", "pinky"].iter().any(|f| name.starts_with(f))
 }
 

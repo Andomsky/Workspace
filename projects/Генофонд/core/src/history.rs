@@ -1,9 +1,18 @@
-//! История изменений: шаги назад и вперёд, подписи к ним.
+//! История изменений: шаги назад и вперёд, подписи к ним. Каждый шаг помнит, что человек к этому
+//! времени настроил своими руками: перед заменой этого готовым шаблоном редактор предупреждает.
 
 use crate::person::Person;
+use std::collections::BTreeSet;
+
+struct Step {
+    label: String,
+    person: Person,
+    /// Настроенное руками: имена ползунков из файла персонажа, а также вес, мускулы и другое.
+    by_hand: BTreeSet<String>,
+}
 
 pub struct History {
-    steps: Vec<(String, Person)>,
+    steps: Vec<Step>,
     now: usize,
     /// Пока тянут один ползунок, все движения сливаются в один шаг.
     open: Option<String>,
@@ -14,25 +23,41 @@ const LIMIT: usize = 300;
 
 impl History {
     pub fn new(start: Person) -> Self {
-        History { steps: vec![("Начало".into(), start)], now: 0, open: None }
+        History { steps: vec![Step { label: "Начало".into(), person: start, by_hand: BTreeSet::new() }], now: 0, open: None }
     }
 
     /// Записывает состояние. Подряд идущие изменения с одной подписью это один шаг.
     pub fn record(&mut self, label: &str, person: &Person) {
-        if self.steps[self.now].1 == *person {
+        if self.steps[self.now].person == *person {
             return;
         }
         if self.open.as_deref() == Some(label) && self.now + 1 == self.steps.len() && self.now > 0 {
-            self.steps[self.now].1 = person.clone();
+            self.steps[self.now].person = person.clone();
             return;
         }
         self.steps.truncate(self.now + 1);
-        self.steps.push((label.into(), person.clone()));
+        let by_hand = self.steps[self.now].by_hand.clone();
+        self.steps.push(Step { label: label.into(), person: person.clone(), by_hand });
         if self.steps.len() > LIMIT {
             self.steps.remove(0);
         }
         self.now = self.steps.len() - 1;
         self.open = Some(label.into());
+    }
+
+    /// Что настроено руками к текущему шагу.
+    pub fn by_hand(&self) -> &BTreeSet<String> {
+        &self.steps[self.now].by_hand
+    }
+
+    /// Это человек настроил сам.
+    pub fn touch(&mut self, what: &str) {
+        self.steps[self.now].by_hand.insert(what.into());
+    }
+
+    /// Это теперь из шаблона, а не настроено руками.
+    pub fn forget(&mut self, which: impl Fn(&str) -> bool) {
+        self.steps[self.now].by_hand.retain(|what| !which(what));
     }
 
     /// Ползунок отпустили: следующее движение станет новым шагом.
@@ -60,7 +85,7 @@ impl History {
     pub fn go(&mut self, step: usize) -> &Person {
         self.now = step.min(self.steps.len() - 1);
         self.open = None;
-        &self.steps[self.now].1
+        &self.steps[self.now].person
     }
 
     pub fn now(&self) -> usize {
@@ -68,11 +93,11 @@ impl History {
     }
 
     pub fn labels(&self) -> impl DoubleEndedIterator<Item = (usize, &str)> + ExactSizeIterator {
-        self.steps.iter().enumerate().map(|(i, s)| (i, s.0.as_str()))
+        self.steps.iter().enumerate().map(|(i, s)| (i, s.label.as_str()))
     }
 
     pub fn person(&self, step: usize) -> &Person {
-        &self.steps[step.min(self.steps.len() - 1)].1
+        &self.steps[step.min(self.steps.len() - 1)].person
     }
 }
 
@@ -100,6 +125,21 @@ mod tests {
         assert_eq!(h.undo(), &Person::default());
         assert!(!h.can_undo());
         assert_eq!(h.redo(), &nose(70.0));
+    }
+
+    #[test]
+    fn undo_also_returns_what_was_set_by_hand() {
+        let mut h = History::new(Person::default());
+        h.record("Нос", &nose(60.0));
+        h.touch("nose_length");
+        h.record("Ген: Римский", &nose(20.0));
+        assert!(h.by_hand().contains("nose_length"), "правки остаются, пока о них не забыли");
+        h.forget(|what| what.starts_with("nose"));
+        assert!(h.by_hand().is_empty());
+        h.undo();
+        assert!(h.by_hand().contains("nose_length"));
+        h.undo();
+        assert!(h.by_hand().is_empty());
     }
 
     #[test]

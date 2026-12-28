@@ -3,7 +3,7 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, TextureId, Ui, pos2, vec2};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use genofond_core::{Person, random::Random};
+use genofond_core::{Person, barber::ChildHair, growth, random::Random};
 use genofond_engine::{Backdrop, Camera, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
 use std::sync::Arc;
 
@@ -60,6 +60,12 @@ impl View {
         self.now.renderer.model()
     }
 
+    /// Видна ли у этой причёски кожа головы: тогда на ней отрастает щетина.
+    pub fn shows_scalp(&self, person: &Person, rules: &ChildHair) -> bool {
+        let hair = &self.model().salon.hair;
+        hair.get(growth::hairstyle(person, rules)).is_some_and(|cut| cut.is_bare() || cut.map != hair["bald"].map)
+    }
+
     /// Обхват поясницы там, где носят ремень, в сантиметрах.
     pub fn waist_cm(&self) -> f32 {
         self.now.renderer.shape().girth_cm
@@ -76,6 +82,14 @@ impl View {
     /// Подействовал ли ползунок полностью. Ложь: лицо упёрлось в предел анатомии.
     pub fn full_effect(&self, person: &Person, s: genofond_core::Slider) -> bool {
         person.signed(s).abs() < 0.05 || self.now.renderer.shape().kept[s as usize] > 0.93
+    }
+
+    /// Какие причёски носят дети. Действует на оба экрана сравнения.
+    pub fn set_rules(&mut self, rules: &ChildHair) {
+        self.now.renderer.set_rules(rules);
+        if let Some(before) = &mut self.before {
+            before.renderer.set_rules(rules);
+        }
     }
 
     /// Пересчитывает форму до показа, чтобы числа рядом были свежими.

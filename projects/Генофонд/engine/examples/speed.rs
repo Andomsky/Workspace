@@ -2,8 +2,8 @@
 //!
 //! cargo run --release -p genofond-engine --example speed
 
-use genofond_core::{Person, Slider, random::Random};
-use genofond_engine::{Model, Shape};
+use genofond_core::{Balding, Person, Slider, random::Random};
+use genofond_engine::{Model, Shape, roots::Baldness};
 use std::time::Instant;
 
 fn main() {
@@ -19,16 +19,16 @@ fn main() {
         let start = Instant::now();
         for (p, s) in people.iter().zip(&shapes) {
             if let Some(cut) = model.salon.hair.get(&p.hairstyle) {
-                std::hint::black_box(s.hair(&model, &model.salon.weave(cut, &model.rest, p.get(Slider::HairCurl) / 100.0), 0.0));
+                std::hint::black_box(s.hair(&model, &model.salon.weave(cut, &model.rest, p.get(Slider::HairCurl) / 100.0, Baldness(Balding::of(&Person { age, ..p.clone() }))), 0.0));
             }
         }
         println!("{age:.0} лет: тело {body:.2} мс, причёска с нуля {:.2} мс", start.elapsed().as_secs_f64() * 1e3 / people.len() as f64);
     }
     // Самые тяжёлые причёски: сколько в них треугольников и сколько времени они собираются.
     for curl in [0.0, 1.0] {
-        let mut all: Vec<(usize, f64, &String)> = model.salon.hair.iter().chain(&model.salon.beards).map(|(name, cut)| {
+        let mut all: Vec<(usize, f64, &String)> = model.salon.hair.iter().chain(&model.salon.beards).chain(&model.salon.moustaches).map(|(name, cut)| {
             let start = Instant::now();
-            let hair = model.salon.weave(cut, &model.rest, curl);
+            let hair = model.salon.weave(cut, &model.rest, curl, Baldness::default());
             (hair.triangles.len() / 3, start.elapsed().as_secs_f64() * 1e3, name)
         }).collect();
         all.sort_by(|a, b| b.0.cmp(&a.0));

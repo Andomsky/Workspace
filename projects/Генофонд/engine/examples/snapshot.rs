@@ -51,7 +51,10 @@ fn main() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = pollster::block_on(instance.request_adapter(&Default::default())).expect("нет видеодрайвера");
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
-    let mut renderer = Renderer::new(&device, &queue, Arc::new(Model::load()));
+    let mut renderer = Renderer::new(&device, &queue, Arc::new(
+        // Модель можно подменить без пересборки: GENOFOND_MODEL=файл. Так быстрее пробовать причёски.
+        std::env::var("GENOFOND_MODEL").map_or_else(|_| Model::load(), |file| Model::read(&std::fs::read(file).unwrap())),
+    ));
     let (w, h) = sheet.size;
     let rows = (sheet.shots.len() as u32).div_ceil(sheet.columns);
     let mut out = image::RgbaImage::new(w * sheet.columns, h * rows);

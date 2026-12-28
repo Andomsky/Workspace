@@ -53,9 +53,48 @@ impl Gene {
 }
 
 /// Гены, которые создал пользователь. Встроенные гены лежат отдельно и не удаляются.
-#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(from = "Stored")]
 pub struct Library {
     pub genes: Vec<Gene>,
+    /// По каким правилам записаны числа, см. `Stored`.
+    version: u8,
+}
+
+const VERSION: u8 = 1;
+
+impl Default for Library {
+    fn default() -> Self {
+        Library { genes: vec![], version: VERSION }
+    }
+}
+
+/// Библиотека из файла. До версии 1 ползунки наклона глаз и складки века стояли наоборот, а внутренний
+/// уголок был перепутан с внешним: переворачиваем числа, и ген выглядит как прежде.
+#[derive(Deserialize)]
+struct Stored {
+    genes: Vec<Gene>,
+    #[serde(default)]
+    version: u8,
+}
+
+impl From<Stored> for Library {
+    fn from(mut stored: Stored) -> Library {
+        if stored.version < 1 {
+            for gene in stored.genes.iter_mut().filter(|g| g.part == Part::Eyes) {
+                let id = |s: Slider| s.info().id;
+                for s in [Slider::EyeTilt, Slider::LidAngle] {
+                    if let Some(v) = gene.values.get_mut(id(s)) {
+                        *v = 100.0 - *v;
+                    }
+                }
+                let (inner, outer) = (gene.values.remove(id(Slider::EyeInnerCorner)), gene.values.remove(id(Slider::EyeOuterCorner)));
+                gene.values.extend(outer.map(|v| (id(Slider::EyeInnerCorner).into(), v)));
+                gene.values.extend(inner.map(|v| (id(Slider::EyeOuterCorner).into(), v)));
+            }
+        }
+        Library { genes: stored.genes, version: VERSION }
+    }
 }
 
 impl Library {
@@ -174,6 +213,10 @@ pub fn builtin() -> Vec<Gene> {
         gene(Part::Height, "Низкий", None, &[(Slider::Height, 27.0)]),
         gene(Part::Height, "Средний", None, &[]),
         gene(Part::Height, "Высокий", None, &[(Slider::Height, 75.0)]),
+        gene(Part::Posture, "Прямая спина", None, &[(Slider::Stoop, 10.0)]),
+        gene(Part::Posture, "Обычная", None, &[]),
+        gene(Part::Posture, "Сутулая", None, &[(Slider::Stoop, 75.0)]),
+        gene(Part::Posture, "С горбом", None, &[(Slider::Stoop, 97.0)]),
         gene(FatPlace, "Равномерно", None, &[]),
         gene(FatPlace, "Яблоко", None, &[(Sides, 88.0), (Belly, 68.0), (Thighs, 28.0), (Buttocks, 30.0), (Limbs, 40.0), (FaceFat, 62.0)]),
         gene(FatPlace, "Пивной живот", None, &[(Belly, 96.0), (Sides, 42.0), (Thighs, 18.0), (Buttocks, 16.0), (Limbs, 22.0)]),
@@ -199,6 +242,15 @@ pub fn builtin() -> Vec<Gene> {
         gene(Beard, "Редкая борода", None, &[(BeardDensity, 18.0)]),
         gene(Part::Graying, "Ранняя седина", None, &[(Slider::Graying, 90.0)]),
         gene(Part::Graying, "Поздняя седина", None, &[(Slider::Graying, 12.0)]),
+        gene(Part::Balding, "Не лысеет", None, &[]),
+        gene(Part::Balding, "Залысины к старости", None, &[(Slider::Balding, 45.0), (BaldingKind, 15.0)]),
+        gene(Part::Balding, "Ранние залысины", None, &[(Slider::Balding, 85.0), (BaldingKind, 10.0)]),
+        gene(Part::Balding, "Лысина с макушки", None, &[(Slider::Balding, 70.0), (BaldingKind, 90.0)]),
+        gene(Part::BodyHair, "Гладкое тело", None, &[(Slider::BodyHair, 4.0), (BodyHairKind, 8.0)]),
+        gene(Part::BodyHair, "Волосы на руках и ногах", None, &[(Slider::BodyHair, 50.0), (BodyHairKind, 25.0)]),
+        gene(Part::BodyHair, "Дорожка до пупка", None, &[(Slider::BodyHair, 62.0), (BodyHairKind, 42.0)]),
+        gene(Part::BodyHair, "Волосатая грудь", None, &[(Slider::BodyHair, 78.0), (BodyHairKind, 58.0)]),
+        gene(Part::BodyHair, "Волосатое тело", None, &[(Slider::BodyHair, 95.0), (BodyHairKind, 92.0)]),
         gene(Marks, "Чистая кожа", None, &[]),
         gene(Marks, "Веснушки", None, &[(Freckles, 70.0)]),
         gene(Marks, "Веснушки на носу", None, &[(Freckles, 60.0), (FreckleKind, 25.0)]),
@@ -255,6 +307,15 @@ mod tests {
         let mut library = Library::default();
         assert_eq!(library.import(old), Ok(2));
         assert_eq!(library.of(Part::HairColor).count(), 1);
+    }
+
+    #[test]
+    fn old_eye_genes_keep_their_look() {
+        let old = r#"{"genes":[{"name":"Глаза рода","part":"eyes","values":{"eye_tilt":80,"eye_inner_corner":10}}]}"#;
+        let library: Library = serde_json::from_str(old).unwrap();
+        let values = &library.genes[0].values;
+        assert_eq!((values["eye_tilt"], values.get("eye_inner_corner"), values["eye_outer_corner"]), (20.0, None, 10.0));
+        assert_eq!(serde_json::from_str::<Library>(&library.to_json()).unwrap(), library, "второй раз не переворачиваем");
     }
 
     #[test]
