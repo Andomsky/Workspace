@@ -301,8 +301,9 @@ impl Torso {
         // Ниже подола живот не достаёт: до середины бедра ему не дают опуститься сами ноги.
         let hem = HEM + back(HEM);
         let floor = hem + 0.45;
-        // Живот над такой складкой: насколько тело раздалось под ней, где кожа отходит от тела и сам живот.
-        let lay = |fold: &Ring| -> (Ring, Ring, Vec<Sack>) {
+        // Живот над такой складкой: насколько тело раздалось под ней, где кончается бедро, где кожа отходит
+        // от тела и сам живот.
+        let lay = |fold: &Ring| -> (Ring, Ring, Ring, Vec<Sack>) {
             let below: Ring = if belted { loin } else {
                 // Складка под животом есть только спереди: к бокам она сходит на нет, и бедро остаётся ровным.
                 smooth(std::array::from_fn(|k| {
@@ -314,7 +315,9 @@ impl Torso {
             let edge: Ring = std::array::from_fn(|k| self.neutral_at(k, if belted { BELT } else { fold[k] }) + below[k] + if belted { 0.07 * size } else { 0.0 });
             // Между лобком и бедром у тела впадина. Большой живот в неё не уходит, а лежит поверх ровной дугой.
             let oval = |k: usize| { let (sin, cos) = (k as f32 * 10.0).to_radians().sin_cos(); 1.0 / (cos / edge[0]).hypot(sin / edge[9]) };
-            let edge: Ring = std::array::from_fn(|k| edge[k] + if k < 9 { (oval(k) - edge[k]).max(0.0) * round } else { 0.0 });
+            let wall: Ring = std::array::from_fn(|k| edge[k] + if k < 9 { (oval(k) - edge[k]).max(0.0) * round } else { 0.0 });
+            // Снизу большой живот полный и лежит на бёдрах, поэтому складка под ним глубоко, у самого тела.
+            let edge: Ring = std::array::from_fn(|k| wall[k] - 0.8 * size * ramp(0.55, 1.0, apron) * (1.0 - ramp(5.0, 9.0, k as f32)));
 
             // Объём живота в каждом направлении: что было над складкой и что выдавлено из-под ремня.
             let mut volume: Ring = std::array::from_fn(|k| {
@@ -339,25 +342,27 @@ impl Torso {
             let front: Ring = std::array::from_fn(|k| 1.0 - ramp(4.0, 11.0, k as f32));
             let total = volume.iter().sum::<f32>() / front.iter().sum::<f32>();
             // Там, где живот лёг на бёдра, их общий объём посчитан дважды: убираем лишнее.
-            let twice = 1.0 - 0.06 * apron;
-            volume = std::array::from_fn(|k| twice * (volume[k] + (total * front[k] - volume[k]) * (0.7 - 0.4 * p.signed(Slider::Belly).max(0.0)) * round));
+            let once = 1.0 - 0.06 * apron;
+            // У очень полных живот большой при любом типе: и тот, у кого жир лежит ровно, полнеет вперёд.
+            let more = 1.0 + 0.8 * apron * (1.0 - p.signed(Slider::Belly).abs());
+            volume = std::array::from_fn(|k| once * more * (volume[k] + (total * front[k] - volume[k]) * (0.7 - 0.4 * p.signed(Slider::Belly).max(0.0)) * round));
             // Тяжёлым живот считается сверх обычного: без ремня в мешке и та часть, что была бы под ним.
             let usual = if belted { 0.5 } else { 1.6 };
             let sacks = (0..BINS).map(|k| {
                 // Большой живот и выпирает вперёд, и свисает. Запас кожи у него по всей ширине одинаковый,
                 // поэтому низ ровный, а на боках кожу держат бёдра.
                 let side = ramp(5.0, 10.0, k as f32);
-                let firm = firm + ((0.75 * firm).clamp(-0.52, -0.25) - firm) * apron;
+                let firm = firm + ((0.75 * firm).clamp(-0.35, -0.15) - firm) * apron;
                 let skin = Skin { firm: firm + (0.2 - firm).max(0.0) * side, usual, slack: 0.3 * apron * (1.0 - side), weight: 0.42 - 0.37 * apron };
                 Sack::new(&self.sacks, Vec2::new(edge[k], fold[k] + lift), ends[k], volume[k], skin, floor)
             }).collect();
-            (below, edge, sacks)
+            (below, wall, edge, sacks)
         };
-        let (mut below, mut edge, mut sacks) = lay(&fold);
+        let (mut below, mut wall, mut edge, mut sacks) = lay(&fold);
         if round > 0.0 {
             for _ in 0..3 {
                 level_out(&mut fold, &sacks, round, self.neutral(0.0, 2.2));
-                (below, edge, sacks) = lay(&fold);
+                (below, wall, edge, sacks) = lay(&fold);
             }
         }
         // Живот и бока это одна кривая, на спине остаётся обычная форма. У стройных живота нет вовсе.
@@ -374,8 +379,9 @@ impl Torso {
         let brim: Ring = std::array::from_fn(|k| sacks[k].crossing(level - drop * (1.0 - ramp(1.0, 10.0, k as f32))).max(low.min(0.1)));
         // Пояс белья при этом остаётся на бёдрах, а спереди уходит в складку под животом. На сам живот он
         // выходит только сбоку, где свисать уже нечему: под навесом ткань завернулась бы наизнанку.
-        // Пока живот не свисает, прятаться не подо что, и пояс лежит где обычно.
-        let over = ramp(0.04, 0.12, (sacks[0].skin[0].y - sacks[0].lowest()) / size);
+        // Пока живот небольшой, пояс лежит где обычно. Под живот он уходит чуть раньше, чем тот начнёт свисать,
+        // иначе ткань обтянула бы свисающий край.
+        let over = ramp(0.40, 0.58, apron);
         let under: Ring = std::array::from_fn(|k| over * (1.0 - ramp(7.0, 10.5, k as f32)));
         let band: Ring = std::array::from_fn(|k| sacks[k].crossing(level) * (1.0 - under[k]));
         let height = |of: &Ring| -> Ring { std::array::from_fn(|k| sacks[k].at(of[k]).y) };
@@ -430,7 +436,14 @@ impl Torso {
                 // Верх белья уходит в складку глубже кожи, иначе у края торчали бы его клочки.
                 r -= 0.30 * at(&under, s.bin) * (1.0 - ramp(0.0, 0.06, place)) * ramp(0.0, 0.12, up);
             }
-            let goal = Vec3::new(turned.x * r, along(&sacks, s.bin, |s| s.at(place)).y, AXIS + turned.y * r);
+            let mut height = along(&sacks, s.bin, |s| s.at(place)).y;
+            if cloth && up < own {
+                // Под животом ткань за ним не повторяет, а натянута прямо от верха бедра до своего пояса.
+                let rim = along(&sacks, s.bin, |s| s.at(now)) - Vec2::X * 0.30 * at(&under, s.bin);
+                let line = Vec2::new(at(&wall, s.bin), along(&sacks, s.bin, |s| s.skin[0]).y).lerp(rim, up / own);
+                (r, height) = (r + (line.x - r) * over, height + (line.y - height) * over);
+            }
+            let goal = Vec3::new(turned.x * r, height, AXIS + turned.y * r);
             points[s.index] = q.lerp(goal, at(&full, s.bin) * s.share * (1.0 - ramp(0.85, 1.0, up)));
             if !belted && s.bin < 11.0 {
                 if s.layer == Layer::Skin && heavy > 0.0 {
