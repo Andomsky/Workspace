@@ -210,7 +210,7 @@ impl Shape {
         let size = scale * waist::size(p.age);
         model.torso.hang(model, &bones, &mut shape.points, size, waist.belted, &shape.soft);
         shape.normals = self::normals(&shape.points, &model.triangles);
-        for cloth in &model.linen {
+        for cloth in &model.cloth {
             cloth.pull(&mut shape.points, &shape.normals);
         }
         shape.normals = self::normals(&shape.points, &model.triangles);
@@ -606,6 +606,34 @@ mod tests {
             for (name, other) in [("живот", belly), ("груша", pear)] {
                 assert!((other.1 / even.1 - 1.0).abs() < 0.07, "{sex:?} {name}: объём изменился в {:.2} раза", other.1 / even.1);
             }
+        }
+    }
+
+    /// Грудь у женщин около середины плеча, у полных и пожилых ниже, но не у пояса, и выступает вперёд, а не
+    /// в стороны. Раньше от одного веса она съезжала на две трети плеча, и верх тела был плоским.
+    #[test]
+    fn a_heavy_chest_does_not_slide_to_the_belt() {
+        let model = Model::load();
+        for (age, weight, lowest) in [(25.0, 50.0, 0.50), (25.0, 100.0, 0.57), (50.0, 100.0, 0.63), (75.0, 50.0, 0.64), (75.0, 90.0, 0.78)] {
+            let shape = Shape::new(&model, &Person { sex: Sex::Female, age, weight, ..Default::default() });
+            let joint = |name: &str| shape.points[model.joints + 2 * model.bone_index(name)];
+            let (shoulder, elbow) = (joint("upperarm_l"), joint("lowerarm_l"));
+            let near = |part: &str, x: std::ops::Range<f32>, y: std::ops::Range<f32>| -> Vec<Vec3> {
+                let range = model.part(part);
+                model.triangles[range.start as usize..range.end as usize].iter().map(|i| *i as usize)
+                    .filter(|&i| x.contains(&model.rest[i].x) && y.contains(&model.rest[i].y) && model.rest[i].z > 0.6 && model.fat_places[i][4] < 40).map(|i| shape.points[i]).collect()
+            };
+            let tip = near("skin", 0.25..1.3, 3.3..4.9).into_iter().max_by(|a, b| (a.z + 0.45 * a.x).total_cmp(&(b.z + 0.45 * b.x))).unwrap();
+            let sternum = near("skin", -0.12..0.12, 3.0..5.4).into_iter().filter(|p| (p.y - tip.y).abs() < 0.25).map(|p| p.z).fold(f32::MIN, f32::max);
+            let down = (shoulder.y - tip.y) / shoulder.distance(elbow);
+            assert!(down > 0.38 && down < lowest, "{age} лет, вес {weight}: грудь на {:.0}% плеча", down * 100.0);
+            assert!(tip.z - sternum > if weight > 80.0 { 0.45 } else { 0.15 }, "{age} лет, вес {weight}: выступает на {:.1} см", (tip.z - sternum) * 10.0);
+
+            // Туника падает от груди вниз: под грудью она далеко от кожи и нигде не уходит внутрь тела.
+            let under = tip.y - 0.55 * shoulder.distance(elbow) * 0.5;
+            let front = |part: &str| near(part, tip.x - 0.35..tip.x + 0.35, 2.3..4.6).into_iter().filter(|p| (p.y - under).abs() < 0.22).map(|p| p.z).fold(f32::MIN, f32::max);
+            let gap = front("shirt") - front("skin");
+            assert!(gap > 0.02, "{age} лет, вес {weight}: ткань под грудью ближе кожи на {:.1} см", -gap * 10.0);
         }
     }
 

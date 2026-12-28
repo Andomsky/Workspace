@@ -146,6 +146,8 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                 let hang = toward(arm.fore[0], -1.0, arm.fore[1]);
                 hang * Quat::from_axis_angle(direction, 0.45 * twist(hang, direction, palm(left), left, arm.rests))
             }
+            // Та же кость, но уже повёрнутая вместе с кистью: к запястью предплечье переходит на неё.
+            "forearm" => parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left, arms[(left < 0.0) as usize].rests)),
             "hand" => {
                 let turned = parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left, arms[(left < 0.0) as usize].rests));
                 turned * Quat::from_axis_angle(palm(left).cross(direction).normalize_or(Vec3::X), 0.06)
@@ -171,10 +173,19 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                     let finger = ["index", "middle", "ring", "pinky"].iter().position(|f| name.starts_with(f));
                     let first = name.contains("_01");
                     let Some(finger) = finger else {
-                        // Большой палец лежит вдоль ладони.
-                        let near = Quat::from_rotation_arc(direction, direction.lerp((index - joint(model.bone_index(&format!("thumb_01{}", &name[name.len() - 2..]))).0).normalize_or(direction), 0.35 + 0.30 * arms[(left < 0.0) as usize].rests).normalize());
-                        turn[i] = parent * if first { near } else { Quat::from_axis_angle(across * left, 0.10) };
-                        place[i] = place[bone.parent.expect("палец растёт из кисти")] + turn[bone.parent.expect("палец растёт из кисти")] * (start - joint(bone.parent.expect("палец растёт из кисти")).0);
+                        // У модели он уже лежит как в покое: немного отведён, развёрнут подушечкой к остальным и чуть
+                        // согнут. В опущенной руке он только подаётся к указательному, а сгиб остаётся в ту же сторону.
+                        let from = bone.parent.expect("палец растёт из кисти");
+                        let (hand_start, hand_end) = joint(from);
+                        let (axis, angle) = if first {
+                            let along = joint(model.bone_index(&format!("middle_01{}", &name[name.len() - 2..]))).0 - hand_start;
+                            let back = palm(left);
+                            (back * direction.cross(along).dot(back).signum(), 0.26)
+                        } else {
+                            ((hand_end - hand_start).cross(end - start).normalize_or(across), 0.08)
+                        };
+                        turn[i] = parent * Quat::from_axis_angle(axis, angle);
+                        place[i] = place[from] + turn[from] * (start - hand_start);
                         continue;
                     };
                     let curl = if first { [0.17, 0.22, 0.27, 0.32][finger] } else if name.contains("_02") { [0.30, 0.35, 0.39, 0.42][finger] } else { 0.18 };
@@ -236,7 +247,7 @@ impl Flanks {
         // От середины бедра до груди. Выше рука и так лежит на боку.
         const SLICE: f32 = 0.3;
         let (low, high) = (-3.0, 3.9);
-        let arm: Vec<bool> = bones.iter().map(|b| is_finger(&b.name) || ["upperarm", "lowerarm", "hand"].iter().any(|n| b.name.starts_with(n))).collect();
+        let arm: Vec<bool> = bones.iter().map(|b| is_finger(&b.name) || ["upperarm", "lowerarm", "forearm", "hand"].iter().any(|n| b.name.starts_with(n))).collect();
         Flanks(layers.map(|mut points| {
             points.sort_unstable();
             points.dedup();
@@ -290,11 +301,12 @@ impl Arm {
         /// Дальше этого локоть вбок не гнётся: вместо него в сторону уходит вся рука.
         const BEND: f32 = 0.12;
         let [long, fore, hand] = long;
-        // Мягкое плечо прижато к мягкому боку. Кисти нужно больше места: пальцы согнуты к бедру, большой смотрит на него.
-        let room = |d: f32| fore * (thick + 0.22 * ((d - fore) / hand).clamp(0.0, 1.0).powf(0.6));
         let near = || wall.iter().map(|w| (shoulder.y - w.y, w.x - shoulder.x, w.z - shoulder.z)).filter(|(down, ..)| *down > 0.45 * long && *down < long + fore + hand);
-        let wide = near().filter(|(down, ..)| *down < long + 0.4 * fore).map(|(down, out, _)| (out + room(0.0)) / down).fold(0.0, f32::max);
+        let wide = near().filter(|(down, ..)| *down < long + 0.4 * fore).map(|(down, out, _)| (out + thick * fore) / down).fold(0.0, f32::max);
         let rests = { let t = ((wide - 0.10) / 0.22).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        // Мягкое плечо прижато к мягкому боку. Кисти нужно больше места: пальцы согнуты к бедру, а у толстых на него
+        // ещё смотрит большой палец.
+        let room = |d: f32| fore * (thick + (0.245 + 0.06 * rests) * ((d - fore) / hand).clamp(0.0, 1.0).sqrt());
         let ahead = [-0.055 - 0.07 * rests + swing[0], 0.13 + 0.20 * rests + swing[1]];
         // Рука круглая, а ладонь плоская и повёрнута к бедру: чем дальше точка бока вперёд или назад от неё,
         // тем меньше она мешает. `upper`: на сколько локоть ниже плеча.
@@ -336,11 +348,11 @@ mod tests {
         let share = |i: usize, names: &[&str]| -> f32 {
             model.bone[i].iter().zip(model.weight[i]).filter(|(b, _)| { let n = &model.bones[**b as usize].name; is_finger(n) || names.iter().any(|m| n.starts_with(m)) }).map(|(_, w)| w as f32 / 255.0).sum()
         };
-        let mut hands: Vec<usize> = corners(&["skin"]).into_iter().flatten().filter(|&i| share(i, &["lowerarm", "hand"]) > 0.9).collect();
+        let mut hands: Vec<usize> = corners(&["skin"]).into_iter().flatten().filter(|&i| share(i, &["lowerarm", "forearm", "hand"]) > 0.9).collect();
         hands.sort_unstable();
         hands.dedup();
         let body = |parts: &[&str]| -> Vec<[usize; 3]> {
-            corners(parts).into_iter().filter(|t| t.iter().all(|&i| share(i, &["upperarm", "lowerarm", "hand", "clavicle", "head", "neck"]) == 0.0 && (-3.0..5.0).contains(&model.rest[i].y))).collect()
+            corners(parts).into_iter().filter(|t| t.iter().all(|&i| share(i, &["upperarm", "lowerarm", "forearm", "hand", "clavicle", "head", "neck"]) == 0.0 && (-3.0..5.0).contains(&model.rest[i].y))).collect()
         };
         let walls = [body(&["shirt", "skirt"]), body(&["skin", "shorts"])];
         for (sex, age, weight) in [(Sex::Male, 30.0, 40.0), (Sex::Female, 27.0, 50.0), (Sex::Male, 27.0, 95.0), (Sex::Female, 50.0, 100.0), (Sex::Male, 8.0, 40.0)] {
@@ -352,7 +364,7 @@ mod tests {
                     let calm = shape.flesh.placed(&model, &shape, &bones, &Default::default());
                     let at = |i: usize| { let m = shape.matrix(&model, &bones, i); calm.place(shape.soft[i], !undressed, m.transform_point3(shape.points[i]), Vec3::Y).0 };
                     let posed: Vec<[Vec3; 3]> = walls[undressed as usize].iter().map(|t| t.map(at)).collect();
-                    let mut deepest = 0.0f32;
+                    let (mut deepest, mut place) = (0.0f32, Vec3::ZERO);
                     for q in hands.iter().step_by(3).map(|&i| at(i)) {
                         let out = Vec3::X * q.x.signum();
                         let (mut near, mut inside) = (3.0f32, false);
@@ -368,11 +380,13 @@ mod tests {
                                 (near, inside) = (far, e1.cross(e2).dot(out) > 0.0);
                             }
                         }
-                        deepest = deepest.max(if inside { near } else { 0.0 });
+                        if inside && near > deepest {
+                            (deepest, place) = (near, q);
+                        }
                     }
                     // Мягкое чуть прижато к мягкому. На ходу локоть вминается в бок сильнее.
                     let most = if activity == Activity::Stand { 0.08 } else { 0.20 };
-                    assert!(deepest < most, "{sex:?} {age} лет, вес {weight}, {activity:?} на {time} с, без одежды: {undressed}: рука вошла в тело на {:.0} мм", deepest * 100.0);
+                    assert!(deepest < most, "{sex:?} {age} лет, вес {weight}, {activity:?} на {time} с, без одежды: {undressed}: рука вошла в тело на {:.0} мм, место {place:.1}", deepest * 100.0);
                 }
             }
         }

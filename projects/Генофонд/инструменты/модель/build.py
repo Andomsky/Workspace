@@ -269,6 +269,24 @@ def whole_shapes():
     neck = np.interp(here[:, 1], [4.7, 5.2, 6.1, 6.4], [0, 1, 1, 0]) * np.clip((1.30 - np.hypot(here[:, 0], here[:, 2] - 0.15)) / 0.40, 0, 1)
     for age in AGES:
         shapes[f"fat-female-{age}"] += 0.7 * neck[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"])
+    # То же с запястьем: у полных женщин у основания большого пальца торчал острый уголок. У мужчин там гладко.
+    bones, table = mh.rig()
+    order, wrists = [b[0] for b in bones], np.zeros(len(here))
+    for side in "lr":
+        start, end = (here[list(ids)].mean(0) for ids in bones[order.index(f"lowerarm_{side}")][2:])
+        along = (here - start) @ (end - start) / ((end - start) @ (end - start))
+        wrists += table[:, order.index(f"lowerarm_{side}")] * ramp(0.55, 0.95, along)
+        wrists += sum(table[:, i] for i, name in enumerate(order) if name.endswith(f"_{side}") and name.split("_")[0] in ("hand", "thumb", "index", "middle", "ring", "pinky"))
+    for age in AGES:
+        shapes[f"fat-female-{age}"] += np.clip(wrists, 0, 1)[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"])
+    # Грудь полных женщин MakeHuman опускает почти до пояса и разводит в стороны острыми углами, а вперёд она
+    # не выступает. Вместо этого кладём на грудь ровный слой жира, как у мужчин, и на него свою чашку: самое
+    # выпуклое место остаётся около середины плеча. Проверка: engine/src/shape.rs, тест про грудь.
+    arms = sum(table[:, i] for i, name in enumerate(order) if name.split("_")[0] in ("upperarm", "lowerarm", "hand", "clavicle"))
+    chest = np.exp(-((np.abs(here[:, 0]) - 0.80) / 0.95) ** 4 - ((here[:, 1] - 4.15) / 0.95) ** 4) * np.clip((here[:, 2] - 0.05) / 0.5, 0, 1) * np.clip(1 - arms, 0, 1)
+    for age in ("young", "old"):
+        cup = mh.target(f"breast/female-{age}-averagemuscle-averageweight-maxcup-averagefirmness")
+        shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.28 * cup
     for (sex, age), delta in full.items():
         shapes[f"base-{sex}-{age}"] = delta - neutral
     return mh.BASE + neutral, shapes
@@ -1116,6 +1134,12 @@ def main():
     neutral, shapes = whole_shapes()
     mesh = build_mesh(neutral, shapes)
     bones, table = mh.rig()
+    # Кости предплечья перекручиваются: у локтя оно ещё не повёрнуто, у запястья повёрнуто вместе с кистью.
+    # Для этого у него вторая кость на том же месте, и вес понемногу переходит на неё.
+    for side in "lr":
+        _, _, head, tail = next(b for b in bones if b[0] == f"lowerarm_{side}")
+        bones.append((f"forearm_{side}", f"lowerarm_{side}", head, tail))
+    table = np.hstack([table, np.zeros((len(table), 2))])
     for _, _, head, tail in bones:                      # суставы: такие же точки, но без граней
         for ids in (head, tail):
             row = sparse.csr_matrix((np.full(len(ids), 1 / len(ids)), (np.zeros(len(ids), int), ids)), (1, len(mh.BASE)))
@@ -1137,6 +1161,13 @@ def main():
         moved = skin[:, order.index(name)] * share
         skin[:, order.index(name)] -= moved
         skin[:, order.index(to)] += moved
+    for side in "lr":
+        whole, twisted = order.index(f"lowerarm_{side}"), order.index(f"forearm_{side}")
+        start, end = (neutral[list(ids)].mean(0) for ids in bones[whole][2:])
+        along = np.clip((rest - start) @ (end - start) / ((end - start) @ (end - start)), 0, 1)
+        moved = skin[:, whole] * ramp(0.10, 0.95, along)
+        skin[:, whole] -= moved
+        skin[:, twisted] += moved
     top = np.argsort(-skin, 1)[:, :4]
     weight = np.take_along_axis(skin, top, 1)
     weight = np.rint(weight / weight.sum(1, keepdims=True) * 255)

@@ -110,8 +110,8 @@ pub struct Model {
     pub seams: Seams,
     /// Бока тела и одежды: мимо них проходят руки.
     pub flanks: Flanks,
-    /// Бельё и детский комбинезон: ткань, которую натягиваем над складками.
-    pub linen: Vec<Taut>,
+    /// Туника, бельё и детский комбинезон: ткань, которую натягиваем над складками.
+    pub cloth: Vec<Taut>,
     pub lips: Lips,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
@@ -283,7 +283,13 @@ impl Model {
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
             skin: Skin::new(&rest, skin),
-            linen: ["shorts", "top", "suit"].map(|part| Taut::new(corners(part), |i| edge[i])).into(),
+            cloth: [
+                Taut::new(corners("shorts"), 14, 0, |i| edge[i]),
+                Taut::new(corners("top"), 14, 0, |i| edge[i]),
+                Taut::new(corners("suit"), 14, 0, |i| edge[i]),
+                // Туника от груди падает на живот, а не затекает под грудь. Ниже её держат живот и ремень, рукава не трогаем.
+                Taut::new(corners("shirt"), 40, 4, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
+            ].into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
             lips: Lips::new(&rest, &r.head.lips),
             salon,

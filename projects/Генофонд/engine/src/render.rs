@@ -23,7 +23,7 @@ const SHADOW_SIZE: u32 = 2048;
 const SAMPLES: u32 = 4;
 const BONES: usize = 64;
 /// С этого места в буфере костей лежит мягкое тело: семь матриц из `flesh::Yield`. То же в шейдере.
-const FLESH: usize = 54;
+const FLESH: usize = 56;
 /// Ниже этой высоты `Shape::closing` прячет кожу под тунику, выше закрывает глаза. То же в шейдере.
 const TORSO: f32 = 5.0;
 

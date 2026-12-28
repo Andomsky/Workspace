@@ -26,6 +26,7 @@ const BRIM: f32 = BELT - HALF - 0.02;
 const NAVEL: f32 = 2.08;
 /// Выше живота рёбра, ниже паха складки не бывает. Низ туники.
 const RIBS: f32 = 3.70;
+const UNDER_BREAST: f32 = 3.60;
 const GROIN: f32 = 0.0;
 const HEM: f32 = -1.36;
 /// Ось туловища: x = 0, z = AXIS. Вокруг неё меряем, насколько тело раздалось.
@@ -305,7 +306,8 @@ impl Torso {
         });
         let lift = back(if belted { BELT } else { GROIN });
         // Большой живот висит уже не на рёбрах, а на всей груди и тянет кожу оттуда.
-        let ribs = RIBS + ramp(0.5, 1.7, on(&wider, 0.0, 2.2)) * if p.sex == Sex::Male { 0.45 } else { 0.12 };
+        // У женщин он начинается под грудью: сама она живота не держит.
+        let ribs = if p.sex == Sex::Male { RIBS + 0.45 * ramp(0.5, 1.7, on(&wider, 0.0, 2.2)) } else { UNDER_BREAST };
         let high = ((ribs - LOW) / STEP) as usize;
         // Живот у полных как груша: чем выше, тем уже, чем ниже, тем толще. Под грудью он отступает к рёбрам,
         // и этот объём стекает вниз.
@@ -496,6 +498,7 @@ impl Torso {
             self.flatten(points, &below, &fold, size);
         }
         self.drape(points, &sacks, &build);
+        self.span(points, belted);
         let belly = sacks[..4].iter().map(|s| s.apex().0.x).fold(0.0, f32::max) - self.neutral(0.0, 2.2);
         Waist { belly: belly.max(0.0), belted, girth_cm, squeeze: vec![], bare, soft }
     }
@@ -616,6 +619,50 @@ impl Torso {
             let along = Vec3::new(q.x + s.sin * away, goal.y, q.z + s.cos * away);
             let ray = Vec3::new(s.sin * (goal.x - under), goal.y, AXIS + s.cos * (goal.x - under));
             points[s.index] = q.lerp(along.lerp(ray, straight), s.share);
+        }
+    }
+
+    /// Туника выше ремня натянута между выпуклыми местами: от груди падает на живот или прямо к ремню, а между
+    /// грудями лежит ровно. Под грудь и в складки она не заходит: это ткань, а не вторая кожа.
+    fn span(&self, points: &mut [Vec3], belted: bool) {
+        let out = self.wrap(|s| points[s.index].x * s.sin + (points[s.index].z - AXIS) * s.cos);
+        let up = self.wrap(|s| points[s.index].y);
+        // Снизу ткань держит ремень, а без него сам живот.
+        let (start, low) = if belted { (BELT + HALF, BELT + HALF + 0.05) } else { (2.3, 2.4) };
+        let first = ((start - LOW) / STEP).ceil() as usize;
+        let mut far = out;
+        let mut down = [[0.0f32; ROWS]; BINS];
+        for k in 0..BINS {
+            let path: Vec<Vec2> = (first..ROWS).rev().map(|r| Vec2::new(out[k][r], up[k][r])).collect();
+            // Идём сверху вниз и оставляем только те места, на которых ткань лежит.
+            let mut touch: Vec<usize> = vec![];
+            for i in 0..path.len() {
+                while touch.len() > 1 {
+                    let (a, b) = (path[touch[touch.len() - 2]], path[touch[touch.len() - 1]]);
+                    if (b - a).perp_dot(path[i] - b) <= 0.0 { break; }
+                    touch.pop();
+                }
+                touch.push(i);
+            }
+            for pair in touch.windows(2) {
+                let long = |to: usize| (pair[0]..to).map(|i| path[i].distance(path[i + 1])).sum::<f32>();
+                let whole = long(pair[1]).max(1e-4);
+                for i in pair[0]..=pair[1] {
+                    let to = path[pair[0]].lerp(path[pair[1]], long(i) / whole) - path[i];
+                    (far[k][ROWS - 1 - i], down[k][ROWS - 1 - i]) = (path[i].x + to.x, to.y);
+                }
+            }
+        }
+        for r in first..ROWS {
+            let flat = taut(std::array::from_fn(|k| far[k][r]));
+            let more = smooth(smooth(std::array::from_fn(|k| (flat[k] - out[k][r]).max(0.0))));
+            let lower = smooth(smooth(std::array::from_fn(|k| down[k][r])));
+            (0..BINS).for_each(|k| (far[k][r], down[k][r]) = (more[k], lower[k]));
+        }
+        for s in self.spots.iter().filter(|s| s.layer == Layer::Tunic && s.y > low) {
+            let part = s.share * ramp(low, low + 0.35, s.y);
+            let r = on(&far, s.bin, s.y) * part;
+            points[s.index] += Vec3::new(s.sin * r, on(&down, s.bin, s.y) * part, s.cos * r);
         }
     }
 
@@ -823,6 +870,26 @@ fn along<T: std::ops::Add<Output = T> + std::ops::Mul<f32, Output = T>>(sacks: &
     let k = (bin as usize).min(BINS - 2);
     let share = bin - k as f32;
     what(&sacks[k]) * (1.0 - share) + what(&sacks[k + 1]) * share
+}
+
+/// Насколько далеко от оси лежит ткань, обёрнутая вокруг такого тела: через впадины она идёт прямо. Тело
+/// справа и слева одинаковое.
+fn taut(ring: Ring) -> Ring {
+    let step = 10f32.to_radians();
+    let side = |k: i32| ring[k.unsigned_abs() as usize];
+    std::array::from_fn(|k| {
+        let k = k as i32;
+        let mut far = side(k);
+        for i in (k - 8).max(1 - BINS as i32)..k {
+            for j in k + 1..=(k + 8).min(BINS as i32 - 1) {
+                let (a, b, before, after) = (side(i), side(j), (k - i) as f32 * step, (j - k) as f32 * step);
+                if j - i < 18 {
+                    far = far.max(a * b * (before + after).sin() / (a * before.sin() + b * after.sin()));
+                }
+            }
+        }
+        far
+    })
 }
 
 /// Выпуклая оболочка: по ней ложится всё натянутое.
