@@ -30,7 +30,7 @@ from scipy.spatial import cKDTree
 import hair
 import makehuman as mh
 import wrinkles
-from sliders import BUMPS, SKULL, SLIDERS, STYLE, sides
+from sliders import BUMPS, FACE_FAT, FACE_THIN, SKULL, SLIDERS, STYLE, sides
 
 OUT = Path(__file__).resolve().parents[2] / "данные" / "человек.bin"
 SEXES, AGES, TYPES = ("female", "male"), ("baby", "child", "young", "old"), ("african", "asian", "caucasian")
@@ -235,8 +235,10 @@ def whole_shapes():
             full[sex, age] = average + middle + softness * style + eyes + narrow + grown * combine(SKULL[sex])
             for kind in TYPES[:2]:                      # третий тип: минус сумма первых двух
                 shapes[f"{kind}-{sex}-{age}"] = kinds[kind] - middle
-            shapes[f"thin-{sex}-{age}"] = universal(sex, age, "min", "min") - average
-            shapes[f"fat-{sex}-{age}"] = universal(sex, age, "min", "max") - average
+            # Вес в MakeHuman меняет тело и шею, а лицо почти нет: полноту и худобу лица добавляем сами.
+            on_face = {"baby": 0.5, "child": 0.75, "young": 1.0, "old": 0.9}[age]
+            shapes[f"thin-{sex}-{age}"] = universal(sex, age, "min", "min") - average + on_face * combine(FACE_THIN)
+            shapes[f"fat-{sex}-{age}"] = universal(sex, age, "min", "max") - average + on_face * combine(FACE_FAT)
             if age in ("young", "old"):
                 shapes[f"muscle-{sex}-{age}"] = 0.35 * universal(sex, age, "max", "average") \
                     + 0.65 * universal(sex, age, "max", "max") - average
@@ -262,6 +264,11 @@ def whole_shapes():
     for name in [n for n in shapes if n.startswith("fat-")]:
         back = shapes[name][:, 2] < 0
         shapes[name][back, 2] *= (1 + (lower - 1) * behind)[back]
+    # Второй подбородок у полных женщин в MakeHuman висит полкой над тонкой шеей, и край у неё рваный.
+    # Шея у них полнеет почти так же, как у мужчин: вся сразу.
+    neck = np.interp(here[:, 1], [4.7, 5.2, 6.1, 6.4], [0, 1, 1, 0]) * np.clip((1.30 - np.hypot(here[:, 0], here[:, 2] - 0.15)) / 0.40, 0, 1)
+    for age in AGES:
+        shapes[f"fat-female-{age}"] += 0.7 * neck[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"])
     for (sex, age), delta in full.items():
         shapes[f"base-{sex}-{age}"] = delta - neutral
     return mh.BASE + neutral, shapes

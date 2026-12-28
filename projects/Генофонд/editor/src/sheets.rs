@@ -221,6 +221,9 @@ impl App {
             Sweep::Person(..) => "Другой персонаж заменит нынешнего.".into(),
             Sweep::Reset(group) => format!("Раздел «{}» вернётся к обычным значениям.", group.name()),
             Sweep::Usual => "Вес и мускулы станут такими, какие дают гены.".into(),
+            Sweep::Share(..) => "Доли всегда дают 100%, и свободных больше нет: изменятся те, что вы ставили сами.".into(),
+            Sweep::OwnBase(part) => format!("{}: основа станет такой, как у всего лица.", part.name()),
+            Sweep::Color(..) => "Образец задаёт цвет целиком.".into(),
         };
         ui.label(what);
         let shown = lost.len().min(6);

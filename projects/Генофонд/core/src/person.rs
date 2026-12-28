@@ -113,9 +113,10 @@ impl Person {
         Race::of(&self.race)
     }
 
-    /// Меняет одну долю внешности, остальные делят остаток в прежней пропорции.
-    pub fn set_ancestry(&mut self, index: usize, share: f32) {
-        self.ancestry = with_share(self.ancestry, index, share);
+    /// Меняет одну долю внешности. Доли всегда дают 100%, поэтому остальные уступают ей место: сначала те,
+    /// которых человек не трогал, и только потом отмеченные в `kept`.
+    pub fn set_ancestry(&mut self, index: usize, share: f32, kept: [bool; 3]) {
+        self.ancestry = with_share(self.ancestry, index, share, kept);
     }
 
     /// Основа части лица: своя или как у всего лица.
@@ -132,9 +133,9 @@ impl Person {
         }
     }
 
-    /// Меняет одну долю основы у одной части.
-    pub fn set_base_share(&mut self, part: Part, index: usize, share: f32) {
-        self.set_base(part, with_share(self.base(part), index, share));
+    /// Меняет одну долю основы у одной части, по тем же правилам.
+    pub fn set_base_share(&mut self, part: Part, index: usize, share: f32, kept: [bool; 3]) {
+        self.set_base(part, with_share(self.base(part), index, share, kept));
     }
 
     /// Врождённые черты, которые заметно отличаются у двух людей.
@@ -202,11 +203,19 @@ fn is_human(race: &str) -> bool {
     race == "human"
 }
 
-fn with_share(shares: [f32; 3], index: usize, share: f32) -> [f32; 3] {
+fn with_share(shares: [f32; 3], index: usize, share: f32, kept: [bool; 3]) -> [f32; 3] {
     let share = share.clamp(0.0, 1.0);
-    let rest: f32 = (0..3).filter(|&i| i != index).map(|i| shares[i]).sum();
+    let left = 1.0 - share;
+    // Остальные доли с такой пометкой: сколько их и сколько у них вместе.
+    let others = |kind: bool| (0..3).filter(move |&i| i != index && kept[i] == kind);
+    let sum = |kind: bool| -> f32 { others(kind).map(|i| shares[i]).sum() };
+    let held = if others(false).count() > 0 { sum(true).min(left) } else { left };
     std::array::from_fn(|i| {
-        if i == index { share } else if rest > 1e-4 { shares[i] / rest * (1.0 - share) } else { (1.0 - share) / 2.0 }
+        if i == index {
+            return share;
+        }
+        let (room, whole) = (if kept[i] { held } else { left - held }, sum(kept[i]));
+        if whole > 1e-4 { shares[i] / whole * room } else { room / others(kept[i]).count() as f32 }
     })
 }
 
@@ -265,10 +274,25 @@ mod tests {
     fn ancestry_shares_always_sum_to_one() {
         let mut p = Person::default();
         for (i, share) in [(0, 0.5), (1, 0.7), (2, 0.0), (0, 1.0), (1, 0.25)] {
-            p.set_ancestry(i, share);
+            p.set_ancestry(i, share, [false; 3]);
             assert!((p.ancestry.iter().sum::<f32>() - 1.0).abs() < 1e-5, "{:?}", p.ancestry);
             assert!((p.ancestry[i] - share).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn shares_set_by_hand_give_way_last() {
+        let mut p = Person { ancestry: [0.3, 0.0, 0.7], ..Default::default() };
+        // Первую долю поставили руками: место второй уступает третья.
+        p.set_ancestry(1, 0.4, [true, false, false]);
+        assert!(p.ancestry.iter().zip([0.3, 0.4, 0.3]).all(|(a, b)| (a - b).abs() < 1e-5), "{:?}", p.ancestry);
+        // Третьей больше нет, и приходится брать у первой.
+        p.set_ancestry(1, 0.9, [true, false, false]);
+        assert!(p.ancestry.iter().zip([0.1, 0.9, 0.0]).all(|(a, b)| (a - b).abs() < 1e-5), "{:?}", p.ancestry);
+        // Обе остальные поставлены руками: делят остаток, как делили.
+        let mut p = Person { ancestry: [0.3, 0.1, 0.6], ..Default::default() };
+        p.set_ancestry(2, 0.2, [true, true, true]);
+        assert!(p.ancestry.iter().zip([0.6, 0.2, 0.2]).all(|(a, b)| (a - b).abs() < 1e-5), "{:?}", p.ancestry);
     }
 
     #[test]
@@ -276,7 +300,7 @@ mod tests {
         let mut p = Person { ancestry: [0.0, 1.0, 0.0], ..Default::default() };
         p.set_base(Part::Nose, [1.0, 0.0, 0.0]);
         assert_eq!((p.base(Part::Nose), p.base(Part::Mouth)), ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
-        p.set_base_share(Part::Nose, 1, 1.0);
+        p.set_base_share(Part::Nose, 1, 1.0, [false; 3]);
         assert!(p.bases.is_empty(), "основа совпала с лицом, отдельная не нужна");
         p.set_base(Part::HairColor, [1.0, 0.0, 0.0]);
         assert!(p.bases.is_empty(), "у цвета основы нет");

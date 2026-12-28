@@ -53,6 +53,21 @@ pub enum Sweep {
     Reset(Group),
     /// Вес и мускулы по обмену веществ.
     Usual,
+    /// Доля народа: у всего лица или у одной его части. Доли дают 100%, и эта теснит остальные.
+    Share(Option<Part>, usize, f32),
+    /// Часть лица снова как всё лицо.
+    OwnBase(Part),
+    /// Образец цвета ставит сразу два ползунка.
+    Color(Group, [Slider; 2], (f32, f32)),
+}
+
+/// Под каким именем помним долю народа, которую поставили руками.
+fn share_mark(part: Option<Part>, people: usize) -> String {
+    part.map_or(format!("ancestry.{people}"), |p| format!("base.{p:?}.{people}"))
+}
+
+fn color_name(group: Group) -> &'static str {
+    match group { Group::Skin => "Цвет кожи", Group::Hair => "Цвет волос", _ => "Цвет глаз" }
 }
 
 fn first_person() -> Person {
@@ -112,6 +127,11 @@ impl App {
         self.history.touch(what);
     }
 
+    /// Какие доли этой основы поставили руками: они уступают место последними.
+    fn kept(&self, part: Option<Part>) -> [bool; 3] {
+        std::array::from_fn(|i| self.history.by_hand().contains(&share_mark(part, i)))
+    }
+
     /// Каким станет персонаж после такого действия.
     fn after(&self, sweep: &Sweep) -> Person {
         let mut p = self.saved.person.clone();
@@ -123,6 +143,13 @@ impl App {
                 p.bases.retain(|part, _| part.group() != *group);
             }
             Sweep::Usual => (p.weight, p.muscle) = metabolism::usual(&p),
+            Sweep::Share(None, i, share) => p.set_ancestry(*i, *share, self.kept(None)),
+            Sweep::Share(Some(part), i, share) => p.set_base_share(*part, *i, *share, self.kept(Some(*part))),
+            Sweep::OwnBase(part) => { p.bases.remove(part); }
+            Sweep::Color(_, sliders, sample) => {
+                p.set(sliders[0], sample.0);
+                p.set(sliders[1], sample.1);
+            }
         }
         p
     }
@@ -130,42 +157,68 @@ impl App {
     /// Настроенное руками, которое это действие заменит.
     fn losses(&self, sweep: &Sweep) -> Vec<String> {
         let (now, new) = (&self.saved.person, self.after(sweep));
-        self.history.by_hand().iter().filter_map(|what| {
+        // Сам ползунок, который сейчас тянут, не потеря.
+        let own = if let Sweep::Share(part, i, _) = sweep { share_mark(*part, *i) } else { String::new() };
+        let mut lost: Vec<String> = [None].into_iter().chain(Part::WITH_BASE.map(Some)).flat_map(|part| (0..3).map(move |i| (part, i))).filter_map(|(part, i)| {
+            let mark = share_mark(part, i);
+            let share = |p: &Person| part.map_or(p.ancestry, |part| p.base(part))[i] * 100.0;
+            (mark != own && self.history.by_hand().contains(&mark) && (share(now) - share(&new)).abs() > 0.05).then(|| {
+                format!("{}: {} {:.0}%", part.map_or("Происхождение", Part::name), PEOPLES[i].to_lowercase(), share(now))
+            })
+        }).collect();
+        lost.extend(self.history.by_hand().iter().filter_map(|what| {
             if let Some(s) = Slider::from_id(what) {
                 return ((now.get(s) - new.get(s)).abs() > 0.5).then(|| format!("{}: {}", s.info().group.name(), s.info().name.to_lowercase()));
             }
+            // Другой образец цвета это не потеря: его и выбирают.
+            let moved = |s: Slider| !matches!(sweep, Sweep::Color(..)) && (now.get(s) - new.get(s)).abs() > 0.5;
             let (name, lost) = match what.as_str() {
                 "weight" => ("Вес", (now.weight - new.weight).abs() > 0.5),
                 "muscle" => ("Мускулы", (now.muscle - new.muscle).abs() > 0.5),
-                "ancestry" => ("Происхождение", now.ancestry != new.ancestry),
-                "bases" => ("Основа черты", now.bases != new.bases),
                 "hairstyle" => ("Причёска", now.hairstyle != new.hairstyle),
                 "beard" => ("Борода", now.beard != new.beard),
                 "moustache" => ("Усы", now.moustache != new.moustache),
                 "clothes" => ("Цвет одежды", now.clothes != new.clothes),
+                "Цвет кожи" => ("Цвет кожи", moved(Slider::SkinTone) || moved(Slider::SkinWarmth)),
+                "Цвет волос" => ("Цвет волос", moved(Slider::HairDark) || moved(Slider::HairRed)),
+                "Цвет глаз" => ("Цвет глаз", moved(Slider::EyeDark) || moved(Slider::EyeGreen)),
                 "moles" => ("Родовые родинки", now.moles != new.moles),
                 _ => return None,
             };
             lost.then(|| name.to_string())
-        }).collect()
+        }));
+        lost
     }
 
     /// Делает действие сразу или, если пропадут правки человека, сначала спрашивает.
     pub fn sweep(&mut self, sweep: Sweep) {
+        // Уже спросили: пока не ответили, ползунок под окном ничего не меняет.
+        if matches!(self.sheet, Some(Sheet::Warning(..))) {
+            return;
+        }
         let lost = if self.no_warnings { vec![] } else { self.losses(&sweep) };
         if lost.is_empty() { self.sweep_now(sweep) } else { self.sheet = Some(Sheet::Warning(sweep, lost)) }
     }
 
     pub fn sweep_now(&mut self, sweep: Sweep) {
-        let person = self.after(&sweep);
+        let (person, before) = (self.after(&sweep), self.saved.person.clone());
+        let share = |p: &Person, part: Option<Part>| part.map_or(p.ancestry, |part| p.base(part));
+        let based = |what: &str, part: Part| (0..3).any(|i| what == share_mark(Some(part), i));
         let label = match &sweep {
             Sweep::Gene(gene) => format!("Ген: {}", gene.name),
             Sweep::Person(_, label) => label.clone(),
             Sweep::Reset(group) => format!("Сброс: {}", group.name()),
             Sweep::Usual => "Вес по обмену веществ".into(),
+            Sweep::Share(None, ..) => "Происхождение".into(),
+            Sweep::Share(..) | Sweep::OwnBase(_) => "Основа черты".into(),
+            Sweep::Color(group, ..) => color_name(*group).into(),
         };
         if let Sweep::Person(..) = sweep {
             self.replace(person, &label);
+        } else if let Sweep::Share(..) = sweep {
+            // Ползунок ещё тянут: все движения это один шаг истории.
+            self.saved.person = person;
+            self.changed(&label);
         } else {
             self.saved.person = person;
             self.history.close();
@@ -174,10 +227,21 @@ impl App {
         }
         let of = |what: &str| Slider::from_id(what);
         match sweep {
-            Sweep::Gene(gene) => self.history.forget(|what| of(what).is_some_and(|s| Part::of(s) == gene.part)),
+            Sweep::Gene(gene) => self.history.forget(|what| of(what).is_some_and(|s| Part::of(s) == gene.part) || based(what, gene.part)),
             Sweep::Person(..) => self.history.forget(|_| true),
-            Sweep::Reset(group) => self.history.forget(|what| of(what).is_some_and(|s| s.info().group == group)),
+            Sweep::Reset(group) => self.history.forget(|what| of(what).is_some_and(|s| s.info().group == group) || Part::WITH_BASE.into_iter().any(|p| p.group() == group && based(what, p))),
             Sweep::Usual => self.history.forget(|what| what == "weight" || what == "muscle"),
+            Sweep::Share(part, i, _) => {
+                // Доли, которым пришлось уступить, уже не такие, как их ставили.
+                let changed: Vec<String> = (0..3).filter(|k| *k != i && (share(&before, part)[*k] - share(&self.saved.person, part)[*k]).abs() > 5e-4).map(|k| share_mark(part, k)).collect();
+                self.history.forget(|what| changed.iter().any(|c| c == what));
+                self.history.touch(&share_mark(part, i));
+            }
+            Sweep::OwnBase(part) => self.history.forget(|what| based(what, part)),
+            Sweep::Color(group, sliders, _) => {
+                self.history.forget(|what| of(what).is_some_and(|s| sliders.contains(&s)));
+                self.history.touch(color_name(group));
+            }
         }
     }
 
@@ -370,8 +434,7 @@ impl App {
         for (i, name) in PEOPLES.into_iter().enumerate() {
             let share = self.saved.person.ancestry[i] * 100.0;
             if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique(("ancestry", i)), share, Row { default: None, ..plain_row(name, ("", ""), "%") }, &mut self.typing) {
-                self.saved.person.set_ancestry(i, v / 100.0);
-                self.tuned("ancestry", "Происхождение");
+                self.sweep(Sweep::Share(None, i, v / 100.0));
             }
         }
         note(ui, &format!("Тип старения: {}. Он зависит от телосложения, кожи, происхождения и генов.", Aging::kind(&self.saved.person).name()));
@@ -644,9 +707,7 @@ impl App {
         heading(ui, "Основа этой черты");
         if self.saved.person.bases.contains_key(&part) {
             if widgets::link(ui, "Вернуть как у всего лица").clicked() {
-                self.saved.person.bases.remove(&part);
-                self.tuned("bases", "Основа черты");
-                self.history.close();
+                self.sweep(Sweep::OwnBase(part));
             }
         } else {
             note(ui, "Сейчас как у всего лица, см. «Происхождение» в «Основе».");
@@ -655,8 +716,7 @@ impl App {
             let share = self.saved.person.base(part)[i] * 100.0;
             let row = Row { label: name, ends: ("", ""), range: (0.0, 100.0), default: None, suffix: "%", shown: None, limited: false };
             if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique(("base", i)), share, row, &mut self.typing) {
-                self.saved.person.set_base_share(part, i, v / 100.0);
-                self.tuned("bases", "Основа черты");
+                self.sweep(Sweep::Share(Some(part), i, v / 100.0));
             }
         }
     }
@@ -679,10 +739,7 @@ impl App {
         let current = samples.iter().position(|s| (self.saved.person.get(sliders[0]) - s.0).abs() < 1.0 && (self.saved.person.get(sliders[1]) - s.1).abs() < 1.0);
         let colors: Vec<Color32> = samples.iter().map(shade).collect();
         if let Some(i) = widgets::swatches(ui, &colors, current) {
-            self.saved.person.set(sliders[0], samples[i].0);
-            self.saved.person.set(sliders[1], samples[i].1);
-            sliders.iter().for_each(|s| self.tuned(s.info().id, match group { Group::Skin => "Цвет кожи", Group::Hair => "Цвет волос", _ => "Цвет глаз" }));
-            self.history.close();
+            self.sweep(Sweep::Color(group, sliders, samples[i]));
         }
     }
 

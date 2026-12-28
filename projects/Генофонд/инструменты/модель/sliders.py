@@ -155,6 +155,10 @@ SLIDERS = {
     "asym_ears": ([("asym/asym-ear-1-l", 0.8)], [("asym/asym-ear-1-r", 0.8)]),
 }
 
+# Лицо у полных и худых: жир ложится на щёки, на край челюсти и под подбородок, а у худых щёки впалые.
+FACE_FAT = [("head/head-fat-incr", 0.90), ("cheek/@-cheek-volume-incr", 0.40), ("cheek/@-cheek-inner-incr", 0.25), ("neck/neck-double-incr", 0.05)]
+FACE_THIN = [("head/head-fat-decr", 0.45), ("cheek/@-cheek-volume-decr", 0.35)]
+
 # Общая стилизация: крупнее глаза, мягче черты. Добавляется всем.
 STYLE = [
     ("eyes/@-eye-scale-incr", 0.55), ("eyes/@-eye-height2-incr", 0.12),
