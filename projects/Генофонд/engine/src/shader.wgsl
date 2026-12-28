@@ -59,7 +59,7 @@ struct Vertex {
     @location(9) closing: vec3f,
     @location(10) closed_normal: vec4f,
     @location(11) soft: vec4f,      // живот: держит таз, мнётся о бедро, качается без одежды и под ней
-    @location(12) give: vec4f,      // x: насколько глубоко точка может промяться под рукой или ногой
+    @location(12) give: vec4f,      // x: насколько глубоко точка может промяться под рукой или ногой; y: держит таз в одежде
 };
 
 struct Pixel {
@@ -75,8 +75,9 @@ struct Pixel {
 };
 
 fn pose(v: Vertex) -> mat4x4f {
-    return held(v.bone.x, v.soft.x) * v.weight.x + held(v.bone.y, v.soft.x) * v.weight.y
-         + held(v.bone.z, v.soft.x) * v.weight.z + held(v.bone.w, v.soft.x) * v.weight.w;
+    let by_pelvis = select(v.soft.x, v.give.y, scene.shirt.w > 0.5);
+    return held(v.bone.x, by_pelvis) * v.weight.x + held(v.bone.y, by_pelvis) * v.weight.y
+         + held(v.bone.z, by_pelvis) * v.weight.z + held(v.bone.w, by_pelvis) * v.weight.w;
 }
 
 /// Живот за ногой не ходит: бедро (3 и 4) в нём заменяет таз (1). Номера те же, что в pose.rs.
@@ -342,7 +343,8 @@ fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let d = dot(n, sun);
     // У самой границы света карта теней ломается о грани сетки и рисует зубцы. Поэтому там, где свет
     // лишь скользит, тень наступает сама, плавно, по гладкой нормали.
-    let shade = shadow(world, n) * smoothstep(-0.02, 0.20, d);
+    // У ткани граница ещё мягче: на складке у бока скользящий луч смотрелся светлой царапиной.
+    let shade = shadow(world, n) * smoothstep(-0.02, select(0.20, 0.45, s.soft > 0.0), d);
     let key = max((vec3f(d) + s.wrap) / (1.0 + s.wrap), vec3f(0.0)) * mix(vec3f(shade), vec3f(1.0), s.wrap * 0.35);
     let facing = max(dot(n, v), 0.0);
     let front = max(dot(n, normalize(v + vec3f(0.0, 0.25, 0.0))), 0.0);

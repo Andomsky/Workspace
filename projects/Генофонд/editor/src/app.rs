@@ -2,7 +2,7 @@
 
 use crate::sheets::{Files, Sheet};
 use crate::theme::{self, INK, MUTED};
-use crate::view::{View, caption};
+use crate::view::{View, caption, caption_width};
 use crate::widgets::{self, Change, Icon, Row, Typing};
 use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
 use genofond_core::barber::{self, BEARDS, ChildHair, HAIRSTYLES, MOUSTACHES, Shelf, Whiskers};
@@ -337,8 +337,10 @@ impl App {
         match &before {
             None => {
                 let sex = if p.sex == Sex::Male { "Мужчина" } else { "Женщина" };
-                let text = format!("{sex}, {} · {:.0} см · {:.0} кг", units::years(p.age), units::height_cm(p), self.view.weight_kg());
-                caption(ui, pos2(rect.left() + 12.0, rect.bottom() - 14.0), Align2::LEFT_BOTTOM, &text);
+                let text = format!("{} · {:.0} см · {:.0} кг", units::years(p.age), units::height_cm(p), self.view.weight_kg());
+                // На узком телефоне пол не помещается: подпись налезла бы на кнопки справа. Он и так виден.
+                let (full, room) = (format!("{sex}, {text}"), right - 100.0 - 30.0 - (rect.left() + 12.0));
+                caption(ui, pos2(rect.left() + 12.0, rect.bottom() - 14.0), Align2::LEFT_BOTTOM, if caption_width(ui, &full) < room { &full } else { &text });
             }
             Some(old) => {
                 let middle = rect.center().x;

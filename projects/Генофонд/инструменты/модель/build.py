@@ -689,18 +689,23 @@ def clothes(mesh, N, bodies, figure):
     strength[y < -7.2] *= 0.6                                        # ступня держит форму
     skin = onto_body(N, suit)
     smooth = drape(suit, skin, strength, 16, bodies)
-    # Одежда лежит на теле плотно: 4 мм на рукавах и ногах, 5 мм на груди. Ворот почти касается кожи.
-    offset = np.where(torso & ~arms, 0.050, 0.040)
+    # Одежда лежит на теле плотно: 5 мм на груди, 4 мм на плечах. Рукав от плеча свисает, а не обтягивает руку: иначе
+    # плечо над ней торчало бы шаром. К манжете он сужается. Ворот почти касается кожи.
+    sleeve = np.interp(np.abs(N[:, 0]), [1.75, 2.45, 3.1, 4.1, 4.5], [0.045, 0.125, 0.125, 0.075, 0.050])
+    offset = np.where(torso & ~arms, 0.050, np.where(arms, sleeve, 0.040))
     offset = np.where(y > 4.4, offset * np.interp(from_edge, [0, 1, 2, 3], [0.35, 0.60, 0.85, 1.0]), offset)
     offset = np.where((y < -5.55) & ~arms, 0.095, offset)            # сапоги толще штанов
     offset = np.where(np.abs(N[:, 0]) > 4.3, 0.050, offset)          # манжеты
     centre = N[suit].mean(1)
     shirt = np.array([arms[f].any() or c[1] > 0.75 for f, c in zip(suit, centre)])
-    # Брюки целые, с шагом: верх заходит под тунику с запасом, у согнутых и полных она задирается.
+    # Брюки целые, с шагом, и доходят до пояса: в шаге подол поднимается, и под ним не должно быть голого тела.
     whole = sparse.identity(size, format="csr")
     # Туловище туники делим и поперёк: из длинных узких полосок ткань у ремня рвалась бы. Ряды чаще, чем через 2 см,
     # тоже нельзя: когда поясница гнётся, соседние меняются местами, и там появляются щёлочки.
     grid, tris = belly_rows(N, whole, suit[shirt], [(1.2, 3.75)], columns=(1.2, 4.6))
+    # Под ремнём верх туники кончается, дальше идёт подол: иначе в шаге его клочки торчали бы из-под подола.
+    low = grid @ N
+    grid, tris, _ = cut(grid, tris, np.maximum(low[:, 1] - 1.42, np.abs(low[:, 0]) - 2.2))
     border_dist = edge_distance(N, suit[shirt], [v for v in edge if N[v, 1] > 1.3])
     used, local = np.unique(tris, return_inverse=True)
     some, small = fewer(local.reshape(-1, 3), (grid @ smooth)[used], bodies, 1.04 * shirt.sum() + 2300, needed)
@@ -712,10 +717,11 @@ def clothes(mesh, N, bodies, figure):
     lie = replaced(lie, ids, onto(at[ids], *figure, N), tight[ids])
     mesh.add("shirt", lie, small, offset=(grid @ offset)[used], edge=collar_dist)
 
-    legs = suit[~arms[suit].any(1) & (centre[:, 1] < 0.45)]
+    legs = suit[~arms[suit].any(1) & (centre[:, 1] < 2.0)]
     bare = np.interp(y, [-1.0, -0.4], [0, 1])                        # под туникой брюки лежат прямо на теле
     cloth = (sparse.diags(1 - bare) @ smooth + sparse.diags(bare) @ skin).tocsr()
     grid, tris = level_rows(N, whole, legs, (BOOT, BOOT + 0.13, BOOT + 0.36), 2.6)
+    grid, tris, _ = cut(grid, tris, BELT - 0.09 - grid @ y)               # край спрятан под ремнём
     used, local = np.unique(tris, return_inverse=True)
     some, small = fewer(local.reshape(-1, 3), (grid @ cloth)[used], bodies, 1.25 * len(legs) + 130, lambda p: np.abs(p[:, 1] - BOOT - 0.18) < 0.22)
     used = used[some]
@@ -812,6 +818,7 @@ def trousers(N, faces, points):
     loose = np.where((x < 0.30) & (np.abs(y + 0.3) < 0.25), 0.16, loose)
     tucked = np.interp(y, [BOOT, BOOT + 0.13, BOOT + 0.36, BOOT + 0.8], [0, 0, 1, 1])
     loose = np.interp(y, [BOOT, BOOT + 0.13], [0.125, 0.085]) * (1 - tucked) + np.maximum(loose, 0.15 * tucked) * tucked
+    loose = np.minimum(loose, np.interp(y, [-0.5, 0.4], [0.42, 0.015]))      # у пояса лежат на теле, под подолом
     return np.where(y < BOOT + 0.005, np.interp(y, [BOOT - 0.32, BOOT - 0.28], [0.095, 0.125]), loose)
 
 

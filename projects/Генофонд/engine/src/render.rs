@@ -43,7 +43,8 @@ struct Moving {
     closed_normal: [i8; 4],
     /// Насколько точка мягкая (`flesh::Soft`), у волос и ремня нули.
     soft: [u8; 4],
-    /// Первое число: насколько глубоко точка может промяться (`Shape::give`).
+    /// Первое число: насколько глубоко точка может промяться (`Shape::give`). Второе: насколько её в одежде держит
+    /// таз (`Soft::held_dressed`).
     give: [u8; 4],
 }
 
@@ -330,7 +331,7 @@ impl Renderer {
         let mut body = moving(&self.shape.points, &self.shape.normals, Some((&self.shape.closing, &self.shape.closed_normals)));
         body.iter_mut().zip(&self.shape.bare).for_each(|(v, open)| v.closed_normal[3] = (open * 127.0) as i8);
         body.iter_mut().zip(&self.shape.soft).for_each(|(v, soft)| v.soft = soft.bytes());
-        body.iter_mut().zip(&self.shape.give).for_each(|(v, give)| v.give[0] = (give / GIVE * 255.0).min(255.0) as u8);
+        body.iter_mut().zip(&self.shape.give).zip(&self.shape.soft).for_each(|((v, give), soft)| v.give[..2].copy_from_slice(&[give / GIVE, soft.held_dressed].map(|k| (k.min(1.0) * 255.0) as u8)));
         self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&body));
         let model = self.model.clone();
         let show = |piece: &Piece, hair: &Hair, spread: f32| {

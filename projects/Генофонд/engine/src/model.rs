@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::blend::Blend;
 use crate::drape::Taut;
 use crate::hair::{Cut, Hair, HairPoint, Rooted, Salon};
+use crate::legs::Legs;
 use crate::lips::Lips;
 use crate::marks::Marks;
 use crate::pose::Flanks;
@@ -82,6 +83,8 @@ pub struct Model {
     pub fat_volume: HashMap<String, [f32; 7]>,
     /// Туловище: живот, поясница и всё, что на них надето.
     pub torso: Torso,
+    /// Штанины: сколько припуска оставить на худой ноге.
+    pub legs: Legs,
     pub triangles: Vec<u16>,
     pub parts: Vec<(String, Range<u32>)>,
     /// Формы целиком: пол и возраст, тип внешности, полнота, мускулы.
@@ -283,6 +286,7 @@ impl Model {
             sleeves: crate::touch::sleeves(&bones, &bone, &weight, corners("skin").to_vec()),
             flanks: Flanks::new(&rest, &bones, &bone, &weight, [&["shirt", "skirt", "trousers"][..], &["skin", "shorts", "top", "suit"]].map(|worn| worn.iter().flat_map(|part| corners(part)).copied().collect())),
             torso: Torso::new(&rest, |i| fat_places[i][4], &layers),
+            legs: { let once = |corners: &[u16]| { let mut out: Vec<usize> = corners.iter().map(|i| *i as usize).collect(); out.sort_unstable(); out.dedup(); out }; Legs::new(&rest, &once(skin), &once(corners("trousers"))) },
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
             skin: Skin::new(&rest, skin),
@@ -290,6 +294,8 @@ impl Model {
                 Taut::new(corners("shorts"), 14, 3, |i| edge[i]),
                 Taut::new(corners("top"), 14, 3, |i| edge[i]),
                 Taut::new(corners("suit"), 14, 0, |i| edge[i]),
+                // Верх штанов: в паху ткань натянута над складкой, иначе полная нога выглядывала бы сквозь неё.
+                Taut::new(corners("trousers"), 14, 3, |i| 0.2 * ((rest[i].y + 1.3) / 0.6).min((1.62 - rest[i].y) / 0.15).clamp(0.0, 1.0)),
                 // Тунику уже натянул `Torso::span`, здесь только разглаживаем её сетку. Поднимать впадины нельзя: над
                 // ремнём ткань раздувалась бы уступом. Рукава не трогаем.
                 Taut::new(corners("shirt"), 0, 10, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),

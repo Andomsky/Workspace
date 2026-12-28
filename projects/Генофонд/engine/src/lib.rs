@@ -6,6 +6,7 @@ mod drape;
 pub mod flesh;
 pub mod hair;
 pub mod joints;
+mod legs;
 pub mod lips;
 pub mod look;
 mod marks;

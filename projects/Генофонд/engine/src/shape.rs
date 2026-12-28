@@ -192,8 +192,10 @@ impl Shape {
         // На ребёнке та же ткань выглядела бы слишком толстой.
         let thickness = 0.55 + 0.45 * (p.age / 16.0).min(1.0);
         let mut normals = normals(&points, &model.triangles);
+        let mut offset = model.offset.clone();
+        model.legs.ease(&points, scale).iter().for_each(|(i, share)| offset[*i] *= share);
         for i in 0..points.len() {
-            points[i] += normals[i] * model.offset[i] * scale * thickness;
+            points[i] += normals[i] * offset[i] * scale * thickness;
         }
         normals = self::normals(&points, &model.triangles);
         let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
@@ -214,6 +216,14 @@ impl Shape {
         waist.soft.iter().for_each(|(i, s)| soft[*i] = *s);
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
+        if waist.belted {
+            // Под штанами кожи не видно никогда, а в шаге нога у паха сгибается круче ткани: поджимаем кожу глубже.
+            for &i in skin {
+                let (i, at) = (i as usize, model.rest[i as usize]);
+                let deep = 0.25 * ((at.y + 1.4) / 0.4).min((1.7 - at.y) / 0.3).min((2.2 - at.x.abs()) / 0.2).clamp(0.0, 1.0);
+                closing[i] = closed[i] - points[i] - closed_normals[i] * deep * scale;
+            }
+        }
 
         let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], joints: vec![], strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),

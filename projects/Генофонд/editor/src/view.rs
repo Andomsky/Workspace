@@ -38,6 +38,8 @@ pub struct View {
     before: Option<Screen>,
     camera: Camera,
     goal: Camera,
+    /// Кадр, который подошёл бы этому человеку сам по себе, без поворотов и приближения.
+    fit: Camera,
     framing: Framing,
     /// Персонаж дышит, моргает и следит за камерой.
     pub alive: bool,
@@ -59,7 +61,7 @@ impl View {
         View {
             now: Screen { renderer, texture: None },
             before: None,
-            camera, goal: camera, framing: Framing::Face, alive: true, outfit: Outfit::Dressed, activity: Activity::Stand, since: 0.0, was: (Activity::Stand, 0.0), last_frame: 0.0, blink_at: 2.0, random: Random::new(1), started: false,
+            camera, goal: camera, fit: camera, framing: Framing::Face, alive: true, outfit: Outfit::Dressed, activity: Activity::Stand, since: 0.0, was: (Activity::Stand, 0.0), last_frame: 0.0, blink_at: 2.0, random: Random::new(1), started: false,
         }
     }
 
@@ -129,18 +131,23 @@ impl View {
         let halves = if before.is_some() { 2.0 } else { 1.0 };
         let aspect = (rect.width() / halves) / rect.height().max(1.0);
         self.now.renderer.set_person(person);
-        if !self.started {
-            let turn = (self.goal.yaw, self.goal.pitch);
-            self.goal = self.now.renderer.camera(self.framing, aspect);
-            if self.framing == Framing::Body {
-                // Под ногами оставляем место для кнопок и подписи.
-                self.goal.distance *= 1.06;
-                self.goal.target.y *= 0.95;
-            }
-            (self.goal.yaw, self.goal.pitch) = turn;
-            self.started = true;
+        let mut fit = self.now.renderer.camera(self.framing, aspect);
+        if self.framing == Framing::Body {
+            // Под ногами оставляем место для кнопок и подписи.
+            fit.distance *= 1.06;
+            fit.target.y *= 0.95;
         }
+        if !self.started {
+            self.goal = Camera { yaw: self.goal.yaw, pitch: self.goal.pitch, ..fit };
+            self.started = true;
+        } else {
+            // Человек вырос или постарел, или сменился размер окна: кадр идёт за ним, а приближение остаётся.
+            self.goal.distance *= fit.distance / self.fit.distance;
+            self.goal.target += fit.target - self.fit.target;
+        }
+        self.fit = fit;
         let tap = self.gestures(ui, rect).filter(|_| placing && before.is_none());
+        self.goal = self.goal.above_floor();
 
         let (time, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.1)));
         let t = 1.0 - (-dt * 9.0).exp();
@@ -245,6 +252,11 @@ impl View {
         let gaze = [near(self.camera.yaw, 0.55) - head[0], near(self.camera.pitch, 0.30) - head[1]];
         (Motion { time: time as f32, head, ..Default::default() }, Eyes { gaze, closed })
     }
+}
+
+/// Ширина подписи вместе с подложкой.
+pub fn caption_width(ui: &Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.into(), crate::theme::text(13.5), crate::theme::INK).size().x + 18.0
 }
 
 /// Подпись поверх сцены: светлый текст на полупрозрачной подложке.

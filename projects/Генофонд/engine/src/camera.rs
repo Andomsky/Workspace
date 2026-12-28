@@ -43,6 +43,12 @@ impl Camera {
         self.target + Vec3::new(sy * cp, sp, cy * cp) * self.distance
     }
 
+    /// Не даёт камере уйти под пол: оттуда круг под ногами закрывал бы сапоги. Снизу вверх смотреть можно, но с пола.
+    pub fn above_floor(self) -> Camera {
+        let lowest = ((0.4 - self.target.y) / self.distance.max(0.1)).clamp(-1.0, 1.0).asin();
+        Camera { pitch: self.pitch.max(lowest), ..self }
+    }
+
     pub fn matrix(&self, aspect: f32) -> Mat4 {
         let near = (self.distance * 0.2).max(0.1);
         Mat4::perspective_rh(FOV.to_radians(), aspect, near, self.distance + 60.0) * Mat4::look_at_rh(self.eye(), self.target, Vec3::Y)
