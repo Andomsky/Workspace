@@ -5,6 +5,7 @@ use glam::Vec3;
 use serde::Deserialize;
 use std::collections::HashMap;
 use crate::blend::Blend;
+use crate::drape::Taut;
 use crate::hair::{Cut, Hair, HairPoint, Salon};
 use crate::lips::Lips;
 use crate::marks::Marks;
@@ -106,6 +107,8 @@ pub struct Model {
     pub marks: Marks,
     /// Кромки век и губ.
     pub seams: Seams,
+    /// Бельё и детский комбинезон: ткань, которую натягиваем над складками.
+    pub linen: Vec<Taut>,
     pub lips: Lips,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
@@ -258,8 +261,9 @@ impl Model {
         let (bone, weight, masks) = (r.quads("bone"), r.quads("weight"), r.quads("masks"));
         let head_bone = r.head.bones.iter().position(|b| b.0 == "head").expect("в скелете нет головы");
         let fat_places: Vec<[u8; 7]> = r.bytes("fat_places").chunks_exact(7).map(|c| c.try_into().unwrap()).collect();
+        let edge: Vec<f32> = r.u16s("edge").iter().map(|v| *v as f32 / 100.0).collect();
         let corners = |name: &str| { let (_, start, count) = r.head.parts.iter().find(|p| p.0 == name).unwrap_or_else(|| panic!("в модели нет части {name}")); &triangles[*start..start + count] };
-        let layers = [(Layer::Skin, skin), (Layer::Tunic, corners("shirt")), (Layer::Skirt, corners("skirt")), (Layer::Linen, corners("shorts")), (Layer::Linen, corners("top")), (Layer::Linen, corners("suit")), (Layer::Trousers, corners("trousers"))];
+        let layers = [(Layer::Skin, skin), (Layer::Tunic, corners("shirt")), (Layer::Skirt, corners("skirt")), (Layer::Shorts, corners("shorts")), (Layer::Linen, corners("top")), (Layer::Linen, corners("suit")), (Layer::Trousers, corners("trousers"))];
         // Волосы держатся за кожу и ворот, но не за уши: ухо у каждого своё, и причёска прыгала бы за ним.
         let mut firm: Vec<u16> = skin.iter().chain(corners("shirt")).copied().filter(|&i| rest[i as usize].y > 3.8 && masks[i as usize][2] < 76 && masks[i as usize][3] > 100).collect();
         firm.sort_unstable();
@@ -274,6 +278,7 @@ impl Model {
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
             skin: Skin::new(&rest, skin),
+            linen: ["shorts", "top", "suit"].map(|part| Taut::new(corners(part), |i| edge[i])).into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
             lips: Lips::new(&rest, &r.head.lips),
             salon,
@@ -287,7 +292,7 @@ impl Model {
             bone,
             weight,
             offset: r.u16s("offset").iter().map(|v| *v as f32 / 1000.0).collect(),
-            edge: r.u16s("edge").iter().map(|v| *v as f32 / 100.0).collect(),
+            edge,
             masks,
             fat_places,
             fat_volume: r.head.fat.clone(),

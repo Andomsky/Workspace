@@ -420,7 +420,7 @@ def level_rows(N, rows, faces, heights, wide):
 def needed(points):
     """Какие точки упрощать нельзя: ровные ряды по краям ремня и низ живота."""
     belt = (np.abs(points[:, 1:2] - BELT_EDGES) < 0.012).any(1) & (np.abs(points[:, 0]) < 2.0)
-    return belt | on_belly(points, BELT_EDGES[1] - 0.03, 3.0)
+    return belt | on_belly(points, 0.15, 3.0)
 
 
 class Mesh:
@@ -509,7 +509,7 @@ def build_mesh(neutral, shapes):
     flip, left = mh.mirror(), N[body].mean(1)[:, 0] > 0
     parts = [triangles(body[keep]), reduce(triangles(mouth), bodies, 0.90 * len(mouth))]
     size = len(mh.BASE)
-    grid, trunk = belly_rows(N, sparse.identity(size, format="csr"), body[(kind == "body") & left], [(1.35, 3.75), (BELT_EDGES[1] - 0.03, 2.45)])
+    grid, trunk = belly_rows(N, sparse.identity(size, format="csr"), body[(kind == "body") & left], [(0.0, 3.75), (0.35, 2.45)])
     # Каждой новой точке слева нужна пара справа. Точки на средней линии общие.
     twin = grid[size:].copy()
     twin.indices = flip[twin.indices]
@@ -517,7 +517,7 @@ def build_mesh(neutral, shapes):
     pair = np.where(middle, np.arange(size, grid.shape[0]), grid.shape[0] + np.arange(len(middle)))
     flip, grid = np.concatenate([flip, pair]), sparse.vstack([grid, twin]).tocsr()
     grown = [grid @ b for b in bodies]
-    for name, ratio, extra in (("body", 0.30, 450), ("hand.L", 0.34, 0), ("foot.L", 0.13, 0)):
+    for name, ratio, extra in (("body", 0.30, 1100), ("hand.L", 0.34, 0), ("foot.L", 0.13, 0)):
         faces = body[(kind == name) & left]
         half = reduce(trunk if name == "body" else triangles(faces), grown, 2 * len(faces) * ratio + extra, needed(grown[0]))
         parts += [half, flip[half][:, ::-1]]
@@ -717,7 +717,8 @@ def underwear(mesh, N, bodies, figure):
     armhole = np.interp(y, [2.5, 3.6, 4.5, 5.0, 5.4], [2.05, 1.72, 1.44, 1.34, 1.32])
     # Детский комбинезон: из одного куска, без рукавов и застёжек, до колен. Ворот выше, чем у рубахи.
     high = np.where(back, np.interp(side, [0.0, 0.6, 0.92, 1.0], [5.25, 5.30, 5.7, 7]), np.interp(side, [0.0, 0.5, 0.90, 1.0], [5.02, 5.10, 5.7, 7]))
-    linen = {"shorts": np.minimum.reduce([BELT_EDGES[1] - y, y + 2.02, 2.5 - side]),
+    # Пояс белья на бёдрах, ниже ремня: пупок открыт.
+    linen = {"shorts": np.minimum.reduce([BELT_EDGES[0] - 0.02 - y, y + 2.02, 2.5 - side]),
              "top": np.minimum.reduce([y - 2.86, neckline - y, armhole - side]),
              "suit": np.minimum.reduce([y + 2.95, high - y, np.where(y > 1.3, armhole + 0.06 - side, 2.7 - side)])}
     snug = drape(suit, skin, np.full(len(N), 0.5), 4, bodies)

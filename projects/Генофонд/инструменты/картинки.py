@@ -21,16 +21,18 @@ LOOKS = {0: AFRICAN, 1: ASIAN, 2: EUROPEAN}
 rust = lambda name: (ROOT / "core/src" / name).read_text(encoding="utf-8")
 
 
-def person(sex="female", age=27, people=2, hair="bald", beard="none", weight=50, muscle=50, bases=None, **values):
+def person(sex="female", age=27, people=2, hair="bald", beard="none", weight=50, muscle=50, bases=None, moustache="none", unshaven=0, **values):
     ancestry = people if isinstance(people, tuple) else tuple(float(k == people) for k in range(3))
     look = LOOKS[people] if isinstance(people, int) else {}
-    return {"sex": sex, "age": age, "ancestry": ancestry, "hairstyle": hair, "beard": beard, "weight": weight, "muscle": muscle,
+    return {"sex": sex, "age": age, "ancestry": ancestry, "hairstyle": hair, "beard": beard, "moustache": moustache, "unshaven": unshaven, "weight": weight, "muscle": muscle,
             "bases": bases or {}, "values": {**look, **values}}
 
 
-def catalogue(text, name):
-    """Список пар («id», «Название») из исходника на Rust."""
-    return re.findall(r'\("(\w+)", "([^"]+)"\)', re.search(rf"const {name}[^=]*= \[(.*?)\n?\];", text, re.S)[1])
+def catalogue(name):
+    """Причёски, бороды или усы из barber.rs: (имя, название, полка, чьё это: негроиды, монголоиды, европеоиды)."""
+    text = re.search(rf"pub const {name}: [^=]*= \[(.*?)\n\];", rust("barber.rs"), re.S)[1]
+    found = re.findall(r'\w+\("(\w+)", "([^"]+)", (\w+)(.*)', text)
+    return [(id_, title, shelf, rest) for id_, title, shelf, rest in found]
 
 
 def words(text, name):
@@ -50,11 +52,28 @@ def kind(k, count):
 
 
 def sheet(name, shots, columns, size, labels=()):
+    save(name, picture(shots, columns, size, labels))
+
+
+def shelves(name, rows, columns, size):
+    """Несколько листов друг под другом, у каждого заголовок. rows: (заголовок, снимки, подписи)."""
+    parts = [(title, picture(shots, columns, size, labels)) for title, shots, labels in rows]
+    font = ImageFont.truetype(str(ROOT / "editor/fonts/GolosText-600.ttf"), 24)
+    out = Image.new("RGB", (columns * size[0], sum(p.height + 46 for _, p in parts)), (25, 32, 38))
+    draw, y = ImageDraw.Draw(out), 0
+    for title, part in parts:
+        draw.text((12, y + 7), title, font=font, fill="white")
+        out.paste(part, (0, y + 46))
+        y += part.height + 46
+    save(name, out)
+
+
+def picture(shots, columns, size, labels=()):
     with tempfile.TemporaryDirectory() as folder:
-        task, picture = Path(folder) / "a.json", Path(folder) / "a.png"
+        task, file = Path(folder) / "a.json", Path(folder) / "a.png"
         task.write_text(json.dumps({"columns": columns, "size": size, "shots": shots}))
-        subprocess.run([ROOT / "target/release/examples/snapshot", task, picture], check=True, capture_output=True)
-        out = Image.open(picture).convert("RGB")
+        subprocess.run([ROOT / "target/release/examples/snapshot", task, file], check=True, capture_output=True)
+        out = Image.open(file).convert("RGB")
     draw, font = ImageDraw.Draw(out), ImageFont.truetype(str(ROOT / "editor/fonts/GolosText-600.ttf"), 15)
     for i, text in enumerate(labels):
         if text:
@@ -62,30 +81,86 @@ def sheet(name, shots, columns, size, labels=()):
             x, y = (i % columns + 0.5) * size[0] - w / 2, (i // columns + 1) * size[1] - 26
             draw.rounded_rectangle([x - 7, y - 3, x + w + 7, y + 19], 5, fill=(25, 32, 38))
             draw.text((x, y), text, font=font, fill="white")
+    # Пустые клетки последнего ряда красим под фон листа, а не чёрным.
+    for i in range(len(shots), out.height // size[1] * columns):
+        draw.rectangle([i % columns * size[0], i // columns * size[1], (i % columns + 1) * size[0], (i // columns + 1) * size[1]], fill=(25, 32, 38))
+    return out
+
+
+def save(name, out):
     path = ROOT / "картинки" / f"{name}.webp"
     out.save(path, quality=82, method=6)
     print(f"{path.name}: {out.width}×{out.height}, {path.stat().st_size // 1024} КБ")
 
 
+SHELVES = [("Europe", "Европа", 2), ("Asia", "Азия", 1), ("Africa", "Африка", 0), ("Modern", "Современные: случайным людям не достаются", 2)]
+
+
 def hairstyles():
-    african, women = ("shortcurls", "shortafro", "afro", "puffs", "cornrows", "boxbraids", "locs"), ("pixie", "bob", "wav", "long", "half", "pony", "low", "highbun", "bun", "braid", "curl", "puffs", "afro")
-    shots, names = [], []
-    for k, (key, name) in enumerate(catalogue(rust("person.rs"), "HAIRSTYLES")[1:]):
-        people = 0 if key in african else 1 if k % 3 == 1 else 2
-        sex = "female" if any(w in key for w in women) and key not in ("shortafro", "backlong") else "male"
-        colour = {} if people != 2 else dict(hair_dark=(58, 22, 40, 74)[k % 4], hair_red=(18, 8, 78, 30)[k % 4])
-        shots.append({"person": person(sex, 27, people, key, **colour), "view": "bust" if k > 16 else "face", "yaw": 28 if k % 2 else -28, "zoom": 1.25 if k > 16 else 0.86, "lift": 2 if k > 16 else -0.8})
-        names.append(name)
-    sheet("причёски", shots, 9, (190, 220), names)
+    """Все причёски по полкам. Кому причёска идёт чаще, того и снимаем."""
+    rows = []
+    for shelf, title, people in SHELVES:
+        shots, names = [], []
+        for k, (key, name, own, rest) in enumerate(catalogue("HAIRSTYLES")):
+            if own != shelf and not (own == "Common" and shelf == "Europe"):
+                continue
+            men, women = map(float, re.search(r"\(([\d.]+), ([\d.]+)\)", rest).groups())
+            curls = "CURLS" in rest
+            colour = dict(hair_dark=(58, 40, 74, 22)[k % 4], hair_red=(18, 70, 30, 8)[k % 4]) if people == 2 else {}
+            shots.append({"person": person("male" if men >= women else "female", 28, people, key, **colour, **({"hair_curl": 60} if curls and people == 2 else {})),
+                          "view": "bust", "yaw": 32 if k % 2 else -32, "zoom": 1.22, "lift": 0.5})
+            names.append(name)
+        rows.append((title, shots, names))
+    shelves("причёски", rows, 9, (200, 240))
 
 
 def beards():
+    """Бороды по народам и отдельно усы. На бородах без своих усов показаны подходящие."""
+    match = {"short": "moustache", "boxed": "trimmed", "medium": "moustache", "full": "moustache", "spade": "walrus", "long": "saxon", "forked": "moustache", "wedge": "handlebar",
+             "curled": "moustache", "braided": "kozak", "twinbraids": "saxon", "goat": "bazi", "tuft": "wings", "scholar": "bazi", "coily": "trimmed", "twists": "trimmed", "chinbraid": "trimmed"}
+    hair, rows = ("shortafro", "topknot", "crop"), []
+    for shelf, title, people in SHELVES[:3]:
+        of = [b for b in catalogue("BEARDS")[1:] if b[2] == shelf or (b[2] == "Common" and shelf != "Asia")]
+        rows.append((f"{title}: бороды", [{"person": person("male", 36, people, hair[people], key, moustache=match.get(key, "none"), beard_density=70), "yaw": 25, "zoom": 0.80, "lift": -2.9} for key, *_ in of], [b[1] for b in of]))
+    shots = []
+    for key, _, shelf, _ in catalogue("MOUSTACHES")[1:]:
+        people = {"Asia": 1, "Africa": 0}.get(shelf, 2)
+        shots.append({"person": person("male", 36, people, hair[people], moustache=key, beard_density=70), "yaw": 25, "zoom": 1.15, "lift": -1.5})
+    rows.append(("Усы выбираются отдельно", shots, [m[1] for m in catalogue("MOUSTACHES")[1:]]))
+    shelves("бороды", rows, 9, (215, 250))
+
+
+def children():
+    """Одни и те же люди от года до взрослого."""
     shots, names = [], []
-    for k, (key, name) in enumerate(catalogue(rust("person.rs"), "BEARDS")[1:]):
-        people = 1 if key in ("wisp", "pencil") else (2, 0, 2)[k % 3]
-        shots.append({"person": person("male", 34, people, "crop" if people != 0 else "shortafro", key, beard_density=62), "yaw": 30, "zoom": 0.95, "lift": -4.5})
-        names.append(name)
-    sheet("бороды", shots, 6, (220, 290), names)
+    for seed, people in ((102, 2), (109, 1), (107, 0)):
+        for age in (1, 3, 6, 10, 14, 18, 26):
+            shots.append({"random": seed, "people": people, "age": age, "view": "face", "yaw": 14})
+            names.append("год" if age == 1 else f"{age} {'года' if age == 3 else 'лет'}")
+    sheet("дети", shots, 7, (230, 250), names)
+
+
+def balding():
+    rows = [("обычные залысины", "crop", 2, 0), ("с макушки", "shoulder", 2, 100), ("пучок", "topknot", 1, 10), ("короткое афро", "shortafro", 0, 50)]
+    shots, names = [], []
+    for title, hair, people, where in rows:
+        for age in (25, 34, 42, 50, 62):
+            for yaw in (20, 155):
+                shots.append({"person": person("male", age, people, hair, balding=95, balding_kind=where, graying=35), "view": "bust", "yaw": yaw, "pitch": 16, "zoom": 1.4, "lift": 2.2})
+                names.append(f"{title}, {age}" if yaw == 20 else "")
+    sheet("облысение", shots, 10, (175, 200), names)
+
+
+def body():
+    """Кожа тела: волосы, возраст, осанка и детский комбинезон."""
+    linen = dict(view="body", linen=True, yaw=14)
+    shots = [{"person": person("male", 34, 2, "crop", body_hair=80, body_hair_kind=kind(k, 6)), **linen} for k in range(6)]
+    names = [f"волосы: {name.lower()}" for name in words(rust("pelt.rs"), "KINDS")]
+    for title, p in (("30 лет", person("male", 30, 0, "shortafro")), ("78 лет, худой", person("male", 78, 2, "crop", weight=25, age_wrinkle=85, stoop=20)), ("82 года, полная", person("female", 82, 2, "lowbun", weight=62, age_sag=80, stoop=45)),
+                     ("88 лет, с горбом", person("male", 88, 1, "topknot", stoop=95)), ("3 года", person("male", 3, 2, "crop")), ("9 лет", person("female", 9, 1, "twobraids"))):
+        shots.append({"person": p, **linen, "yaw": 40 if "горб" in title else 14})
+        names.append(title)
+    sheet("тело", shots, 6, (270, 460), names)
 
 
 def lips():
@@ -164,7 +239,7 @@ def crowd():
     sheet("случайные-люди-стало", [{"random": 300 + i, "people": k, "zoom": 0.86, "lift": -0.8, "yaw": 12} for k in (2, 1, 0) for i in range(9)], 9, (175, 205))
 
 
-ALL = {"причёски": hairstyles, "бороды": beards, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
+ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
        "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd}
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ def main_traits():
 
 def shoot(folder, key, group, hair):
     view = "body" if group == "Body" and key != "neck_length" else "bust" if key == "neck_length" else "face"
-    shots = [{"person": {"sex": sex, "age": 28, "hairstyle": hair, "values": {**LOOK, key: step}}, "view": view, "yaw": SIDE.get(key, 20)}
+    shots = [{"person": {"sex": sex, "age": 28, "hairstyle": hair, "moustache": "none", "values": {**LOOK, key: step}}, "view": view, "yaw": SIDE.get(key, 20)}
              for sex in ("female", "male") for step in STEPS]
     sheet, picture = folder / f"{key}.json", folder / f"{key}.png"
     sheet.write_text(json.dumps({"columns": 5, "size": SIZE, "shots": shots}))

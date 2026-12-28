@@ -23,6 +23,16 @@ pub fn blend(model: &Model, bones: &[Mat4], point: usize) -> Mat4 {
     model.bone[point].iter().zip(model.weight[point]).fold(Mat4::ZERO, |sum, (bone, weight)| sum + bones[*bone as usize] * (weight as f32 / 255.0))
 }
 
+/// Насколько живот тянет вперёд: 0 у стройного.
+fn sway_back(belly: f32) -> f32 {
+    ((belly - 0.50) / 1.6).clamp(0.0, 1.25)
+}
+
+/// Наклон таза вперёд от живота, в радианах. `belly`: на сколько живот выдаётся против обычного.
+pub fn pelvis_tilt(belly: f32) -> f32 {
+    0.13 * sway_back(belly)
+}
+
 /// Матрицы костей: переводят точку из позы А в текущую позу.
 pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     let joint = |b: usize| (shape.points[model.joints + 2 * b], shape.points[model.joints + 2 * b + 1]);
@@ -33,7 +43,7 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     let sides = Sides::new(model, shape);
     // Большой живот тянет вперёд: таз наклоняется, поясница прогибается, плечи уходят назад,
     // ноги встают шире. Сутулость при этом остаётся наверху спины.
-    let sway_back = ((shape.belly - 0.50) / 1.6).clamp(0.0, 1.25);
+    let sway_back = sway_back(shape.belly);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
     let mut open = 0.0;
     // Кисть висит свободно: ладонь повёрнута к бедру, тыльная сторона наружу и чуть вперёд.
@@ -71,7 +81,7 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
             // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают.
             "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.185) * left) * Quat::from_rotation_y(-0.03 * left),
             _ => match name {
-                "pelvis" => Quat::from_rotation_x(0.13 * sway_back),
+                "pelvis" => Quat::from_rotation_x(pelvis_tilt(shape.belly)),
                 "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back),
                 "spine_02" => Quat::from_rotation_x(0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back),
                 "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back),

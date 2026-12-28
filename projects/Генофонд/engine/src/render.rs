@@ -30,7 +30,8 @@ const TORSO: f32 = 5.0;
 struct Moving {
     position: [f32; 3],
     normal: [f32; 3],
-    /// Сдвиг, который закрывает глаза, и нормаль при закрытых глазах.
+    /// Сдвиг, который закрывает глаза, и нормаль при закрытых глазах. Четвёртым числом: открыта ли
+    /// кожа живота у пояса белья (`Shape::bare`).
     closing: [f32; 3],
     closed_normal: [i8; 4],
 }
@@ -312,7 +313,9 @@ impl Renderer {
             return;
         }
         self.shape = Shape::new(&self.model, person);
-        self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&moving(&self.shape.points, &self.shape.normals, Some((&self.shape.closing, &self.shape.closed_normals)))));
+        let mut body = moving(&self.shape.points, &self.shape.normals, Some((&self.shape.closing, &self.shape.closed_normals)));
+        body.iter_mut().zip(&self.shape.bare).for_each(|(v, open)| v.closed_normal[3] = (open * 127.0) as i8);
+        self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&body));
         let model = self.model.clone();
         let show = |piece: &Piece, hair: &Hair, spread: f32| {
             let (points, normals) = self.shape.hair(&model, hair, spread);

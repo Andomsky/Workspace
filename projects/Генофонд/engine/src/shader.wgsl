@@ -81,13 +81,14 @@ fn pose(v: Vertex) -> mat4x4f {
 /// на 3 см. На экране она остаётся на том же месте, а если вылезет сквозь ткань, ткань окажется
 /// ближе и закроет её. На контуре фигуры ткани за кожей нет, поэтому там кожу ещё и поджимаем
 /// внутрь на 6 мм, а большой живот на 2 см: на крутом изгибе ткань срезает угол сильнее.
-/// Где ткань разошлась, кожа видна как обычно.
+/// Где ткань разошлась, кожа видна как обычно. closed_normal.w: большой живот тянет кожу вниз мимо пояса
+/// белья, 1 она свисает поверх него и открыта, −1 ушла под ткань и уже поджата.
 fn hidden(v: Vertex) -> f32 {
-    return max(max(v.cover.x * scene.shirt.w, v.tangent.x * scene.flesh.z), max(v.cover.y * scene.trousers.w, v.cover.z * scene.trim.w)) * scene.iris.w;
+    return max(max(v.cover.x * scene.shirt.w, v.tangent.x * scene.flesh.z), max(clamp(v.cover.y - v.closed_normal.w, 0.0, 1.0) * scene.trousers.w, v.cover.z * scene.trim.w)) * scene.iris.w;
 }
 
 fn tucked(v: Vertex) -> vec3f {
-    return v.position + v.closing * shifted(v) - turned(v) * hidden(v) * (0.06 + 0.14 * v.cover.w * scene.boots.w);
+    return v.position + v.closing * shifted(v) - turned(v) * hidden(v) * (0.06 + 0.14 * v.cover.w * scene.boots.w) * (1.0 + min(v.closed_normal.w, 0.0));
 }
 
 /// Второе положение точки: у века закрытый глаз, у туловища кожа под подпоясанной туникой.
@@ -627,7 +628,7 @@ fn body_skin(p: vec3f, at: vec2f, base: vec3f, normal: ptr<function, vec3f>) -> 
             let other = max(bristle(p, down, 0.11, 0.30 * grown.w, 5.0), bristle(p, slant, 0.09, 0.20 * grown.w, 9.0));
             // Кожа под густыми волосами чуть темнее: видны корни.
             color *= mix(vec3f(1.0), vec3f(0.86, 0.82, 0.80), grown.w * 0.7);
-            color = mix(color, scene.hair.rgb * 0.50 + color * 0.12, max(main, other * 0.85) * (0.52 + 0.30 * min(grown.w * 1.3, 1.0)));
+            color = mix(color, scene.hair.rgb * 0.50 + color * 0.12, max(main, other * 0.85) * (0.20 + 0.60 * smoothstep(0.03, 0.55, grown.w)));
         }
     }
     if (p.z > 0.8 && abs(p.y - NAVEL) < 0.25 && q.x < 0.25) {

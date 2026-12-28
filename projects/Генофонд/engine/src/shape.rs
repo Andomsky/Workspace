@@ -40,6 +40,8 @@ pub struct Shape {
     /// подпоясанную тунику. И какими тогда станут нормали.
     pub closing: Vec<Vec3>,
     pub closed_normals: Vec<Vec3>,
+    /// Кожа у пояса белья: 1 свисает поверх него и открыта, −1 под тканью, 0 как у стройного.
+    pub bare: Vec<f32>,
     /// На сколько живот выдаётся за ремень, в десятках сантиметров: от него зависит осанка.
     pub belly: f32,
     /// Обхват поясницы там, где носят ремень.
@@ -187,14 +189,21 @@ impl Shape {
 
         let mut closing = model.seams.close_eyes(&points, ["eye_l", "eye_r"].map(|eye| ball(model, eye, &points)));
         waist.squeeze.iter().for_each(|(i, d)| closing[*i] = *d * scale);
+        let mut bare = vec![0.0; points.len()];
+        waist.bare.iter().for_each(|(i, open)| bare[*i] = *open);
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
+        model.torso.swing(model, &bones, &mut shape.points, &waist.sack);
         model.torso.hang(model, &bones, &mut shape.points, scale * waist::size(p.age), waist.belted);
+        shape.normals = self::normals(&shape.points, &model.triangles);
+        for cloth in &model.linen {
+            cloth.pull(&mut shape.points, &shape.normals);
+        }
         shape.normals = self::normals(&shape.points, &model.triangles);
         shape
     }

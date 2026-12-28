@@ -2,6 +2,7 @@
 
 mod blend;
 pub mod camera;
+mod drape;
 pub mod hair;
 pub mod lips;
 pub mod look;
