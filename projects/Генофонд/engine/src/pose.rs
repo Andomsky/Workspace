@@ -1,6 +1,6 @@
 //! Скелет: спокойная стойка и лёгкое движение.
 
-use crate::model::Model;
+use crate::model::{Bone, Model};
 use crate::shape::Shape;
 use glam::{Mat4, Quat, Vec3};
 
@@ -19,6 +19,10 @@ pub struct Motion {
     /// Прыжок: насколько согнуты колени, 0..1, и на сколько десятков сантиметров ступни над полом.
     pub squat: f32,
     pub air: f32,
+    /// В белье: руки висят ближе к телу, одежды под ними нет.
+    pub undressed: bool,
+    /// Куда сейчас качнулся живот (`flesh::Wobble::sway`): руки он отодвигает.
+    pub sway: [Vec3; 2],
 }
 
 /// Что делает персонаж. В движении видно, как ведут себя живот и одежда.
@@ -88,12 +92,12 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     let sway = (motion.time * 0.6).sin();
     let mut turn = vec![Quat::IDENTITY; model.bones.len()];
     let mut place = vec![Vec3::ZERO; model.bones.len()];
-    let sides = Sides::new(model, shape);
     // Большой живот тянет вперёд: таз наклоняется, поясница прогибается, плечи уходят назад,
     // ноги встают шире. Сутулость при этом остаётся наверху спины.
     let sway_back = sway_back(shape.belly);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
-    let mut open = 0.0;
+    // Левая и правая рука: предплечье считается вместе с плечом.
+    let mut arms = [Arm::default(); 2];
     // Ноги шагают по очереди: одна идёт вверх, на другой стоят. Руки качаются навстречу.
     let phase = |left: f32| (motion.step + if left < 0.0 { std::f32::consts::PI } else { 0.0 }).sin();
     let raise = |left: f32| motion.stride * phase(left).max(0.0).powf(1.3);
@@ -116,16 +120,35 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
             "upperar" | "upperarm" => {
                 let p = bone.parent.expect("плечо держится за ключицу");
                 let shoulder = place[p] + turn[p] * (start - joint(p).0);
-                open = sides.arm(Vec3::new(shoulder.x * left, start.y, 0.0));
-                toward(open + breath * 0.004, -1.0, -0.055 - 0.34 * motion.stride * phase(left) - 0.45 * squat)
+                // Туловище и бёдра уже стоят в позе: смотрим, где теперь бока.
+                let wall: Vec<Vec3> = shape.flanks[motion.undressed as usize][(left < 0.0) as usize].iter().map(|&point| {
+                    let (point, mut at) = (point as usize, Vec3::ZERO);
+                    for (b, w) in model.bone[point].iter().zip(model.weight[point]).filter(|(_, w)| *w > 0) {
+                        let b = *b as usize;
+                        let by_pelvis = if THIGHS.contains(&b) { shape.soft[point].held } else { 0.0 };
+                        for (b, part) in [(b, 1.0 - by_pelvis), (PELVIS, by_pelvis)] {
+                            at += (place[b] + turn[b] * (shape.points[point] - joint(b).0)) * (part * w as f32 / 255.0);
+                        }
+                    }
+                    let loose = if motion.undressed { shape.soft[point].loose } else { shape.soft[point].loose_dressed };
+                    at += motion.sway[0] * loose + motion.sway[1] * loose * loose;
+                    Vec3::new(at.x * left, at.y, at.z)
+                }).collect();
+                let side = &name[name.len() - 2..];
+                let [elbow, wrist, tip] = ["lowerarm", "hand", "middle_03"].map(|b| joint(model.bone_index(&format!("{b}{side}"))));
+                let arm = Arm::hang(&wall, Vec3::new(shoulder.x * left, shoulder.y, shoulder.z), [elbow.0.distance(start), wrist.0.distance(elbow.0), tip.1.distance(wrist.0)],
+                    [-0.34 * motion.stride * phase(left) - 0.45 * squat, 0.26 * motion.stoop + motion.stride * (0.16 - 0.30 * phase(left)) + 0.10 * squat], if motion.undressed { 0.12 } else { 0.155 });
+                arms[(left < 0.0) as usize] = arm;
+                toward(arm.upper[0] + breath * 0.004, -1.0, arm.upper[1])
             }
             "lowerarm" => {
-                let hang = toward(open * 0.70 - 0.035, -1.0, 0.13 + 0.26 * motion.stoop + motion.stride * (0.16 - 0.30 * phase(left)) + 0.10 * squat);
-                hang * Quat::from_axis_angle(direction, 0.45 * twist(hang, direction, palm(left), left))
+                let arm = arms[(left < 0.0) as usize];
+                let hang = toward(arm.fore[0], -1.0, arm.fore[1]);
+                hang * Quat::from_axis_angle(direction, 0.45 * twist(hang, direction, palm(left), left, arm.rests))
             }
             "hand" => {
-                let turned = parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left));
-                turned * Quat::from_axis_angle(palm(left).cross(direction).normalize_or(Vec3::X), 0.10)
+                let turned = parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left, arms[(left < 0.0) as usize].rests));
+                turned * Quat::from_axis_angle(palm(left).cross(direction).normalize_or(Vec3::X), 0.06)
             }
             "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop + 0.78 * raise(left) + 0.95 * squat),
             "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.62 * squat),
@@ -149,7 +172,7 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                     let first = name.contains("_01");
                     let Some(finger) = finger else {
                         // Большой палец лежит вдоль ладони.
-                        let near = Quat::from_rotation_arc(direction, direction.lerp((index - joint(model.bone_index(&format!("thumb_01{}", &name[name.len() - 2..]))).0).normalize_or(direction), 0.35).normalize());
+                        let near = Quat::from_rotation_arc(direction, direction.lerp((index - joint(model.bone_index(&format!("thumb_01{}", &name[name.len() - 2..]))).0).normalize_or(direction), 0.35 + 0.30 * arms[(left < 0.0) as usize].rests).normalize());
                         turn[i] = parent * if first { near } else { Quat::from_axis_angle(across * left, 0.10) };
                         place[i] = place[bone.parent.expect("палец растёт из кисти")] + turn[bone.parent.expect("палец растёт из кисти")] * (start - joint(bone.parent.expect("палец растёт из кисти")).0);
                         continue;
@@ -180,9 +203,10 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
 }
 
 /// На какой угол повернуть руку вокруг её оси, чтобы ладонь смотрела на бедро. `back`: куда у нейтрального
-/// тела смотрит тыльная сторона ладони, `turned`: как рука уже повёрнута.
-fn twist(turned: Quat, axis: Vec3, back: Vec3, left: f32) -> f32 {
-    let want = turned.inverse() * Vec3::new(0.90 * left, 0.05, 0.42);
+/// тела смотрит тыльная сторона ладони, `turned`: как рука уже повёрнута. У полных кисть повёрнута тыльной
+/// стороной вперёд: плечо лежит на боку, и вся рука развёрнута внутрь.
+fn twist(turned: Quat, axis: Vec3, back: Vec3, left: f32, rests: f32) -> f32 {
+    let want = turned.inverse() * Vec3::new((0.90 - 0.32 * rests) * left, 0.05, 0.42 + 0.40 * rests);
     let flat = |v: Vec3| (v - axis * v.dot(axis)).normalize_or(Vec3::X);
     let (from, to) = (flat(back), flat(want));
     from.cross(to).dot(axis).atan2(from.dot(to))
@@ -199,26 +223,100 @@ pub(crate) fn is_finger(name: &str) -> bool {
     ["thumb", "index", "middle", "ring", "pinky"].iter().any(|f| name.starts_with(f))
 }
 
-/// Бока под опущенными руками: живот, таз и подол туники.
-struct Sides {
-    /// Высота и полуширина точек одежды от колен до локтей.
-    points: Vec<(f32, f32)>,
-    /// Половина толщины предплечья и кисти.
-    arm: f32,
-}
+/// Точки боков по высотам, без рук: сначала у одетого, потом у раздетого (кожа и бельё), слева и справа.
+/// У каждого человека дальше всего вбок торчит что-то своё, `widest` это находит.
+pub struct Flanks([[Vec<Vec<u16>>; 2]; 2]);
 
-impl Sides {
-    fn new(model: &Model, shape: &Shape) -> Sides {
-        let at = |name: &str| shape.points[model.joints + 2 * model.bone_index(name)];
-        let (knee, elbow, belly) = (at("calf_l").y, at("lowerarm_l").x, at("spine_02").y);
-        let points = ["shirt", "skirt"].iter().flat_map(|part| model.part(part)).map(|i| shape.points[model.triangles[i as usize] as usize])
-            .filter(|p| p.y > knee && p.y < belly && p.x > 0.0 && p.x < elbow * 0.75).map(|p| (p.y, p.x)).collect();
-        Sides { points, arm: 0.36 * shape.head_scale }
+/// Самые дальние вбок точки одного человека, в том же порядке. Мимо них проходят опущенные руки.
+pub type Walls = [[Vec<u16>; 2]; 2];
+
+impl Flanks {
+    /// `layers`: треугольники верхней одежды и треугольники кожи с бельём.
+    pub fn new(rest: &[Vec3], bones: &[Bone], bone: &[[u8; 4]], weight: &[[u8; 4]], layers: [Vec<u16>; 2]) -> Flanks {
+        // От середины бедра до груди. Выше рука и так лежит на боку.
+        const SLICE: f32 = 0.3;
+        let (low, high) = (-3.0, 3.9);
+        let arm: Vec<bool> = bones.iter().map(|b| is_finger(&b.name) || ["upperarm", "lowerarm", "hand"].iter().any(|n| b.name.starts_with(n))).collect();
+        Flanks(layers.map(|mut points| {
+            points.sort_unstable();
+            points.dedup();
+            let mut slices = [(); 2].map(|_| vec![vec![]; ((high - low) / SLICE) as usize + 1]);
+            for i in points {
+                let p = rest[i as usize];
+                let free = bone[i as usize].iter().zip(weight[i as usize]).all(|(b, w)| w == 0 || !arm[*b as usize]);
+                if free && (low..high).contains(&p.y) && p.x.abs() > 0.5 {
+                    slices[(p.x < 0.0) as usize][((p.y - low) / SLICE) as usize].push(i);
+                }
+            }
+            slices
+        }))
     }
 
-    /// На сколько отвести руку от тела, чтобы она прошла мимо боков: тангенс угла.
-    fn arm(&self, shoulder: Vec3) -> f32 {
-        self.points.iter().map(|(y, x)| (x + self.arm - shoulder.x) / (shoulder.y - y).max(0.1)).fold(0.10, f32::max).min(0.55)
+    /// Бока не плоские: на каждой высоте берём по самой дальней точке в нескольких местах от спины к животу.
+    pub fn widest(&self, points: &[Vec3]) -> Walls {
+        const PLACES: usize = 7;
+        let at = |i: u16| points[i as usize];
+        self.0.each_ref().map(|layer| layer.each_ref().map(|side| side.iter().flat_map(|slice| {
+            let (back, front) = slice.iter().fold((f32::MAX, f32::MIN), |(a, b), &i| (a.min(at(i).z), b.max(at(i).z)));
+            let mut far: [Option<u16>; PLACES] = [None; PLACES];
+            for &i in slice {
+                let place = &mut far[(((at(i).z - back) / (front - back).max(1e-3) * PLACES as f32) as usize).min(PLACES - 1)];
+                if place.is_none_or(|best| at(best).x.abs() < at(i).x.abs()) {
+                    *place = Some(i);
+                }
+            }
+            far.into_iter().flatten()
+        }).collect()))
+    }
+}
+
+/// Как рука висит вдоль тела: плечо и предплечье, в сторону и вперёд (тангенсы углов от вертикали).
+#[derive(Clone, Copy, Default)]
+struct Arm {
+    upper: [f32; 2],
+    fore: [f32; 2],
+    /// Насколько плечо лежит на боку: 0 у стройного, 1 у очень полного.
+    rests: f32,
+}
+
+impl Arm {
+    /// Ставит руку так, чтобы она прошла мимо боков и бёдер, а не сквозь них. `wall`: точки боков (вбок, вверх,
+    /// вперёд), `long`: длина плеча, предплечья и кисти с пальцами, `swing`: мах плеча и предплечья вперёд,
+    /// `thick`: сколько места от оси предплечья до бока, в долях его длины (в рукаве больше).
+    ///
+    /// У полных рука не висит прямой палкой. Плечо лежит на боку и отведено им наружу, локоть чуть позади, а
+    /// предплечье тянет вниз: от локтя оно идёт внутрь и немного вперёд, и кисть ложится на бедро спереди-сбоку.
+    fn hang(wall: &[Vec3], shoulder: Vec3, long: [f32; 3], swing: [f32; 2], thick: f32) -> Arm {
+        /// Дальше этого локоть вбок не гнётся: вместо него в сторону уходит вся рука.
+        const BEND: f32 = 0.12;
+        let [long, fore, hand] = long;
+        // Мягкое плечо прижато к мягкому боку. Кисти нужно больше места: пальцы согнуты к бедру, большой смотрит на него.
+        let room = |d: f32| fore * (thick + 0.22 * ((d - fore) / hand).clamp(0.0, 1.0).powf(0.6));
+        let near = || wall.iter().map(|w| (shoulder.y - w.y, w.x - shoulder.x, w.z - shoulder.z)).filter(|(down, ..)| *down > 0.45 * long && *down < long + fore + hand);
+        let wide = near().filter(|(down, ..)| *down < long + 0.4 * fore).map(|(down, out, _)| (out + room(0.0)) / down).fold(0.0, f32::max);
+        let rests = { let t = ((wide - 0.10) / 0.22).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        let ahead = [-0.055 - 0.07 * rests + swing[0], 0.13 + 0.20 * rests + swing[1]];
+        // Рука круглая, а ладонь плоская и повёрнута к бедру: чем дальше точка бока вперёд или назад от неё,
+        // тем меньше она мешает. `upper`: на сколько локоть ниже плеча.
+        let blocks = |upper: f32, down: f32, out: f32, front: f32| {
+            let d = (down - upper).max(0.0);
+            let hangs = ahead[0] * down.min(upper) + ahead[1] * d;
+            let palm = fore * (0.04 + 0.14 * ((d - fore) / (0.4 * hand)).clamp(0.0, 1.0));
+            let (r, off) = (room(d), ((front - hangs).abs() - palm).max(0.0) / (0.16 * fore + 0.5 * room(d)));
+            (d, out + r - r * off * off)
+        };
+        // Чем сильнее плечо отведено, тем выше локоть, а от этого зависит, насколько его отводить.
+        let (mut open, mut upper) = (0.10f32, long);
+        for _ in 0..4 {
+            upper = long / (1.0 + open * open + ahead[0] * ahead[0]).sqrt();
+            open = near().map(|(down, out, front)| { let (d, out) = blocks(upper, down, out, front); (out - BEND * d) / down }).fold(0.10, f32::max).min(0.60);
+        }
+        let natural = 0.035 - 0.16 * rests;
+        let below = near().map(|(down, out, front)| {
+            let (d, out) = blocks(upper, down, out, front);
+            natural + ((out - open * upper) / d.max(0.2) - natural).max(0.0) * ((d - 0.12 * fore) / (0.25 * fore)).clamp(0.0, 1.0)
+        }).fold(natural, f32::max);
+        Arm { upper: [open, ahead[0]], fore: [below.min(open + BEND), ahead[1]], rests }
     }
 }
 
@@ -226,6 +324,80 @@ impl Sides {
 mod tests {
     use super::*;
     use genofond_core::{Person, Sex};
+
+    /// Руки проходят мимо тела и одежды, а не сквозь них: стоя, в шаге и в прыжке, у стройных, толстых и детей.
+    /// Из каждой точки руки пускаем луч наружу: если первой он встречает кожу изнутри, точка внутри тела.
+    #[test]
+    fn arms_pass_around_the_body_and_not_through_it() {
+        let model = Model::load();
+        let corners = |parts: &[&str]| -> Vec<[usize; 3]> {
+            parts.iter().flat_map(|n| model.triangles[model.part(n).start as usize..model.part(n).end as usize].chunks_exact(3)).map(|t| [t[0] as usize, t[1] as usize, t[2] as usize]).collect()
+        };
+        let share = |i: usize, names: &[&str]| -> f32 {
+            model.bone[i].iter().zip(model.weight[i]).filter(|(b, _)| { let n = &model.bones[**b as usize].name; is_finger(n) || names.iter().any(|m| n.starts_with(m)) }).map(|(_, w)| w as f32 / 255.0).sum()
+        };
+        let mut hands: Vec<usize> = corners(&["skin"]).into_iter().flatten().filter(|&i| share(i, &["lowerarm", "hand"]) > 0.9).collect();
+        hands.sort_unstable();
+        hands.dedup();
+        let body = |parts: &[&str]| -> Vec<[usize; 3]> {
+            corners(parts).into_iter().filter(|t| t.iter().all(|&i| share(i, &["upperarm", "lowerarm", "hand", "clavicle", "head", "neck"]) == 0.0 && (-3.0..5.0).contains(&model.rest[i].y))).collect()
+        };
+        let walls = [body(&["shirt", "skirt"]), body(&["skin", "shorts"])];
+        for (sex, age, weight) in [(Sex::Male, 30.0, 40.0), (Sex::Female, 27.0, 50.0), (Sex::Male, 27.0, 95.0), (Sex::Female, 50.0, 100.0), (Sex::Male, 8.0, 40.0)] {
+            let p = Person { sex, age, weight, ..Default::default() };
+            let shape = Shape::new(&model, &p);
+            for (activity, time) in [(Activity::Stand, 0.0), (Activity::Walk, 1.2), (Activity::Walk, 1.39), (Activity::Walk, 1.94), (Activity::Hop, 0.27)] {
+                for undressed in [false, true] {
+                    let bones = bones(&model, &shape, Motion { stoop: stoop(&p), undressed, ..activity.motion(time) });
+                    let calm = shape.flesh.placed(&model, &shape, &bones, &Default::default());
+                    let at = |i: usize| { let m = shape.matrix(&model, &bones, i); calm.place(shape.soft[i], !undressed, m.transform_point3(shape.points[i]), Vec3::Y).0 };
+                    let posed: Vec<[Vec3; 3]> = walls[undressed as usize].iter().map(|t| t.map(at)).collect();
+                    let mut deepest = 0.0f32;
+                    for q in hands.iter().step_by(3).map(|&i| at(i)) {
+                        let out = Vec3::X * q.x.signum();
+                        let (mut near, mut inside) = (3.0f32, false);
+                        for [a, b, c] in &posed {
+                            if q.y < a.y.min(b.y).min(c.y) || q.y > a.y.max(b.y).max(c.y) || q.z < a.z.min(b.z).min(c.z) || q.z > a.z.max(b.z).max(c.z) {
+                                continue;
+                            }
+                            let (e1, e2, s) = (*b - *a, *c - *a, q - *a);
+                            let (h, k) = (out.cross(e2), s.cross(e1));
+                            let det = e1.dot(h);
+                            let (u, v, far) = (s.dot(h) / det, out.dot(k) / det, e2.dot(k) / det);
+                            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0 && far < near {
+                                (near, inside) = (far, e1.cross(e2).dot(out) > 0.0);
+                            }
+                        }
+                        deepest = deepest.max(if inside { near } else { 0.0 });
+                    }
+                    // Мягкое чуть прижато к мягкому. На ходу локоть вминается в бок сильнее.
+                    let most = if activity == Activity::Stand { 0.08 } else { 0.20 };
+                    assert!(deepest < most, "{sex:?} {age} лет, вес {weight}, {activity:?} на {time} с, без одежды: {undressed}: рука вошла в тело на {:.0} мм", deepest * 100.0);
+                }
+            }
+        }
+    }
+
+    /// У толстого рука не висит прямой палкой: плечо отведено боком наружу, а от локтя она идёт внутрь и вперёд.
+    /// Так руки лежат на фото владельца.
+    #[test]
+    fn a_heavy_person_rests_the_arms_on_the_sides() {
+        let model = Model::load();
+        let angles = |sex, weight| {
+            let p = Person { sex, age: 45.0, weight, ..Default::default() };
+            let shape = Shape::new(&model, &p);
+            let bones = bones(&model, &shape, Motion::default());
+            let at = |name: &str| { let b = model.bone_index(name); bones[b].transform_point3(shape.points[model.joints + 2 * b]) };
+            let (upper, fore) = (at("lowerarm_l") - at("upperarm_l"), at("hand_l") - at("lowerarm_l"));
+            [upper.x / -upper.y, fore.x / -fore.y, upper.z, fore.z]
+        };
+        for sex in [Sex::Male, Sex::Female] {
+            let ([slim, ..], [upper, fore, back, front]) = (angles(sex, 40.0), angles(sex, 95.0));
+            assert!(upper > slim + 0.08 && upper > 0.22, "{sex:?}: плечо отведено на {upper:.2}, у стройного {slim:.2}");
+            // У женщин бёдра шире, и предплечье ещё обходит их, но всё равно идёт круче плеча.
+            assert!(fore < upper - 0.03 && back < 0.0 && front > 0.3, "{sex:?}: предплечье {fore:.2}, локоть {back:.2}, кисть {front:.2}");
+        }
+    }
 
     /// Расслабленные пальцы согнуты к ладони, а не к тыльной стороне, и предплечье не тянется вперёд.
     #[test]

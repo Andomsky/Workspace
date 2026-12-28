@@ -9,6 +9,7 @@ use crate::drape::Taut;
 use crate::hair::{Cut, Hair, HairPoint, Salon};
 use crate::lips::Lips;
 use crate::marks::Marks;
+use crate::pose::Flanks;
 use crate::relief::Relief;
 use crate::roots::Roots;
 use crate::ruler::Ruler;
@@ -107,6 +108,8 @@ pub struct Model {
     pub marks: Marks,
     /// Кромки век и губ.
     pub seams: Seams,
+    /// Бока тела и одежды: мимо них проходят руки.
+    pub flanks: Flanks,
     /// Бельё и детский комбинезон: ткань, которую натягиваем над складками.
     pub linen: Vec<Taut>,
     pub lips: Lips,
@@ -271,9 +274,11 @@ impl Model {
         let (salon, lashes) = read_hair(&r, crate::hair::thinned(&rest, firm, 0.07));
         let ruler = Ruler::new(&rest, skin, &masks, &sliders);
         let race = genofond_core::Race::of("human");
+        let bones: Vec<Bone> = r.head.bones.iter().map(|(n, p)| Bone { name: n.clone(), parent: usize::try_from(*p).ok() }).collect();
         Model {
             relief: Relief::new(&rest, skin, &masks, &sliders, |s, side| ruler.reach(race, s, side)),
             marks: Marks::new(&rest, skin, &masks),
+            flanks: Flanks::new(&rest, &bones, &bone, &weight, [&["shirt", "skirt", "trousers"][..], &["skin", "shorts", "top", "suit"]].map(|worn| worn.iter().flat_map(|part| corners(part)).copied().collect())),
             torso: Torso::new(&rest, |i| fat_places[i][4], &layers),
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
@@ -287,7 +292,7 @@ impl Model {
             rest_normals: crate::shape::normals(&rest, &triangles),
             hair_bones: r.head.hair_bones,
             joints: r.head.joints,
-            bones: r.head.bones.iter().map(|(n, p)| Bone { name: n.clone(), parent: usize::try_from(*p).ok() }).collect(),
+            bones,
             rest,
             bone,
             weight,

@@ -3,7 +3,7 @@
 use crate::blend;
 use crate::flesh::{Flesh, Soft};
 use crate::marks::Patches;
-use crate::pose::{self, Motion};
+use crate::pose::{self, Motion, Walls};
 use crate::hair::Hair;
 use crate::model::Model;
 use crate::relief::shapes_face;
@@ -43,6 +43,8 @@ pub struct Shape {
     pub closed_normals: Vec<Vec3>,
     /// Кожа у пояса белья: 1 свисает поверх него и открыта, −1 под тканью, 0 как у стройного.
     pub bare: Vec<f32>,
+    /// Что дальше всего торчит вбок на каждой высоте.
+    pub flanks: Walls,
     /// Насколько мягкая каждая точка: живот и ткань над ним.
     pub soft: Vec<Soft>,
     /// Как этот живот качается и на какие бёдра ложится.
@@ -201,7 +203,7 @@ impl Shape {
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flesh: Flesh::default(), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
@@ -212,6 +214,7 @@ impl Shape {
             cloth.pull(&mut shape.points, &shape.normals);
         }
         shape.normals = self::normals(&shape.points, &model.triangles);
+        shape.flanks = model.flanks.widest(&shape.points);
         shape.flesh = Flesh::new(model, &shape, &bones, p, size);
         shape
     }

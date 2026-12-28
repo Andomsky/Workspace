@@ -404,7 +404,7 @@ impl Renderer {
         let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop, outfit,
             lashes::set(&person) * lashes::KINDS + lashes::shown(&person), growing(&self.model, &person, &self.rules));
         self.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
-        let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(&person)), ..frame.motion };
+        let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(&person)), undressed: outfit != Outfit::Dressed, sway: self.wobble.sway(), ..frame.motion };
         let mut bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
         let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
         bones.resize(FLESH, Mat4::IDENTITY);
@@ -483,7 +483,7 @@ impl Renderer {
     pub fn pick(&self, frame: &Frame, at: [f32; 2]) -> Option<Vec3> {
         let person = self.person.as_ref()?;
         let outfit = frame.outfit.allowed(person);
-        let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(person)), ..frame.motion };
+        let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(person)), undressed: outfit != Outfit::Dressed, sway: self.wobble.sway(), ..frame.motion };
         let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
         let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
         let back = frame.camera.matrix(frame.size.0 as f32 / frame.size.1.max(1) as f32).inverse();

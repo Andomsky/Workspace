@@ -14,6 +14,7 @@
 //! Точки двигает видеокарта, функция `yielded` в шейдере. Здесь та же формула: для проверок и касаний.
 
 use crate::model::Model;
+use crate::pose;
 use crate::shape::Shape;
 use genofond_core::{Person, fat};
 use glam::{Mat4, Vec3};
@@ -29,15 +30,15 @@ pub struct Soft {
     /// Насколько она свободно качается: без верхней одежды и под ней, где живот держит ремень.
     pub loose: f32,
     pub loose_dressed: f32,
-    /// Это ткань: вдоль тела она не растягивается.
-    pub cloth: bool,
+    /// Это бельё: как всякая ткань, вдоль тела оно не растягивается.
+    pub linen: bool,
 }
 
 impl Soft {
-    /// Для видеокарты. Белья под туникой нет, и его четвёртое число свободно: 255 значит «это ткань».
-    /// А в одежде тканью считаем всё: кожи под ней не видно, и пусть она движется вместе с тканью.
+    /// Для видеокарты. Белья под туникой не видно, поэтому его четвёртое число свободно: 255 значит «это бельё».
+    /// А в одежде тканью считаем всё: пусть и кожа под туникой движется вместе с ней.
     pub fn bytes(self) -> [u8; 4] {
-        let dressed = if self.cloth { 1.0 } else { self.loose_dressed.min(0.98) };
+        let dressed = if self.linen { 1.0 } else { self.loose_dressed.min(0.98) };
         [self.held, self.pressed, self.loose, dressed].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
     }
 }
@@ -100,6 +101,8 @@ pub struct Yield {
     table: [[f32; SIDE]; SIDE],
     core: Vec3,
     tip: Vec3,
+    /// Середина живота в этой позе: от неё ткань толкает наружу.
+    middle: Vec3,
     ease: f32,
 }
 
@@ -191,7 +194,7 @@ impl Flesh {
 
     /// Всё для одного кадра.
     pub fn placed(&self, model: &Model, shape: &Shape, bones: &[Mat4], wobble: &Wobble) -> Yield {
-        Yield { thighs: self.frames(model, shape, bones), table: self.thigh, core: wobble.core.off, tip: wobble.tip.off, ease: EASE * self.size }.sized(self)
+        Yield { thighs: self.frames(model, shape, bones), table: self.thigh, core: wobble.core.off, tip: wobble.tip.off, middle: bones[pose::PELVIS].transform_point3(self.middle), ease: EASE * self.size }.sized(self)
     }
 
     /// Насколько каждое бедро вошло бы в живот, если бы тот не уступал.
@@ -246,6 +249,11 @@ impl Wobble {
         }
     }
 
+    /// Сдвиг живота и его низа: умножать на мягкость точки и на её квадрат.
+    pub fn sway(&self) -> [Vec3; 2] {
+        [self.core.off, self.tip.off]
+    }
+
     /// На сколько сейчас сдвинут живот, в десятках сантиметров.
     pub fn reach(&self) -> f32 {
         (self.core.off + self.tip.off).length()
@@ -273,7 +281,7 @@ impl Yield {
     pub fn matrices(&self) -> [Mat4; 7] {
         let table: Vec<f32> = self.table.iter().flatten().copied().collect();
         let part = |k: usize| Mat4::from_cols_slice(&table[16 * k..16 * k + 16]);
-        let swing = Mat4::from_cols(self.core.extend(self.ease), self.tip.extend(0.0), Default::default(), Default::default());
+        let swing = Mat4::from_cols(self.core.extend(self.ease), self.tip.extend(0.0), self.middle.extend(0.0), Default::default());
         [self.thighs[0], self.thighs[1], part(0), part(1), part(2), part(3), swing]
     }
 
@@ -303,8 +311,9 @@ impl Yield {
     pub fn place(&self, soft: Soft, dressed: bool, p: Vec3, n: Vec3) -> (Vec3, Vec3) {
         let loose = if dressed { soft.loose_dressed } else { soft.loose };
         let mut swing = self.swing(loose);
-        if dressed || soft.cloth {
-            swing = swing * SLIDE + n * n.dot(swing) * (1.0 - SLIDE);
+        if dressed || soft.linen {
+            let out = (p - self.middle).normalize_or(Vec3::Z);
+            swing = swing * SLIDE + out * out.dot(swing) * (1.0 - SLIDE);
         }
         let (mut p, mut n) = (p + swing, n);
         if soft.pressed <= 0.0 {
@@ -327,7 +336,7 @@ impl Yield {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pose::{self, Activity, Motion};
+    use crate::pose::{Activity, Motion};
     use genofond_core::{Sex, Slider};
 
     fn person(sex: Sex, age: f32, weight: f32, belly: f32) -> Person {
@@ -433,6 +442,23 @@ mod tests {
                 println!("{} лет, {rate} кадров: живот сдвигается до {:.1} см", p.age, far * 10.0);
                 assert!((0.25..1.25).contains(&far), "{} лет, {rate} кадров: сдвиг живота до {:.1} см", p.age, far * 10.0);
                 assert!(last < 0.12 * far, "{} лет, {rate} кадров: к концу качается ещё на {:.1} см из {:.1}", p.age, last * 10.0, far * 10.0);
+            }
+        }
+    }
+
+    /// Видеокарта получает ту же мягкость, по которой считает процессор. Однажды туника получала полную, рвалась
+    /// в прыжке, а проверки этого не видели.
+    #[test]
+    fn the_video_card_gets_the_same_softness() {
+        let model = Model::load();
+        for p in heavy() {
+            let shape = Shape::new(&model, &p);
+            for part in ["shirt", "skirt", "trousers", "skin", "shorts"] {
+                for &i in &model.triangles[model.part(part).start as usize..model.part(part).end as usize] {
+                    let (soft, sent) = (shape.soft[i as usize], shape.soft[i as usize].bytes().map(|v| v as f32 / 255.0));
+                    let own = [soft.held, soft.pressed, soft.loose, if part == "shorts" && soft.linen { 1.0 } else { soft.loose_dressed }];
+                    assert!(own.iter().zip(sent).all(|(a, b)| (a - b).abs() < 0.03), "{part}: {soft:?} ушло как {sent:.2?}");
+                }
             }
         }
     }

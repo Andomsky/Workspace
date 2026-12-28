@@ -477,7 +477,7 @@ impl Torso {
             soft.push((s.index, Soft {
                 held: if belted { 0.0 } else { round * mine * if s.layer.tunic() { 1.0 } else { stays * ramp(0.0, 0.10, up) } },
                 pressed: round * mine * front * stays * (1.0 - tucked) * ramp(0.02, 0.15, up),
-                loose, loose_dressed: loose, cloth: s.layer != Layer::Skin,
+                loose, loose_dressed: loose, linen: matches!(s.layer, Layer::Shorts | Layer::Linen),
             }));
         }
         if !belted {
@@ -485,7 +485,7 @@ impl Torso {
             soft.extend(self.spots.iter().filter(|s| s.layer.tunic() && s.y <= at(&fold, s.bin)).map(|s| {
                 let (mine, down) = (round * at(&full, s.bin) * s.share, ramp(at(&fold, s.bin), HEM, s.y));
                 let loose = 0.5 * mine * (1.0 - 0.7 * down);
-                (s.index, Soft { held: mine, pressed: mine * (1.0 - ramp(5.0, 8.5, s.bin)), loose, loose_dressed: loose, cloth: true })
+                (s.index, Soft { held: mine, pressed: mine * (1.0 - ramp(5.0, 8.5, s.bin)), loose, loose_dressed: loose, linen: false })
             }));
         }
         let grown = (0..BINS).map(|k| here[k].max(on(&wider, k as f32, 0.5))).fold(0.0, f32::max);

@@ -105,8 +105,9 @@ fn yielded(v: Vertex, at: vec3f, turned_to: vec3f) -> Yielded {
     var moved = swing[0].xyz * loose + swing[1].xyz * loose * loose;
     var n = turned_to;
     if (dressed || v.soft.w > 0.995) {
-        // Ткань: тело толкает её наружу, а вдоль себя почти не тянет, скользит под ней.
-        let out = normalize(turned_to);
+        // Ткань: тело толкает её наружу, а вдоль себя почти не тянет, скользит под ней. Наружу это от середины
+        // живота, а не по нормали: у складок нормали смотрят в разные стороны, и ткань там разъезжалась бы.
+        let out = normalize(at - swing[2].xyz);
         moved = moved * SLIDE + out * dot(out, moved) * (1.0 - SLIDE);
     }
     var p = at + moved;
