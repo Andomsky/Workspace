@@ -87,6 +87,12 @@ pub fn pelvis_tilt(belly: f32) -> f32 {
 
 /// Матрицы костей: переводят точку из позы А в текущую позу.
 pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
+    let (turn, place) = turns(model, shape, motion);
+    (0..turn.len()).map(|i| Mat4::from_translation(place[i]) * Mat4::from_quat(turn[i]) * Mat4::from_translation(-shape.points[model.joints + 2 * i])).collect()
+}
+
+/// Поза: насколько каждая кость повёрнута от позы А и где её начало.
+pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Vec3>) {
     let joint = |b: usize| (shape.points[model.joints + 2 * b], shape.points[model.joints + 2 * b + 1]);
     let breath = (motion.time * 1.7).sin();
     let sway = (motion.time * 0.6).sin();
@@ -146,7 +152,14 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                 let arm = Arm::hang(&wall, Vec3::new(shoulder.x * left, shoulder.y, shoulder.z), [elbow.0.distance(start), wrist.0.distance(elbow.0), tip.1.distance(wrist.0)],
                     [-0.34 * motion.stride * phase(left) - 0.45 * squat, 0.26 * motion.stoop + motion.stride * (0.16 - 0.30 * phase(left)) + 0.10 * squat], if motion.undressed { 0.12 } else { 0.155 });
                 arms[(left < 0.0) as usize] = arm;
-                toward(arm.upper[0] + breath * 0.004, -1.0, arm.upper[1])
+                let hangs = toward(arm.upper[0] + breath * 0.004, -1.0, arm.upper[1]);
+                // Локоть гнётся только вперёд, вбок он почти не ходит. Поэтому, чтобы предплечье ушло внутрь, вся рука
+                // разворачивается в плече.
+                let fore = hangs.inverse() * Vec3::new(arm.fore[0] * left, -1.0, arm.fore[1]).normalize();
+                let front = (Vec3::Z - direction * direction.z).normalize();
+                let (bends, aside) = (fore.dot(front), fore.dot(front.cross(direction)) * left);
+                let inside = aside.atan2(bends) - (0.07 / bends.hypot(aside).max(0.14)).asin();
+                hangs * Quat::from_axis_angle(direction, -left * inside.clamp(-0.66, 0.50))
             }
             "lowerarm" => {
                 let arm = arms[(left < 0.0) as usize];
@@ -160,7 +173,7 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                 turned * Quat::from_axis_angle(palm(left).cross(direction).normalize_or(Vec3::X), 0.06)
             }
             "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop + 0.78 * raise(left) + 0.95 * squat),
-            "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.62 * squat),
+            "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.30 * squat),
             "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left) * Quat::from_rotation_x(0.42 * raise(left) + 0.35 * (motion.air / 1.6).min(1.0)),
             // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают. У полного руки лежат на
             // боках, и бока держат плечи выше.
@@ -209,6 +222,10 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                 _ => parent,
             },
         };
+        // Дальше, чем позволяет сустав, кость не повернётся. Спину сгибают годы, а не движение, её не трогаем.
+        if let Some(limit) = shape.joints.get(i).copied().flatten().filter(|_| !["spine", "neck", "head"].iter().any(|n| name.starts_with(n))) {
+            turn[i] = limit.within(&turn, turn[i], direction);
+        }
         place[i] = match bone.parent {
             Some(p) => place[p] + turn[p] * (start - joint(p).0),
             None => start,
@@ -216,9 +233,8 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     }
     // Ноги сошлись, таз опустился: возвращаем на пол ту ступню, которая ниже.
     let lift = ["foot_l", "foot_r"].map(|name| { let ankle = model.bone_index(name); joint(ankle).0.y - place[ankle].y }).into_iter().fold(f32::MIN, f32::max) + motion.air;
-    (0..turn.len())
-        .map(|i| Mat4::from_translation(place[i] + Vec3::Y * lift) * Mat4::from_quat(turn[i]) * Mat4::from_translation(-joint(i).0))
-        .collect()
+    place.iter_mut().for_each(|p| p.y += lift);
+    (turn, place)
 }
 
 /// На какой угол повернуть руку вокруг её оси, чтобы ладонь смотрела на бедро. `back`: куда у нейтрального

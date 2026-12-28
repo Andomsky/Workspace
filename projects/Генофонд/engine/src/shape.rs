@@ -5,6 +5,7 @@ use crate::flesh::{Flesh, Soft};
 use crate::marks::Patches;
 use crate::pose::{self, Motion, Walls};
 use crate::hair::Hair;
+use crate::joints::{self, Joints};
 use crate::model::Model;
 use crate::relief::shapes_face;
 use crate::tissue;
@@ -45,6 +46,8 @@ pub struct Shape {
     pub bare: Vec<f32>,
     /// Что дальше всего торчит вбок на каждой высоте.
     pub flanks: Walls,
+    /// Насколько ходят его суставы.
+    pub joints: Joints,
     /// Насколько мягкая каждая точка: живот и ткань над ним.
     pub soft: Vec<Soft>,
     /// Как этот живот качается и на какие бёдра ложится.
@@ -203,9 +206,12 @@ impl Shape {
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), joints: vec![], strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
+        // Подвижность уменьшает ожирение: индекс массы тела от 25 до 35.
+        let mass_index = shape.weight_kg / (height_cm * 0.01).powi(2);
+        shape.joints = joints::joints(model, p, ((mass_index - 25.0) / 10.0).clamp(0.0, 1.0));
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
         let size = scale * waist::size(p.age);
         model.torso.hang(model, &bones, &mut shape.points, size, waist.belted, &shape.soft);

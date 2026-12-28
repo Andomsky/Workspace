@@ -5,6 +5,7 @@ pub mod camera;
 mod drape;
 pub mod flesh;
 pub mod hair;
+pub mod joints;
 pub mod lips;
 pub mod look;
 mod marks;
