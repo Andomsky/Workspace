@@ -51,10 +51,34 @@ pub struct Cut {
     pub corners: std::ops::Range<usize>,
     /// Сколько первых прядей это сама причёска: коса, пучок, хвост.
     pub firm: usize,
+    /// Держатся ли они прямо за кожу, как косички и дреды: такие на лысине не растут.
+    pub rooted: Rooted,
     /// Карта мест, где растут волосы, и насколько закрашена кожа: у причёски вокруг них (щетина), у бороды под ними.
     pub map: usize,
     pub shade: f32,
 }
+
+/// За что держится сама причёска. Коса, пучок и хвост собраны со всей головы и остаются и у лысого. Косички вдоль
+/// головы (`Along`) начинаются там, где волосы ещё есть, а дреды и отдельные косы (`Single`) выпадают целиком.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Rooted {
+    Gathered,
+    Along,
+    Single,
+}
+
+impl Rooted {
+    pub fn of(style: &str) -> Rooted {
+        match style {
+            "cornrows" | "fulani" => Rooted::Along,
+            "suku" | "knots" | "boxbraids" | "locs" | "longlocs" | "warrior" => Rooted::Single,
+            _ => Rooted::Gathered,
+        }
+    }
+}
+
+/// Выше этого начинается пучок на макушке: он держится не за кожу под собой.
+const BUN: f32 = 8.47;
 
 impl Cut {
     /// Одна краска на коже, без прядей: бритая голова или щетина.
@@ -83,7 +107,7 @@ pub struct Salon {
 
 impl Salon {
     /// Собирает причёску. `rest` это нейтральный человек, `curl` завиток его волос, 0..1.
-    /// Прядей, у которых корни на лысине, уже нет. Коса и пучок остаются: их собрали из того, что есть.
+    /// Прядей, у которых корни на лысине, уже нет. Коса и пучок остаются: их собрали из того, что есть (`Rooted`).
     pub fn weave(&self, cut: &Cut, rest: &[Vec3], curl: f32, bald: Baldness) -> Hair {
         let mut out = Hair { points: vec![], triangles: self.cloud_triangles[cut.corners.clone()].to_vec(), ends: vec![], firm: cut.firm };
         let points: Vec<Vec3> = self.cloud[cut.cloud.clone()].iter().map(|c| c.0).collect();
@@ -98,12 +122,22 @@ impl Salon {
             out.points.push(HairPoint { rest: *p - (*p - rest[hold.near[0] as usize]) * sunk - crate::roots::way(*p) * 0.06 * sunk, tangent, look: [102, *shade, *ao, steady(*p)], uv: Vec2::ZERO, ..hold });
         }
         out.ends.push(out.triangles.len() as u32);
+        // Женщины не лысеют, у них волосы только редеют: косичек от этого меньше не становится.
+        let bare = Baldness(genofond_core::Balding { thin: 0.0, ..bald.0 });
         for (k, ([rows, sides, shade, arch], first)) in self.strands[cut.strands.clone()].iter().enumerate() {
             // Тугие кудри пышнее прямых волос, поэтому прядей им нужно на четверть меньше.
             let dice = (k as f32 * 0.618_034).fract();
             let bushy = *sides == 0 && dice > 1.0 - 0.25 * curl;
-            if k < cut.firm || !bushy && bald.kept(self.rest[*first]) > dice.max(0.4) {
-                self.strand(&mut out, rest, *first..first + *rows as usize, *sides as usize, *shade, *arch as f32 / 200.0, (k * 16 % 4000 + 8) as f32, curl);
+            let mut line = *first..first + *rows as usize;
+            if k < cut.firm && self.rest[*first].y < BUN {
+                match cut.rooted {
+                    Rooted::Gathered => {}
+                    Rooted::Single => if bare.kept(self.rest[*first]) < 0.5 { line.end = line.start },
+                    Rooted::Along => line.start = line.clone().find(|r| bare.kept(self.rest[*r]) > 0.5).unwrap_or(line.end),
+                }
+            }
+            if line.len() > 3 && (k < cut.firm || !bushy && bald.kept(self.rest[*first]) > dice.max(0.4)) {
+                self.strand(&mut out, rest, line, *sides as usize, *shade, *arch as f32 / 200.0, (k * 16 % 4000 + 8) as f32, curl);
             }
             out.ends.push(out.triangles.len() as u32);
         }
@@ -299,5 +333,21 @@ mod tests {
         }
         let still = path("bun", 1.0) / path("bun", 0.0);
         assert!(still < 1.35, "пучок от завитка меняется в {still:.2} раза");
+    }
+
+    /// Лысеет любая причёска: косички и дреды на темени выпадают, а пучок, собранный со всей головы, остаётся.
+    #[test]
+    fn braids_on_the_scalp_fall_out_too() {
+        let m = Model::load();
+        let bald = Baldness(genofond_core::Balding { front: 1.0, crown: 1.0, thin: 0.0 });
+        let corners = |name: &str, bald: Baldness| m.salon.weave(&m.salon.hair[name], &m.rest, 0.0, bald).triangles.len() as f32;
+        for name in m.salon.hair.keys().filter(|name| Rooted::of(name) != Rooted::Gathered) {
+            let left = corners(name, bald) / corners(name, Baldness::default());
+            assert!((0.05..0.90).contains(&left), "{name}: осталось {left:.2}");
+            let thin = Baldness(genofond_core::Balding { front: 0.0, crown: 0.0, thin: 1.0 });
+            assert_eq!(corners(name, thin), corners(name, Baldness::default()), "{name}: у женщин косичек не меньше");
+        }
+        let crown = m.salon.weave(&m.salon.hair["topknot"], &m.rest, 0.0, bald);
+        assert!(crown.points.iter().any(|p| p.rest.y > 8.55), "пучок на макушке остаётся");
     }
 }

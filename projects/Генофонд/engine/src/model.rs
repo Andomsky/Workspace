@@ -6,7 +6,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use crate::blend::Blend;
 use crate::drape::Taut;
-use crate::hair::{Cut, Hair, HairPoint, Salon};
+use crate::hair::{Cut, Hair, HairPoint, Rooted, Salon};
 use crate::lips::Lips;
 use crate::marks::Marks;
 use crate::pose::Flanks;
@@ -183,7 +183,7 @@ fn read_hair(r: &Reader, skin: Vec<u16>) -> (Salon, Hair) {
     let mut row = 0;
     let strands = r.quads("strands").into_iter().map(|s| { row += s[0] as usize; (s, row - s[0] as usize) }).collect();
     let of = |kind: &str| r.head.hair.iter().filter(|c| c.0 == kind).map(|(_, name, first, strands, dot, dots, corner, corners, firm, map, shade)| {
-        (name.clone(), Cut { strands: *first..first + strands, cloud: *dot..dot + dots, corners: *corner..corner + corners, firm: *firm, map: *map, shade: *shade })
+        (name.clone(), Cut { strands: *first..first + strands, cloud: *dot..dot + dots, corners: *corner..corner + corners, firm: *firm, rooted: Rooted::of(name), map: *map, shade: *shade })
     }).collect();
     let salon = Salon {
         hair: of("hair"),
