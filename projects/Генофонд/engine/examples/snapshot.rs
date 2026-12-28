@@ -5,7 +5,7 @@
 //! Вместо person можно дать "random": 7, тогда снимет случайного человека с этим зерном.
 
 use genofond_core::{Person, random::Random};
-use genofond_engine::{Backdrop, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
+use genofond_engine::{Activity, Backdrop, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -37,11 +37,14 @@ struct Shot {
     linen: bool,
     /// Согнуть спину: 0 прямо, 2 очень сильно. Так проверяем одежду в движении.
     stoop: f32,
+    /// Чем занят: "walk" шагает на месте, "hop" подпрыгивает. Снимаем через `time` секунд после начала.
+    activity: String,
+    time: f32,
 }
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), random: None, people: None, age: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, pan: 0.0, closed: 0.0, linen: false, stoop: 0.0 }
+        Shot { person: Person::default(), random: None, people: None, age: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, pan: 0.0, closed: 0.0, linen: false, stoop: 0.0, activity: String::new(), time: 0.0 }
     }
 }
 
@@ -72,7 +75,13 @@ fn main() {
         camera.distance /= shot.zoom;
         camera.target.y += shot.lift * 0.1;
         camera.target += glam::Vec3::new(camera.yaw.cos(), 0.0, -camera.yaw.sin()) * shot.pan * 0.1;
-        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion { stoop: shot.stoop, ..Default::default() }, eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
+        // Живот качается по-настоящему, поэтому сначала проживаем всё движение кадр за кадром.
+        let activity = match shot.activity.as_str() { "walk" => Activity::Walk, "hop" => Activity::Hop, _ => Activity::Stand };
+        renderer.live(Motion::default(), 9.0);
+        for step in 0..=(shot.time * 60.0) as u32 {
+            renderer.live(activity.motion(step as f32 / 60.0), 1.0 / 60.0);
+        }
+        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion { stoop: shot.stoop, ..activity.motion(shot.time) }, eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
             outfit: if shot.linen { Outfit::Linen } else { Outfit::Dressed } };
         let big = read(&device, &queue, renderer.draw(&frame));
         let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);

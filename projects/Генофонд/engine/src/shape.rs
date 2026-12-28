@@ -1,6 +1,7 @@
 //! Форма человека: где лежит каждая точка с учётом всех ползунков, возраста и роста.
 
 use crate::blend;
+use crate::flesh::{Flesh, Soft};
 use crate::marks::Patches;
 use crate::pose::{self, Motion};
 use crate::hair::Hair;
@@ -9,7 +10,7 @@ use crate::relief::shapes_face;
 use crate::tissue;
 use crate::waist::{self, Strap};
 use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, fat, growth, units};
-use glam::{Vec3, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 
 /// Точки MakeHuman измеряются в десятках сантиметров.
 pub const CM: f32 = 0.1;
@@ -42,6 +43,10 @@ pub struct Shape {
     pub closed_normals: Vec<Vec3>,
     /// Кожа у пояса белья: 1 свисает поверх него и открыта, −1 под тканью, 0 как у стройного.
     pub bare: Vec<f32>,
+    /// Насколько мягкая каждая точка: живот и ткань над ним.
+    pub soft: Vec<Soft>,
+    /// Как этот живот качается и на какие бёдра ложится.
+    pub flesh: Flesh,
     /// На сколько живот выдаётся за ремень, в десятках сантиметров: от него зависит осанка.
     pub belly: f32,
     /// Обхват поясницы там, где носят ремень.
@@ -191,21 +196,34 @@ impl Shape {
         waist.squeeze.iter().for_each(|(i, d)| closing[*i] = *d * scale);
         let mut bare = vec![0.0; points.len()];
         waist.bare.iter().for_each(|(i, open)| bare[*i] = *open);
+        let mut soft = vec![Soft::default(); points.len()];
+        waist.soft.iter().for_each(|(i, s)| soft[*i] = *s);
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flesh: Flesh::default(), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
-        model.torso.swing(model, &bones, &mut shape.points, &waist.sack);
-        model.torso.hang(model, &bones, &mut shape.points, scale * waist::size(p.age), waist.belted);
+        let size = scale * waist::size(p.age);
+        model.torso.hang(model, &bones, &mut shape.points, size, waist.belted, &shape.soft);
         shape.normals = self::normals(&shape.points, &model.triangles);
         for cloth in &model.linen {
             cloth.pull(&mut shape.points, &shape.normals);
         }
         shape.normals = self::normals(&shape.points, &model.triangles);
+        shape.flesh = Flesh::new(model, &shape, &bones, p, size);
         shape
+    }
+
+    /// Матрица точки в позе `bones`. Живот держит таз, за ногой он не ходит.
+    pub fn matrix(&self, model: &Model, bones: &[Mat4], point: usize) -> Mat4 {
+        pose::hold(model, bones, point, self.soft[point].held)
+    }
+
+    /// Где точка стоит в этой позе, пока живот не качается и ни во что не упёрся.
+    pub fn stand(&self, model: &Model, bones: &[Mat4], point: usize) -> Vec3 {
+        self.matrix(model, bones, point).transform_point3(self.points[point])
     }
 }
 

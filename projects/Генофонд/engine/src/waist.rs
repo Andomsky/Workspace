@@ -9,11 +9,13 @@
 //! тянет вниз. Если поясница шире самого длинного ремня, человек не подпоясан: живот лежит в штанах
 //! до паха, а туника висит с него прямо.
 
+use crate::flesh::Soft;
 use crate::model::Model;
 use crate::pose;
 use crate::sack::{POINTS, Sacks};
 use genofond_core::{Person, Sex, Slider, fat};
 use glam::{Mat4, Vec2, Vec3};
+use std::collections::HashMap;
 
 /// Высота середины ремня на нейтральном теле и половина его ширины, в десятках сантиметров.
 /// Это на талии, на 3 см ниже пупка: 0,595 роста. Те же числа в `инструменты/модель/build.py`.
@@ -65,6 +67,11 @@ pub enum Layer {
 impl Layer {
     fn tunic(self) -> bool {
         matches!(self, Layer::Tunic | Layer::Skirt)
+    }
+
+    /// Верхняя одежда: она лежит поверх ремня или под ним.
+    fn over(self) -> bool {
+        self.tunic() || self == Layer::Trousers
     }
 }
 
@@ -124,8 +131,8 @@ pub struct Waist {
     /// Кожа живота у пояса белья: 1 выше пояса и открыта, −1 под тканью. У стройного это видно и так, а
     /// большой живот тянет кожу вниз мимо пояса.
     pub bare: Vec<(usize, f32)>,
-    /// Точки живота и насколько он держит их сам: в позе они идут за тазом, а не за бёдрами.
-    pub sack: Vec<(usize, f32)>,
+    /// Насколько мягкая каждая точка живота и ткани над ним.
+    pub soft: Vec<(usize, Soft)>,
 }
 
 /// Готовый ремень: точки, нормали и место вдоль и поперёк ремня, чтобы рисунок не тянулся.
@@ -237,7 +244,15 @@ impl Torso {
             return waist;
         }
         let body = self.arrange(p, points, scale, false);
-        (waist.bare, waist.sack) = (body.bare, body.sack);
+        waist.bare = body.bare;
+        // Под туникой живот держит ремень, поэтому качается он там не так, как без одежды.
+        let strapped: HashMap<usize, Soft> = waist.soft.drain(..).collect();
+        let own: HashMap<usize, Soft> = body.soft.into_iter().collect();
+        waist.soft = self.spots.iter().filter_map(|s| {
+            let belted = strapped.get(&s.index).copied();
+            let soft = if s.layer.over() { belted? } else { Soft { loose_dressed: belted.unwrap_or_default().loose, ..*own.get(&s.index)? } };
+            Some((s.index, soft))
+        }).collect();
         for s in &self.spots {
             match s.layer {
                 Layer::Skin => waist.squeeze.push((s.index, dressed[s.index] - points[s.index])),
@@ -386,7 +401,7 @@ impl Torso {
         let band: Ring = std::array::from_fn(|k| sacks[k].crossing(level) * (1.0 - under[k]));
         let height = |of: &Ring| -> Ring { std::array::from_fn(|k| sacks[k].at(of[k]).y) };
         let (level, band_level) = (height(&brim), height(&band));
-        let (mut bare, mut sack) = (vec![], vec![]);
+        let (mut bare, mut soft) = (vec![], vec![]);
         // На сколько живот свисает ниже складки.
         let hangs: Ring = smooth(std::array::from_fn(|k| sacks[k].skin[0].y - sacks[k].lowest()));
         for s in self.spots.iter().filter(|s| s.y > at(&fold, s.bin) && s.y < ribs) {
@@ -445,14 +460,33 @@ impl Torso {
             }
             let goal = Vec3::new(turned.x * r, height, AXIS + turned.y * r);
             points[s.index] = q.lerp(goal, at(&full, s.bin) * s.share * (1.0 - ramp(0.85, 1.0, up)));
-            if !belted && s.bin < 11.0 {
-                if s.layer == Layer::Skin && heavy > 0.0 {
-                    bare.push((s.index, covered * s.share));
-                }
-                if !s.layer.tunic() {
-                    sack.push((s.index, round * at(&full, s.bin) * s.share * ramp(0.0, 0.10, up)));
-                }
+            if !belted && s.bin < 11.0 && s.layer == Layer::Skin && heavy > 0.0 {
+                bare.push((s.index, covered * s.share));
             }
+            // Мягче всего то, что дальше всего от стенки тела: её проводим от складки прямо к рёбрам.
+            let (base, top) = (Vec2::new(at(&wall, s.bin), along(&sacks, s.bin, |s| s.skin[0]).y), Vec2::new(along_ends(&ends, s.bin), ribs));
+            let away = -(top - base).normalize_or(Vec2::Y).perp_dot(along(&sacks, s.bin, |s| s.at(place)) - base);
+            let mine = at(&full, s.bin) * s.share;
+            // Ткань, которая ушла под живот, лежит на бедре и вместе с ним не качается.
+            let stays = if cloth && up < own { 1.0 - over } else { 1.0 };
+            // Подпоясанная ткань не резиновая: внизу её держит ремень, вверху плечи, и живот под ней качается слабее.
+            let sling = if belted { 0.40 } else { 1.0 };
+            let loose = ramp(0.0, 1.1 * size, away) * mine * (1.0 - ramp(0.80, 1.0, up)) * stays * sling;
+            let front = 1.0 - ramp(5.0, 8.5, s.bin);
+            let tucked = if s.layer == Layer::Skin && !belted { over * (-covered).max(0.0) } else { 0.0 };
+            soft.push((s.index, Soft {
+                held: if belted { 0.0 } else { round * mine * if s.layer.tunic() { 1.0 } else { stays * ramp(0.0, 0.10, up) } },
+                pressed: round * mine * front * stays * (1.0 - tucked) * ramp(0.02, 0.15, up),
+                loose, loose_dressed: loose, cloth: s.layer != Layer::Skin,
+            }));
+        }
+        if !belted {
+            // Подол без ремня свисает с живота: за ногами он не ходит, но нога его толкает.
+            soft.extend(self.spots.iter().filter(|s| s.layer.tunic() && s.y <= at(&fold, s.bin)).map(|s| {
+                let (mine, down) = (round * at(&full, s.bin) * s.share, ramp(at(&fold, s.bin), HEM, s.y));
+                let loose = 0.5 * mine * (1.0 - 0.7 * down);
+                (s.index, Soft { held: mine, pressed: mine * (1.0 - ramp(5.0, 8.5, s.bin)), loose, loose_dressed: loose, cloth: true })
+            }));
         }
         let grown = (0..BINS).map(|k| here[k].max(on(&wider, k as f32, 0.5))).fold(0.0, f32::max);
         let build = Build { size, stout: ramp(0.15, 0.50, grown), belted, hoop, loin, thigh, full, fold, ribs, rise: back(BELT), hem };
@@ -463,7 +497,7 @@ impl Torso {
         }
         self.drape(points, &sacks, &build);
         let belly = sacks[..4].iter().map(|s| s.apex().0.x).fold(0.0, f32::max) - self.neutral(0.0, 2.2);
-        Waist { belly: belly.max(0.0), belted, girth_cm, squeeze: vec![], bare, sack }
+        Waist { belly: belly.max(0.0), belted, girth_cm, squeeze: vec![], bare, soft }
     }
 
     fn neutral(&self, bin: f32, y: f32) -> f32 {
@@ -588,7 +622,7 @@ impl Torso {
     /// Ткань ниже пояса висит отвесно и в позе: таз наклонён, ноги расставлены, а подол тянет только
     /// его вес. Сквозь бёдра он не проходит. Сдвигаем точки так, чтобы кости поставили их куда надо.
     /// `scale` здесь и у ремня: рост тела и размер человека вместе.
-    pub fn hang(&self, model: &Model, bones: &[Mat4], points: &mut [Vec3], scale: f32, belted: bool) {
+    pub fn hang(&self, model: &Model, bones: &[Mat4], points: &mut [Vec3], scale: f32, belted: bool, soft: &[Soft]) {
         let pelvis = bones[model.bone_index("pelvis")];
         let band = || self.spots.iter().filter(|s| s.layer.tunic() && s.share > 0.9 && (s.y - BELT).abs() < HALF);
         let level = band().map(|s| points[s.index].y - (s.y - BELT) * scale).sum::<f32>() / band().count().max(1) as f32;
@@ -601,7 +635,7 @@ impl Torso {
             // Край подола ровный: наклон таза ткань поглощает, пока падает.
             let down = ramp(BELT - HALF, HEM, s.y);
             let hung = p + Vec3::new(shift.x, shift.y * (1.0 - down), shift.z);
-            let own = pose::blend(model, bones, s.index);
+            let own = pose::hold(model, bones, s.index, soft[s.index].held);
             let legs = own.transform_point3(p);
             let out = Vec3::new(s.sin, 0.0, s.cos);
             let goal = hung + out * (legs - hung).dot(out).max(0.0) * ramp(5.0, 8.0, s.bin);
@@ -609,20 +643,9 @@ impl Torso {
         }
     }
 
-    /// Живот в позе идёт за тазом целиком. Иначе середина опускалась бы с наклоном таза, бока оставались бы
-    /// с ногами, и круглый низ превращался бы в острый угол.
-    pub fn swing(&self, model: &Model, bones: &[Mat4], points: &mut [Vec3], sack: &[(usize, f32)]) {
-        let pelvis = model.bone_index("pelvis");
-        let leg: Vec<bool> = model.bones.iter().map(|b| ["thigh", "calf", "foot", "ball"].iter().any(|n| b.name.starts_with(n))).collect();
-        for (i, part) in sack {
-            let own = pose::blend(model, bones, *i);
-            let whole = model.bone[*i].iter().zip(model.weight[*i]).fold(Mat4::ZERO, |sum, (bone, weight)| {
-                let bone = *bone as usize;
-                sum + bones[if leg[bone] { pelvis } else { bone }] * (weight as f32 / 255.0)
-            });
-            let p = points[*i];
-            points[*i] = p.lerp(own.inverse().transform_point3(whole.transform_point3(p)), *part);
-        }
+    /// Точки кожи и белья на туловище и верхе бёдер.
+    pub fn body(&self) -> impl Iterator<Item = usize> + '_ {
+        self.spots.iter().filter(|s| matches!(s.layer, Layer::Skin | Layer::Shorts)).map(|s| s.index)
     }
 
     /// Ремень поверх готовой туники: натянутая петля вокруг неё, ровная и одной ширины.
@@ -974,7 +997,7 @@ mod tests {
             let shape = Shape::new(&model, &p);
             let bones = pose::bones(&model, &shape, pose::Motion { stoop: pose::stoop(&p), ..Default::default() });
             let skin: Vec<(Vec3, Vec3)> = model.torso.spots.iter().filter(|s| s.layer == Layer::Skin && s.bin < 9.0 && s.share > 0.9 && shape.bare[s.index] > 0.9)
-                .map(|s| (model.rest[s.index], pose::blend(&model, &bones, s.index).transform_point3(shape.points[s.index]))).collect();
+                .map(|s| (model.rest[s.index], shape.stand(&model, &bones, s.index))).collect();
             let half = skin.iter().map(|(_, q)| q.x.abs()).fold(0.0, f32::max);
             // Самая низкая кожа живота в шести полосах от середины к боку.
             let low: Vec<f32> = (0..6).map(|k| {

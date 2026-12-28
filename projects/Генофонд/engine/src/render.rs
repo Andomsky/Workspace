@@ -1,6 +1,7 @@
 //! Рисование на видеокарте. Кадр попадает в текстуру, её показывает редактор или игра.
 
 use crate::camera::{Camera, Framing};
+use crate::flesh::Wobble;
 use crate::look::{self, Backdrop, Eyes, Outfit, Scene};
 use crate::hair::{Cut, Hair};
 use crate::roots::{Baldness, TALL, WIDE, Zones};
@@ -21,6 +22,8 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
 const SAMPLES: u32 = 4;
 const BONES: usize = 64;
+/// С этого места в буфере костей лежит мягкое тело: семь матриц из `flesh::Yield`. То же в шейдере.
+const FLESH: usize = 54;
 /// Ниже этой высоты `Shape::closing` прячет кожу под тунику, выше закрывает глаза. То же в шейдере.
 const TORSO: f32 = 5.0;
 
@@ -34,6 +37,8 @@ struct Moving {
     /// кожа живота у пояса белья (`Shape::bare`).
     closing: [f32; 3],
     closed_normal: [i8; 4],
+    /// Насколько точка мягкая (`flesh::Soft`), у волос и ремня нули.
+    soft: [u8; 4],
 }
 
 /// Не меняется никогда.
@@ -80,6 +85,8 @@ pub struct Renderer {
     model: Arc<Model>,
     shape: Shape,
     person: Option<Person>,
+    /// Живот в движении: где он сейчас и куда качается.
+    wobble: Wobble,
     /// Какие причёски можно детям: правило мира.
     rules: ChildHair,
     scene: wgpu::Buffer,
@@ -229,7 +236,7 @@ impl Renderer {
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
         let light = layout(&[Some(&common_layout), Some(&shadow_layout)]);
         let dark = layout(&[Some(&common_layout)]);
-        let moving_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 9 => Float32x3, 10 => Snorm8x4];
+        let moving_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 9 => Float32x3, 10 => Snorm8x4, 11 => Unorm8x4];
         let fixed_attributes = wgpu::vertex_attr_array![2 => Float32x3, 3 => Uint8x4, 4 => Unorm8x4, 5 => Unorm8x4, 6 => Float32, 7 => Float32x3, 8 => Unorm8x4];
         let body = [
             Some(wgpu::VertexBufferLayout { array_stride: size_of::<Moving>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &moving_attributes }),
@@ -275,6 +282,7 @@ impl Renderer {
             sky: pipeline("vs_sky", Some("fs_sky"), &[], None, false),
             shape: Shape::new(&model, &person),
             person: None,
+            wobble: Wobble::default(),
             rules: ChildHair::default(),
             device: device.clone(),
             queue: queue.clone(),
@@ -315,6 +323,7 @@ impl Renderer {
         self.shape = Shape::new(&self.model, person);
         let mut body = moving(&self.shape.points, &self.shape.normals, Some((&self.shape.closing, &self.shape.closed_normals)));
         body.iter_mut().zip(&self.shape.bare).for_each(|(v, open)| v.closed_normal[3] = (open * 127.0) as i8);
+        body.iter_mut().zip(&self.shape.soft).for_each(|(v, soft)| v.soft = soft.bytes());
         self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&body));
         let model = self.model.clone();
         let show = |piece: &Piece, hair: &Hair, spread: f32| {
@@ -364,6 +373,18 @@ impl Renderer {
         self.person = Some(person.clone());
     }
 
+    /// Проживает время до следующего кадра: живот отстаёт от тела, качается и успокаивается.
+    pub fn live(&mut self, motion: Motion, dt: f32) {
+        let stoop = self.person.as_ref().map_or(0.0, pose::stoop);
+        let bones = pose::bones(&self.model, &self.shape, Motion { stoop: motion.stoop.max(stoop), ..motion });
+        self.wobble.live(&self.model, &self.shape, &bones, dt);
+    }
+
+    /// Живот ещё качается, и кадры нужны частые.
+    pub fn wobbles(&self) -> bool {
+        self.wobble.moving()
+    }
+
     /// Рисует кадр и возвращает текстуру с ним.
     pub fn draw(&mut self, frame: &Frame) -> &wgpu::Texture {
         let size = (frame.size.0.max(1), frame.size.1.max(1));
@@ -384,7 +405,10 @@ impl Renderer {
             lashes::set(&person) * lashes::KINDS + lashes::shown(&person), growing(&self.model, &person, &self.rules));
         self.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(&person)), ..frame.motion };
-        let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
+        let mut bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
+        let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
+        bones.resize(FLESH, Mat4::IDENTITY);
+        bones.extend(flesh.matrices());
         self.queue.write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
         let worn = |part: &str| match part {
             "shirt" | "skirt" | "trousers" => outfit == Outfit::Dressed,
@@ -461,12 +485,14 @@ impl Renderer {
         let outfit = frame.outfit.allowed(person);
         let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(person)), ..frame.motion };
         let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
+        let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
         let back = frame.camera.matrix(frame.size.0 as f32 / frame.size.1.max(1) as f32).inverse();
         let from = back.project_point3(Vec3::new(at[0], at[1], 0.0));
         let way = (back.project_point3(Vec3::new(at[0], at[1], 1.0)) - from).normalize();
         let place = |i: usize| -> Vec3 {
             let squeezed = if outfit == Outfit::Dressed && self.model.rest[i].y < TORSO { self.shape.closing[i] } else { Vec3::ZERO };
-            pose::blend(&self.model, &bones, i).transform_point3(self.shape.points[i] + squeezed)
+            let m = self.shape.matrix(&self.model, &bones, i);
+            flesh.place(self.shape.soft[i], outfit == Outfit::Dressed, m.transform_point3(self.shape.points[i] + squeezed), Vec3::Y).0
         };
         let hit = |part: &str| -> Option<(f32, Vec3)> {
             let range = self.model.part(part);
@@ -653,7 +679,7 @@ fn moving(points: &[Vec3], normals: &[Vec3], closed: Option<(&[Vec3], &[Vec3])>)
     points.iter().zip(normals).enumerate().map(|(i, (p, n))| {
         let (closing, m) = closed.map_or((Vec3::ZERO, *n), |(c, m)| (c[i], m[i]));
         let byte = |v: f32| (v * 127.0).round() as i8;
-        Moving { position: (*p).into(), normal: (*n).into(), closing: closing.into(), closed_normal: [byte(m.x), byte(m.y), byte(m.z), 0] }
+        Moving { position: (*p).into(), normal: (*n).into(), closing: closing.into(), closed_normal: [byte(m.x), byte(m.y), byte(m.z), 0], soft: [0; 4] }
     }).collect()
 }
 

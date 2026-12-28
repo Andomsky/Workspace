@@ -13,14 +13,62 @@ pub struct Motion {
     pub head: [f32; 2],
     /// Сутулость: 0 прямая спина, 1 согнутая, 2 скрюченная.
     pub stoop: f32,
+    /// Шаг на месте: где сейчас ноги (полный круг, два шага, это 2π) и размах от 0 до 1.
+    pub step: f32,
+    pub stride: f32,
+    /// Прыжок: насколько согнуты колени, 0..1, и на сколько десятков сантиметров ступни над полом.
+    pub squat: f32,
+    pub air: f32,
 }
+
+/// Что делает персонаж. В движении видно, как ведут себя живот и одежда.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Activity {
+    #[default]
+    Stand,
+    Walk,
+    Hop,
+}
+
+impl Activity {
+    /// Движение через `time` секунд после начала. Разгоняется плавно.
+    pub fn motion(self, time: f32) -> Motion {
+        let ease = |from: f32, to: f32| { let t = ((time - from) / (to - from)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
+        match self {
+            Activity::Stand => Motion::default(),
+            // 108 шагов в минуту: обычная ходьба.
+            Activity::Walk => Motion { step: time * 0.9 * std::f32::consts::TAU, stride: ease(0.0, 0.7), ..Default::default() },
+            Activity::Hop => {
+                let t = time % HOP;
+                let bend = |from: f32, to: f32| { let u = ((t - from) / (to - from)).clamp(0.0, 1.0); u * u * (3.0 - 2.0 * u) };
+                // Присел, оттолкнулся, полёт под тяжестью, приземлился на согнутые ноги, выпрямился.
+                let fly = ((t - 0.45) / FLIGHT).clamp(0.0, 1.0);
+                let push = ((t - 0.30) / 0.15).clamp(0.0, 1.0);
+                let squat = 0.62 * bend(0.0, 0.30) * (1.0 - push * push) + 0.55 * bend(0.45 + FLIGHT, 0.60 + FLIGHT) * (1.0 - bend(0.62 + FLIGHT, 1.10 + FLIGHT));
+                Motion { squat, air: 98.1 * 0.5 * FLIGHT * FLIGHT * fly * (1.0 - fly), ..Default::default() }
+            }
+        }
+    }
+}
+
+/// Сколько длится один прыжок с отдыхом и сколько из этого полёт, в секундах. За 0,36 с поднимаются на 16 см.
+const HOP: f32 = 2.6;
+const FLIGHT: f32 = 0.36;
 
 /// Своя сутулость человека: зависит от возраста и генов.
 pub use genofond_core::posture::stoop;
 
-/// Матрица одной точки: смесь костей, за которыми она движется.
-pub fn blend(model: &Model, bones: &[Mat4], point: usize) -> Mat4 {
-    model.bone[point].iter().zip(model.weight[point]).fold(Mat4::ZERO, |sum, (bone, weight)| sum + bones[*bone as usize] * (weight as f32 / 255.0))
+/// Номера таза и бёдер. Те же числа в шейдере, функция `held`.
+pub const PELVIS: usize = 1;
+pub const THIGHS: [usize; 2] = [3, 4];
+
+/// Матрица одной точки: смесь костей, за которыми она движется. `held`: какую долю бедра в ней заменяет таз.
+pub fn hold(model: &Model, bones: &[Mat4], point: usize, held: f32) -> Mat4 {
+    model.bone[point].iter().zip(model.weight[point]).fold(Mat4::ZERO, |sum, (bone, weight)| {
+        let (bone, weight) = (*bone as usize, weight as f32 / 255.0);
+        let by_pelvis = if THIGHS.contains(&bone) { held } else { 0.0 };
+        sum + (bones[bone] * (1.0 - by_pelvis) + bones[PELVIS] * by_pelvis) * weight
+    })
 }
 
 /// Насколько живот тянет вперёд: 0 у стройного.
@@ -46,6 +94,10 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
     let sway_back = sway_back(shape.belly);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
     let mut open = 0.0;
+    // Ноги шагают по очереди: одна идёт вверх, на другой стоят. Руки качаются навстречу.
+    let phase = |left: f32| (motion.step + if left < 0.0 { std::f32::consts::PI } else { 0.0 }).sin();
+    let raise = |left: f32| motion.stride * phase(left).max(0.0).powf(1.3);
+    let (turning, squat) = (0.06 * motion.stride * phase(1.0), motion.squat);
     // Кисть висит свободно: ладонь повёрнута к бедру, тыльная сторона наружу и чуть вперёд.
     let palm = |left: f32| {
         let side = if left > 0.0 { "_l" } else { "_r" };
@@ -65,25 +117,25 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
                 let p = bone.parent.expect("плечо держится за ключицу");
                 let shoulder = place[p] + turn[p] * (start - joint(p).0);
                 open = sides.arm(Vec3::new(shoulder.x * left, start.y, 0.0));
-                toward(open + breath * 0.004, -1.0, -0.055)
+                toward(open + breath * 0.004, -1.0, -0.055 - 0.34 * motion.stride * phase(left) - 0.45 * squat)
             }
             "lowerarm" => {
-                let hang = toward(open * 0.70 - 0.035, -1.0, 0.13 + 0.26 * motion.stoop);
+                let hang = toward(open * 0.70 - 0.035, -1.0, 0.13 + 0.26 * motion.stoop + motion.stride * (0.16 - 0.30 * phase(left)) + 0.10 * squat);
                 hang * Quat::from_axis_angle(direction, 0.45 * twist(hang, direction, palm(left), left))
             }
             "hand" => {
                 let turned = parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left));
                 turned * Quat::from_axis_angle(palm(left).cross(direction).normalize_or(Vec3::X), 0.10)
             }
-            "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop),
-            "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop),
-            "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left),
+            "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop + 0.78 * raise(left) + 0.95 * squat),
+            "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.62 * squat),
+            "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left) * Quat::from_rotation_x(0.42 * raise(left) + 0.35 * (motion.air / 1.6).min(1.0)),
             // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают.
             "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.185) * left) * Quat::from_rotation_y(-0.03 * left),
             _ => match name {
-                "pelvis" => Quat::from_rotation_x(pelvis_tilt(shape.belly)),
-                "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back),
-                "spine_02" => Quat::from_rotation_x(0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back),
+                "pelvis" => Quat::from_rotation_y(-turning) * Quat::from_rotation_x(pelvis_tilt(shape.belly) + 0.30 * squat),
+                "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back + 0.34 * squat),
+                "spine_02" => Quat::from_rotation_y(turning) * Quat::from_rotation_x(0.34 * squat + 0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back),
                 "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back),
                 "neck_01" => Quat::from_rotation_x((0.32 * motion.stoop + 0.04 * motion.stoop * motion.stoop).min(1.05)) * Quat::from_rotation_y(motion.head[0] * 0.35 + sway * 0.012) * Quat::from_rotation_x(-motion.head[1] * 0.35),
                 "head" => Quat::from_rotation_y(motion.head[0] + sway * 0.02) * Quat::from_rotation_x(-motion.head[1] + breath * 0.004),
@@ -120,9 +172,8 @@ pub fn bones(model: &Model, shape: &Shape, motion: Motion) -> Vec<Mat4> {
             None => start,
         };
     }
-    // Ноги сошлись, таз опустился: возвращаем ступни на пол.
-    let ankle = model.bone_index("foot_l");
-    let lift = joint(ankle).0.y - place[ankle].y;
+    // Ноги сошлись, таз опустился: возвращаем на пол ту ступню, которая ниже.
+    let lift = ["foot_l", "foot_r"].map(|name| { let ankle = model.bone_index(name); joint(ankle).0.y - place[ankle].y }).into_iter().fold(f32::MIN, f32::max) + motion.air;
     (0..turn.len())
         .map(|i| Mat4::from_translation(place[i] + Vec3::Y * lift) * Mat4::from_quat(turn[i]) * Mat4::from_translation(-joint(i).0))
         .collect()

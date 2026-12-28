@@ -58,6 +58,7 @@ struct Vertex {
     @location(8) cover: vec4f,      // закрыто одеждой, короткими штанами, короткой рубахой; w: живот
     @location(9) closing: vec3f,
     @location(10) closed_normal: vec4f,
+    @location(11) soft: vec4f,      // живот: держит таз, мнётся о бедро, качается без одежды и под ней
 };
 
 struct Pixel {
@@ -73,8 +74,64 @@ struct Pixel {
 };
 
 fn pose(v: Vertex) -> mat4x4f {
-    return bones[v.bone.x] * v.weight.x + bones[v.bone.y] * v.weight.y
-         + bones[v.bone.z] * v.weight.z + bones[v.bone.w] * v.weight.w;
+    return held(v.bone.x, v.soft.x) * v.weight.x + held(v.bone.y, v.soft.x) * v.weight.y
+         + held(v.bone.z, v.soft.x) * v.weight.z + held(v.bone.w, v.soft.x) * v.weight.w;
+}
+
+/// Живот за ногой не ходит: бедро (3 и 4) в нём заменяет таз (1). Номера те же, что в pose.rs.
+fn held(bone: u32, by_pelvis: f32) -> mat4x4f {
+    if (by_pelvis > 0.0 && (bone == 3u || bone == 4u)) { return bones[bone] * (1.0 - by_pelvis) + bones[1] * by_pelvis; }
+    return bones[bone];
+}
+
+/// Мягкое тело, то же самое считает `Yield` в flesh.rs. После костей в буфере лежат два бедра
+/// (наружу, вниз, вперёд, сустав; четвёртые числа это размеры), сетка высот бедра 8 на 8 и сдвиги живота.
+const FLESH = 54u;
+const SLIDE = 0.10;
+/// Под туникой ещё штаны, и чем ближе к колену, тем они свободнее: на столько она дальше от бедра.
+const OVER_TROUSERS = vec2f(0.12, 0.45);
+
+struct Yielded { world: vec3f, normal: vec3f };
+
+fn thigh_height(row: u32, column: u32) -> f32 {
+    let i = row * 8u + column;
+    return bones[FLESH + 2u + i / 16u][(i / 4u) % 4u][i % 4u];
+}
+
+fn yielded(v: Vertex, at: vec3f, turned_to: vec3f) -> Yielded {
+    let dressed = scene.shirt.w > 0.5;
+    let loose = select(v.soft.z, v.soft.w, dressed);
+    let swing = bones[FLESH + 6u];
+    var moved = swing[0].xyz * loose + swing[1].xyz * loose * loose;
+    var n = turned_to;
+    if (dressed || v.soft.w > 0.995) {
+        // Ткань: тело толкает её наружу, а вдоль себя почти не тянет, скользит под ней.
+        let out = normalize(turned_to);
+        moved = moved * SLIDE + out * dot(out, moved) * (1.0 - SLIDE);
+    }
+    var p = at + moved;
+    if (v.soft.y <= 0.0) { return Yielded(p, n); }
+    let ease = swing[0].w;
+    for (var k = 0u; k < 2u; k++) {
+        let t = bones[FLESH + k];
+        let d = p - t[3].xyz;
+        let u = (dot(d, t[0].xyz) / t[0].w + 1.0) * 3.5;
+        let w = (dot(d, t[1].xyz) / t[1].w + 0.30) / 1.20 * 7.0;
+        let on = clamp(min(u + 0.5, 7.5 - u), 0.0, 0.5) * clamp(min(w + 0.5, 7.5 - w), 0.0, 0.5) * 4.0;
+        if (on <= 0.0) { continue; }
+        let cell = clamp(vec2f(u, w), vec2f(0.0), vec2f(6.999));
+        let c = u32(cell.x);
+        let r = u32(cell.y);
+        let height = mix(mix(thigh_height(r, c), thigh_height(r, c + 1u), fract(cell.x)), mix(thigh_height(r + 1u, c), thigh_height(r + 1u, c + 1u), fract(cell.x)), fract(cell.y));
+        let deep = height + t[2].w + select(0.0, OVER_TROUSERS.x + OVER_TROUSERS.y * clamp(w / 7.0, 0.0, 1.0), dressed) * t[2].w * 20.0 + t[3].w * max(2.0 * loose - 1.0, 0.0) - dot(d, t[2].xyz) - (1.0 - on) * 9.0;
+        // Кожа живота ложится на бедро: у края касания мягко, внутри ровно по нему.
+        let eased = max(deep + ease, 0.0);
+        let push = select(eased * eased / (4.0 * ease), deep, deep > ease) * v.soft.y;
+        let slope = clamp((deep + ease) / (2.0 * ease), 0.0, 1.0) * v.soft.y;
+        p += t[2].xyz * push;
+        n += t[2].xyz * min(dot(n, t[2].xyz), 0.0) * (slope / (1.02 - slope));
+    }
+    return Yielded(p, n);
 }
 
 /// «Ткань невидимости». Тело под одеждой целое, но закрытую кожу отодвигаем вдоль луча зрения
@@ -103,11 +160,11 @@ fn turned(v: Vertex) -> vec3f {
 @vertex
 fn vs_body(v: Vertex) -> Pixel {
     let m = pose(v);
-    let world = m * vec4f(tucked(v), 1.0);
+    let now = yielded(v, (m * vec4f(tucked(v), 1.0)).xyz, (m * vec4f(turned(v), 0.0)).xyz);
     var out: Pixel;
-    out.clip = scene.view_proj * vec4f(world.xyz + normalize(world.xyz - scene.eye.xyz) * hidden(v) * 0.30, 1.0);
-    out.world = world.xyz;
-    out.normal = (m * vec4f(turned(v), 0.0)).xyz;
+    out.clip = scene.view_proj * vec4f(now.world + normalize(now.world - scene.eye.xyz) * hidden(v) * 0.30, 1.0);
+    out.world = now.world;
+    out.normal = now.normal;
     out.rest = v.rest;
     out.local = v.position;
     out.masks = v.masks;
@@ -117,8 +174,9 @@ fn vs_body(v: Vertex) -> Pixel {
 
 @vertex
 fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
-    let world = pose(v) * vec4f(tucked(v), 1.0);
-    return scene.sun_proj * vec4f(world.xyz - normalize(SUN) * hidden(v) * 0.30, 1.0);
+    let m = pose(v);
+    let now = yielded(v, (m * vec4f(tucked(v), 1.0)).xyz, (m * vec4f(turned(v), 0.0)).xyz);
+    return scene.sun_proj * vec4f(now.world - normalize(SUN) * hidden(v) * 0.30, 1.0);
 }
 
 // --- Пиксельные текстуры ------------------------------------------------------------
