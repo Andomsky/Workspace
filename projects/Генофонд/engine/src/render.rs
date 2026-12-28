@@ -349,9 +349,11 @@ impl Renderer {
         let curl = ((person.get(Slider::HairCurl) - 22.0) / 3.0).max(0.0) as u8;
         let bald = Baldness(Balding::of(person).rounded());
         let bushy = (beard * 0.25 - 0.10 * (1.0 - growth::beard_strength(person.age)), (0.92 + 0.62 * beard.min(0.10)) * growth::beard_strength(person.age));
+        // Усы маленькие: если убрать столько же прядей, от них останутся клочки.
+        let lip = (bushy.0, 1.0 - 0.45 * (1.0 - bushy.1));
         let rules = self.rules.clone();
         let cuts = growing(&model, person, &rules);
-        for (slot, (cut, (spread, share))) in cuts.into_iter().zip([(if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }, 1.0 + 0.45 * thick.min(0.0)), bushy, bushy]).enumerate() {
+        for (slot, (cut, (spread, share))) in cuts.into_iter().zip([(if thick > 0.0 { thick * 0.55 } else { thick * 0.45 }, 1.0 + 0.45 * thick.min(0.0)), bushy, lip]).enumerate() {
             let Some((name, cut)) = cut.filter(|c| !c.1.is_bare()) else {
                 self.pieces[slot] = None;
                 continue;

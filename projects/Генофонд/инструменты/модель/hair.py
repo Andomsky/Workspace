@@ -1062,7 +1062,9 @@ def moustaches():
     thin = hairlip
     return {
         "moustache": style(73, whiskers(0.27, 0.62, 0.030, 0.10, 40, dark=0.7), whiskers(0.30, 0.55, 0.048, 0.080, 60)),
-        "trimmed": style(77, whiskers(lambda r: np.clip(r[:, 1] - 6.735, 0.05, 0.13), 1.6, 0.022, 0.050, 110, stray=0.08, vary=0.10)),
+        # Под короткими прядями сплошной тёмный слой: иначе у кого борода жидкая, усы распадались бы на клочки.
+        "trimmed": style(77, whiskers(lambda r: np.clip(r[:, 1] - 6.735, 0.05, 0.12), 1.3, 0.014, 0.062, 110, stray=0.05, vary=0.08, dark=0.75),
+                         whiskers(lambda r: np.clip(r[:, 1] - 6.735, 0.05, 0.13), 1.6, 0.024, 0.048, 110, stray=0.08, vary=0.10)),
         "walrus": style(75, whiskers(0.24, 1.50, 0.050, 0.11, 60, dark=0.65), whiskers(0.32, 0.95, 0.085, 0.085, 80)),
         "handlebar": style(74, whiskers(0.30, 0.22, 0.045, 0.085, 60, 0.05), extra=lambda mesh, rng: [handle(mesh, sign, rng) for sign in (1, -1)]),
         "saxon": style(78, whiskers(0.40, 0.75, 0.040, 0.085, 70, rows=7, lock=(8, 0.6)), whiskers(0.58, 0.95, 0.050, 0.070, 50, rows=8, lock=(10, 0.8), stray=0.06)),
