@@ -292,7 +292,8 @@ def whole_shapes():
     chest = np.exp(-((np.abs(here[:, 0]) - 0.80) / 0.95) ** 4 - ((here[:, 1] - 4.15) / 0.95) ** 4) * np.clip((here[:, 2] - 0.05) / 0.5, 0, 1) * np.clip(1 - arms, 0, 1)
     for age in ("young", "old"):
         cup = mh.target(f"breast/female-{age}-averagemuscle-averageweight-maxcup-averagefirmness")
-        shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.28 * cup
+        shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.28 * cup \
+            + 0.6 * mh.target("breast/breast-point-decr")               # без острого кончика
     for (sex, age), delta in full.items():
         shapes[f"base-{sex}-{age}"] = delta - neutral
     return mh.BASE + neutral, shapes
@@ -697,9 +698,9 @@ def clothes(mesh, N, bodies, figure):
     shirt = np.array([arms[f].any() or c[1] > 0.75 for f, c in zip(suit, centre)])
     # Брюки целые, с шагом: верх заходит под тунику с запасом, у согнутых и полных она задирается.
     whole = sparse.identity(size, format="csr")
-    # Туловище туники делим и поперёк: из длинных узких полосок ткань у ремня рвалась бы. Спереди рядов вдвое больше,
-    # там её растягивает живот.
-    grid, tris = belly_rows(N, whole, suit[shirt], [(1.2, 3.75), (BELT_EDGES[1] - 0.03, 2.8, 1.0)], columns=(1.2, 4.6))
+    # Туловище туники делим и поперёк: из длинных узких полосок ткань у ремня рвалась бы. Ряды чаще, чем через 2 см,
+    # тоже нельзя: когда поясница гнётся, соседние меняются местами, и там появляются щёлочки.
+    grid, tris = belly_rows(N, whole, suit[shirt], [(1.2, 3.75)], columns=(1.2, 4.6))
     border_dist = edge_distance(N, suit[shirt], [v for v in edge if N[v, 1] > 1.3])
     used, local = np.unique(tris, return_inverse=True)
     some, small = fewer(local.reshape(-1, 3), (grid @ smooth)[used], bodies, 1.04 * shirt.sum() + 2300, needed)
@@ -758,7 +759,8 @@ def underwear(mesh, N, bodies, figure):
              "suit": np.minimum.reduce([y + 2.95, high - y, np.where(y > 1.3, armhole + 0.06 - side, 2.7 - side)])}
     snug = drape(suit, skin, np.full(len(N), 0.5), 4, bodies)
     loose = drape(suit, skin, np.full(len(N), 0.85), 16, bodies)       # свободная ткань тело не обрисовывает
-    grid, tris = belly_rows(N, sparse.identity(len(N), format="csr"), suit, [(-0.1, 3.75)])
+    # Бретели узкие: без лишних точек они выходили рваной лентой.
+    grid, tris = belly_rows(N, sparse.identity(len(N), format="csr"), suit, [(-0.1, 3.75), (4.1, 5.9, 9)], columns=(4.1, 5.9))
     for name, inside in linen.items():
         # Бельё не упрощаем: от этого край становится рваным, а рисуют его редко.
         rows, faces, rim = cut((grid @ (loose if name == "suit" else snug)).tocsr(), tris, grid @ inside)
@@ -774,7 +776,7 @@ def underwear(mesh, N, bodies, figure):
             # Льняные брэ: на бёдрах собраны шнурком, а штанины свободные и висят. Друг в друга не заходят.
             hang = np.interp(spots[:, 1], [-2.05, -1.2, -0.4, 0.4, 1.0, 1.55], [0.20, 0.17, 0.12, 0.075, 0.055, 0.042])
             away = np.minimum(hang, np.maximum(np.abs(spots[:, 0]) - 0.04, 0.03))
-        mesh.add(name, rows, faces, offset=away, edge=to_rim)
+        mesh.add(name, rows, flip_slivers(faces, rows @ N), offset=away, edge=to_rim)
 
 
 def trousers(N, faces, points):

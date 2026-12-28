@@ -401,6 +401,8 @@ impl Torso {
         let over = ramp(0.40, 0.58, apron);
         let under: Ring = std::array::from_fn(|k| over * (1.0 - ramp(7.0, 10.5, k as f32)));
         let band: Ring = std::array::from_fn(|k| sacks[k].crossing(level) * (1.0 - under[k]));
+        // Край белья прячется под кожу и чуть дальше на боку: там, где он выходит из-под живота, ткань отставала бы.
+        let sink: Ring = std::array::from_fn(|k| 0.30 * over * (1.0 - ramp(9.0, 12.0, k as f32)));
         let height = |of: &Ring| -> Ring { std::array::from_fn(|k| sacks[k].at(of[k]).y) };
         let (level, band_level) = (height(&brim), height(&band));
         let (mut bare, mut soft) = (vec![], vec![]);
@@ -451,12 +453,12 @@ impl Torso {
             }
             if cloth {
                 // Верх белья уходит в складку глубже кожи, иначе у края торчали бы его клочки.
-                r -= 0.30 * at(&under, s.bin) * (1.0 - ramp(0.0, 0.06, place)) * ramp(0.0, 0.12, up);
+                r -= at(&sink, s.bin) * (1.0 - ramp(0.0, 0.06, (place - now).abs().min(place))) * ramp(0.0, 0.12, up);
             }
             let mut height = along(&sacks, s.bin, |s| s.at(place)).y;
             if cloth && up < own {
                 // Под животом ткань за ним не повторяет, а натянута прямо от верха бедра до своего пояса.
-                let rim = along(&sacks, s.bin, |s| s.at(now)) - Vec2::X * 0.30 * at(&under, s.bin);
+                let rim = along(&sacks, s.bin, |s| s.at(now)) - Vec2::X * at(&sink, s.bin);
                 let line = Vec2::new(at(&wall, s.bin), along(&sacks, s.bin, |s| s.skin[0]).y).lerp(rim, up / own);
                 (r, height) = (r + (line.x - r) * over, height + (line.y - height) * over);
             }
@@ -1016,8 +1018,22 @@ mod tests {
             }
             let top = strap.points[0].y;
             let front = strap.points.iter().map(|q| q.z).fold(f32::MIN, f32::max);
-            let lowest = torso.spots.iter().filter(|s| s.layer == Layer::Tunic && s.y > BELT + HALF + 0.05 && s.y < RIBS && s.bin < 3.0)
-                .map(|s| shape.points[s.index]).filter(|q| q.z > front).map(|q| q.y).fold(f32::MAX, f32::min);
+            // Где ткань спереди выходит за ремень: ищем по рёбрам сетки, ряды точек для этого слишком редкие.
+            let near: std::collections::HashSet<usize> = torso.spots.iter().filter(|s| s.layer == Layer::Tunic && s.y > BELT + HALF - 0.05 && s.y < RIBS && s.bin < 3.0).map(|s| s.index).collect();
+            let shirt = model.part("shirt");
+            let mut lowest = f32::MAX;
+            for t in model.triangles[shirt.start as usize..shirt.end as usize].chunks_exact(3) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].map(|(a, b)| (a as usize, b as usize)) {
+                    if near.contains(&a) && near.contains(&b) {
+                        let (a, b) = (shape.points[a], shape.points[b]);
+                        if (a.z > front) != (b.z > front) {
+                            lowest = lowest.min(a.y + (b.y - a.y) * (front - a.z) / (b.z - a.z));
+                        } else if a.z > front {
+                            lowest = lowest.min(a.y.min(b.y));
+                        }
+                    }
+                }
+            }
             (top - lowest) * 10.0
         };
         assert!(over(&person(Sex::Male, 30.0, 45.0, 50.0)) < 0.0, "у стройного живот свисать не должен");

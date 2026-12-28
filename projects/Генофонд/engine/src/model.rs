@@ -284,12 +284,12 @@ impl Model {
             ruler,
             skin: Skin::new(&rest, skin),
             cloth: [
-                Taut::new(corners("shorts"), 14, 0, |i| edge[i]),
-                Taut::new(corners("top"), 14, 0, |i| edge[i]),
+                Taut::new(corners("shorts"), 14, 3, |i| edge[i]),
+                Taut::new(corners("top"), 14, 3, |i| edge[i]),
                 Taut::new(corners("suit"), 14, 0, |i| edge[i]),
                 // Тунику уже натянул `Torso::span`, здесь только разглаживаем её сетку. Поднимать впадины нельзя: над
                 // ремнём ткань раздувалась бы уступом. Рукава не трогаем.
-                Taut::new(corners("shirt"), 0, 5, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
+                Taut::new(corners("shirt"), 0, 10, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
             ].into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
             lips: Lips::new(&rest, &r.head.lips),

@@ -19,6 +19,7 @@ mod sack;
 mod seam;
 pub mod shape;
 pub mod tissue;
+pub mod touch;
 mod waist;
 
 pub use camera::{Camera, Framing};

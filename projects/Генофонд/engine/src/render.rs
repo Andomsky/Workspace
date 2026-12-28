@@ -21,9 +21,13 @@ const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
 const SAMPLES: u32 = 4;
-const BONES: usize = 64;
+const BONES: usize = 72;
 /// С этого места в буфере костей лежит мягкое тело: семь матриц из `flesh::Yield`. То же в шейдере.
 const FLESH: usize = 56;
+/// А с этого валики рук и ног из `touch::Touch`: по полматрицы на каждый.
+const TOUCH: usize = FLESH + 7;
+/// Самая глубокая вмятина, в десятках сантиметров. То же в шейдере.
+const GIVE: f32 = 0.64;
 /// Ниже этой высоты `Shape::closing` прячет кожу под тунику, выше закрывает глаза. То же в шейдере.
 const TORSO: f32 = 5.0;
 
@@ -39,6 +43,8 @@ struct Moving {
     closed_normal: [i8; 4],
     /// Насколько точка мягкая (`flesh::Soft`), у волос и ремня нули.
     soft: [u8; 4],
+    /// Первое число: насколько глубоко точка может промяться (`Shape::give`).
+    give: [u8; 4],
 }
 
 /// Не меняется никогда.
@@ -236,7 +242,7 @@ impl Renderer {
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
         let light = layout(&[Some(&common_layout), Some(&shadow_layout)]);
         let dark = layout(&[Some(&common_layout)]);
-        let moving_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 9 => Float32x3, 10 => Snorm8x4, 11 => Unorm8x4];
+        let moving_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 9 => Float32x3, 10 => Snorm8x4, 11 => Unorm8x4, 12 => Unorm8x4];
         let fixed_attributes = wgpu::vertex_attr_array![2 => Float32x3, 3 => Uint8x4, 4 => Unorm8x4, 5 => Unorm8x4, 6 => Float32, 7 => Float32x3, 8 => Unorm8x4];
         let body = [
             Some(wgpu::VertexBufferLayout { array_stride: size_of::<Moving>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &moving_attributes }),
@@ -324,6 +330,7 @@ impl Renderer {
         let mut body = moving(&self.shape.points, &self.shape.normals, Some((&self.shape.closing, &self.shape.closed_normals)));
         body.iter_mut().zip(&self.shape.bare).for_each(|(v, open)| v.closed_normal[3] = (open * 127.0) as i8);
         body.iter_mut().zip(&self.shape.soft).for_each(|(v, soft)| v.soft = soft.bytes());
+        body.iter_mut().zip(&self.shape.give).for_each(|(v, give)| v.give[0] = (give / GIVE * 255.0).min(255.0) as u8);
         self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&body));
         let model = self.model.clone();
         let show = |piece: &Piece, hair: &Hair, spread: f32| {
@@ -407,8 +414,11 @@ impl Renderer {
         let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(&person)), undressed: outfit != Outfit::Dressed, sway: self.wobble.sway(), ..frame.motion };
         let mut bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
         let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
+        let rolls = self.shape.touch.placed(&bones, outfit == Outfit::Dressed);
         bones.resize(FLESH, Mat4::IDENTITY);
         bones.extend(flesh.matrices());
+        bones.resize(TOUCH, Mat4::IDENTITY);
+        bones.extend(rolls.chunks_exact(4).map(|r| Mat4::from_cols(r[0], r[1], r[2], r[3])));
         self.queue.write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
         let worn = |part: &str| match part {
             "shirt" | "skirt" | "trousers" => outfit == Outfit::Dressed,
@@ -679,7 +689,7 @@ fn moving(points: &[Vec3], normals: &[Vec3], closed: Option<(&[Vec3], &[Vec3])>)
     points.iter().zip(normals).enumerate().map(|(i, (p, n))| {
         let (closing, m) = closed.map_or((Vec3::ZERO, *n), |(c, m)| (c[i], m[i]));
         let byte = |v: f32| (v * 127.0).round() as i8;
-        Moving { position: (*p).into(), normal: (*n).into(), closing: closing.into(), closed_normal: [byte(m.x), byte(m.y), byte(m.z), 0], soft: [0; 4] }
+        Moving { position: (*p).into(), normal: (*n).into(), closing: closing.into(), closed_normal: [byte(m.x), byte(m.y), byte(m.z), 0], soft: [0; 4], give: [0; 4] }
     }).collect()
 }
 

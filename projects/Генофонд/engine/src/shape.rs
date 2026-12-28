@@ -9,6 +9,7 @@ use crate::joints::{self, Joints};
 use crate::model::Model;
 use crate::relief::shapes_face;
 use crate::tissue;
+use crate::touch::Touch;
 use crate::waist::{self, Strap};
 use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, fat, growth, units};
 use glam::{Mat4, Vec3, Vec4};
@@ -46,6 +47,9 @@ pub struct Shape {
     pub bare: Vec<f32>,
     /// Что дальше всего торчит вбок на каждой высоте.
     pub flanks: Walls,
+    /// Чем он касается сам себя и насколько каждая точка может промяться под рукой или ногой.
+    pub touch: Touch,
+    pub give: Vec<f32>,
     /// Насколько ходят его суставы.
     pub joints: Joints,
     /// Насколько мягкая каждая точка: живот и ткань над ним.
@@ -118,6 +122,11 @@ impl Shape {
             }
         }
         place_fat(model, p, &mut points);
+        // Мнётся жир: там, где его больше, кожа уступает глубже, а над костью и связками почти нет.
+        let mut flesh = vec![Vec3::ZERO; points.len()];
+        for (sex, age, k) in mix(p).into_iter().filter(|m| m.2.abs() * fat.max(0.0) > 1e-4) {
+            flesh.iter_mut().zip(&model.shapes[&format!("fat-{}-{}", SEXES[sex], AGES[age].0)]).for_each(|(f, d)| *f += *d * k * fat.max(0.0));
+        }
         // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
         for (people, kind) in ["african", "asian"].into_iter().enumerate() {
             let shares = blend::shares(p, people);
@@ -206,7 +215,7 @@ impl Shape {
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
         let closed_normals = self::normals(&closed, &model.triangles);
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), joints: vec![], strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], joints: vec![], strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         // Подвижность уменьшает ожирение: индекс массы тела от 25 до 35.
@@ -222,6 +231,8 @@ impl Shape {
         shape.normals = self::normals(&shape.points, &model.triangles);
         shape.flanks = model.flanks.widest(&shape.points);
         shape.flesh = Flesh::new(model, &shape, &bones, p, size);
+        shape.give = flesh.iter().map(|f| (0.06 + 0.7 * f.length()) * scale).collect();
+        shape.touch = Touch::new(model, &shape, size);
         shape
     }
 

@@ -31,7 +31,7 @@ struct Scene {
 };
 
 @group(0) @binding(0) var<uniform> scene: Scene;
-@group(0) @binding(1) var<uniform> bones: array<mat4x4f, 64>;
+@group(0) @binding(1) var<uniform> bones: array<mat4x4f, 72>;
 @group(1) @binding(0) var shadow_map: texture_depth_2d;
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var wrinkle_map: texture_2d<f32>;
@@ -59,6 +59,7 @@ struct Vertex {
     @location(9) closing: vec3f,
     @location(10) closed_normal: vec4f,
     @location(11) soft: vec4f,      // живот: держит таз, мнётся о бедро, качается без одежды и под ней
+    @location(12) give: vec4f,      // x: насколько глубоко точка может промяться под рукой или ногой
 };
 
 struct Pixel {
@@ -158,10 +159,57 @@ fn turned(v: Vertex) -> vec3f {
     return mix(v.normal, v.closed_normal.xyz, shifted(v));
 }
 
+/// Касание, то же самое считает touch.rs. Валики рук и ног лежат в буфере костей после живота: четырнадцать пар
+/// «место конца и радиус». По пять на руку, по два на ногу.
+const TOUCH = 63u;
+const GIVE = 0.64;
+
+fn roll(k: u32, end: u32) -> vec4f {
+    let i = 2u * k + end;
+    return bones[TOUCH + i / 4u][i % 4u];
+}
+
+/// Какой руке (0 и 1) или ноге (2 и 3) принадлежит кость. Номера те же, что в touch.rs.
+fn limb(bone: u32) -> u32 {
+    if (bone >= 17u) { return (bone + 1u) % 2u; }
+    if (bone == 13u || bone == 14u) { return bone - 13u; }
+    if (bone == 3u || bone == 5u || bone == 8u || bone == 11u) { return 2u; }
+    if (bone == 4u || bone == 6u || bone == 9u || bone == 12u) { return 3u; }
+    return 4u;
+}
+
+/// Где рука или нога легла на другое место, кожа и ткань под ней проминаются, а не пропускают её сквозь себя.
+fn dented(v: Vertex, p: vec3f, turned_to: vec3f) -> vec3f {
+    if (v.give.x <= 0.0) { return p; }
+    var own = array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0);
+    for (var i = 0u; i < 4u; i++) { own[limb(v.bone[i])] += v.weight[i]; }
+    let n = normalize(turned_to);
+    var deepest = 0.0;
+    for (var k = 0u; k < 14u; k++) {
+        let mine = select(select(2u, 3u, k >= 12u), k / 5u, k < 10u);
+        var part = 1.0 - min(own[min(mine, 1u)] / 0.25, 1.0);
+        if (mine >= 2u) { part = 0.5 * clamp((own[5u - mine] - 0.4) / 0.3, 0.0, 1.0); }
+        if (part <= 0.0) { continue; }
+        let a = roll(k, 0u);
+        let b = roll(k, 1u);
+        let axis = b.xyz - a.xyz;
+        let t = clamp(dot(p - a.xyz, axis) / max(dot(axis, axis), 1e-6), 0.0, 1.0);
+        let r = mix(a.w, b.w, t);
+        let d = p - a.xyz - axis * t;
+        let near = dot(d, d);
+        if (near >= r * r) { continue; }
+        let along = dot(d, n);
+        let deep = along + sqrt(along * along + r * r - near);
+        deepest = max(deepest, 1.35 * deep * part * clamp((0.8 * r - along) / (0.5 * r), 0.0, 1.0));
+    }
+    return p - n * min(deepest, v.give.x * GIVE);
+}
+
 @vertex
 fn vs_body(v: Vertex) -> Pixel {
     let m = pose(v);
-    let now = yielded(v, (m * vec4f(tucked(v), 1.0)).xyz, (m * vec4f(turned(v), 0.0)).xyz);
+    var now = yielded(v, (m * vec4f(tucked(v), 1.0)).xyz, (m * vec4f(turned(v), 0.0)).xyz);
+    now.world = dented(v, now.world, now.normal);
     var out: Pixel;
     out.clip = scene.view_proj * vec4f(now.world + normalize(now.world - scene.eye.xyz) * hidden(v) * 0.30, 1.0);
     out.world = now.world;
@@ -176,7 +224,8 @@ fn vs_body(v: Vertex) -> Pixel {
 @vertex
 fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
     let m = pose(v);
-    let now = yielded(v, (m * vec4f(tucked(v), 1.0)).xyz, (m * vec4f(turned(v), 0.0)).xyz);
+    var now = yielded(v, (m * vec4f(tucked(v), 1.0)).xyz, (m * vec4f(turned(v), 0.0)).xyz);
+    now.world = dented(v, now.world, now.normal);
     return scene.sun_proj * vec4f(now.world - normalize(SUN) * hidden(v) * 0.30, 1.0);
 }
 
