@@ -112,7 +112,9 @@ fn yielded(v: Vertex, at: vec3f, turned_to: vec3f) -> Yielded {
         moved = moved * SLIDE + out * dot(out, moved) * (1.0 - SLIDE);
     }
     var p = at + moved;
-    if (v.soft.y <= 0.0) { return Yielded(p, n); }
+    // Кожу под туникой нога не поднимает: под ремнём ткань за ней не идёт, и кожа вылезла бы сквозь подол.
+    let pressed = v.soft.y * (1.0 - v.cover.x * scene.shirt.w);
+    if (pressed <= 0.0) { return Yielded(p, n); }
     let ease = swing[0].w;
     for (var k = 0u; k < 2u; k++) {
         let t = bones[FLESH + k];
@@ -128,8 +130,8 @@ fn yielded(v: Vertex, at: vec3f, turned_to: vec3f) -> Yielded {
         let deep = height + t[2].w + select(0.0, OVER_TROUSERS.x + OVER_TROUSERS.y * clamp(w / 7.0, 0.0, 1.0), dressed) * t[2].w * 20.0 + t[3].w * max(2.0 * loose - 1.0, 0.0) - dot(d, t[2].xyz) - (1.0 - on) * 9.0;
         // Кожа живота ложится на бедро: у края касания мягко, внутри ровно по нему.
         let eased = max(deep + ease, 0.0);
-        let push = select(eased * eased / (4.0 * ease), deep, deep > ease) * v.soft.y;
-        let slope = clamp((deep + ease) / (2.0 * ease), 0.0, 1.0) * v.soft.y;
+        let push = select(eased * eased / (4.0 * ease), deep, deep > ease) * pressed;
+        let slope = clamp((deep + ease) / (2.0 * ease), 0.0, 1.0) * pressed;
         p += t[2].xyz * push;
         n += t[2].xyz * min(dot(n, t[2].xyz), 0.0) * (slope / (1.02 - slope));
     }
