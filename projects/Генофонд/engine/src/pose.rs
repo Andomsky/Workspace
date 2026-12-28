@@ -170,3 +170,36 @@ impl Sides {
         self.points.iter().map(|(y, x)| (x + self.arm - shoulder.x) / (shoulder.y - y).max(0.1)).fold(0.10, f32::max).min(0.55)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use genofond_core::{Person, Sex};
+
+    /// Расслабленные пальцы согнуты к ладони, а не к тыльной стороне, и предплечье не тянется вперёд.
+    #[test]
+    fn relaxed_fingers_bend_toward_the_palm() {
+        let model = Model::load();
+        for (sex, age, weight) in [(Sex::Male, 30.0, 50.0), (Sex::Female, 30.0, 50.0), (Sex::Male, 80.0, 25.0), (Sex::Female, 6.0, 50.0), (Sex::Male, 45.0, 100.0)] {
+            let p = Person { sex, age, weight, ..Default::default() };
+            let shape = Shape::new(&model, &p);
+            let bones = bones(&model, &shape, Motion { stoop: stoop(&p), ..Default::default() });
+            for (side, left) in [("_l", 1.0), ("_r", -1.0)] {
+                let bone = |name: &str| model.bone_index(&format!("{name}{side}"));
+                let ends = |b: usize| (shape.points[model.joints + 2 * b], shape.points[model.joints + 2 * b + 1]);
+                let (hand, index, pinky) = (bone("hand"), bone("index_01"), bone("pinky_01"));
+                let wrist = ends(hand).0;
+                let back = bones[hand].transform_vector3((ends(index).0 - wrist).cross(ends(pinky).0 - wrist) * left).normalize();
+                for finger in ["index", "middle", "ring", "pinky"] {
+                    let (first, last) = (bone(&format!("{finger}_01")), bone(&format!("{finger}_03")));
+                    let (root, tip) = (bones[first].transform_point3(ends(first).0), bones[last].transform_point3(ends(last).1));
+                    let toward_back = (tip - root).normalize().dot(back);
+                    assert!(toward_back < -0.15, "{age} лет, {finger}{side}: палец согнут к тыльной стороне, {toward_back:.2}");
+                }
+                let elbow = bones[bone("lowerarm")].transform_point3(ends(bone("lowerarm")).0);
+                let ahead = (bones[hand].transform_point3(wrist) - elbow).normalize().z;
+                assert!(ahead < 0.45, "{age} лет: предплечье вытянуто вперёд, {ahead:.2}");
+            }
+        }
+    }
+}

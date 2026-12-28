@@ -228,3 +228,21 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         moles: std::array::from_fn(|i| shape.moles.get(i).map_or([0.0, -99.0, 0.0, 0.0], |m| m.to_array())),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Правило проекта: младше 18 лет белья нет, как бы о нём ни попросили.
+    #[test]
+    fn nobody_under_eighteen_is_shown_in_linen() {
+        for tenth in 0..1000 {
+            let p = Person { age: tenth as f32 / 10.0, ..Default::default() };
+            for asked in [Outfit::Dressed, Outfit::Linen, Outfit::Suit] {
+                let got = asked.allowed(&p);
+                assert!(p.age >= 18.0 || got != Outfit::Linen, "{} лет в белье", p.age);
+                assert!(p.age < 18.0 || got != Outfit::Suit, "{} лет в детском комбинезоне", p.age);
+            }
+        }
+    }
+}

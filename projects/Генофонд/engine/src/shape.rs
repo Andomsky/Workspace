@@ -486,6 +486,22 @@ mod tests {
         }
     }
 
+    /// Наклон глаз один на всю жизнь: с возрастом меняются размер и щель, а не угол.
+    #[test]
+    fn eyes_keep_their_tilt_for_life() {
+        let model = Model::load();
+        let (inner, outer) = model.seams.eye_corners();
+        let tilt = |p: &Person| { let v = Shape::new(&model, p).points; let d = v[outer] - v[inner]; d.y.atan2(d.x).to_degrees() };
+        for seed in 0..12 {
+            let grown = Random::new(seed).person();
+            let adult = tilt(&Person { age: 25.0, ..grown.clone() });
+            for age in [1.0, 4.0, 9.0, 14.0] {
+                let child = tilt(&Person { age, ..grown.clone() });
+                assert!((child - adult).abs() < 2.0, "человек {seed}, {age} лет: наклон глаз {child:.1}° вместо {adult:.1}°");
+            }
+        }
+    }
+
     #[test]
     fn fingers_never_turn_into_blades() {
         let model = Model::load();

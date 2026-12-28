@@ -12,7 +12,7 @@
 use crate::model::Model;
 use crate::pose;
 use crate::sack::{POINTS, Sacks};
-use genofond_core::{Person, Sex, fat};
+use genofond_core::{Person, Sex, Slider, fat};
 use glam::{Mat4, Vec2, Vec3};
 
 /// Высота середины ремня на нейтральном теле и половина его ширины, в десятках сантиметров.
@@ -292,7 +292,12 @@ impl Torso {
         // Большой живот висит уже не на рёбрах, а на всей груди и тянет кожу оттуда.
         let ribs = RIBS + ramp(0.5, 1.7, on(&wider, 0.0, 2.2)) * if p.sex == Sex::Male { 0.45 } else { 0.12 };
         let high = ((ribs - LOW) / STEP) as usize;
-        let ends: Ends = std::array::from_fn(|k| Vec2::new(self.neutral_at(k, ribs) + on(&wider, k as f32, ribs), ribs + on(&higher, k as f32, ribs)));
+        // Живот у полных как груша: чем выше, тем уже, чем ниже, тем толще. Под грудью он отступает к рёбрам,
+        // и этот объём стекает вниз.
+        let ends: Ends = std::array::from_fn(|k| {
+            let slim = 0.24 * size * apron * (1.0 - ramp(5.0, 10.0, k as f32));
+            Vec2::new(self.neutral_at(k, ribs) + on(&wider, k as f32, ribs) - slim, ribs + on(&higher, k as f32, ribs))
+        });
         // Ниже подола живот не достаёт: до середины бедра ему не дают опуститься сами ноги.
         let hem = HEM + back(HEM);
         let floor = hem + 0.45;
@@ -333,7 +338,9 @@ impl Torso {
             // спереди низ виден широкой буквой U, а не углом.
             let front: Ring = std::array::from_fn(|k| 1.0 - ramp(4.0, 11.0, k as f32));
             let total = volume.iter().sum::<f32>() / front.iter().sum::<f32>();
-            volume = std::array::from_fn(|k| volume[k] + (total * front[k] - volume[k]) * 0.4 * round);
+            // Там, где живот лёг на бёдра, их общий объём посчитан дважды: убираем лишнее.
+            let twice = 1.0 - 0.06 * apron;
+            volume = std::array::from_fn(|k| twice * (volume[k] + (total * front[k] - volume[k]) * (0.7 - 0.4 * p.signed(Slider::Belly).max(0.0)) * round));
             // Тяжёлым живот считается сверх обычного: без ремня в мешке и та часть, что была бы под ним.
             let usual = if belted { 0.5 } else { 1.6 };
             let sacks = (0..BINS).map(|k| {
@@ -738,7 +745,7 @@ impl Sack {
             let firm = (skin.firm - skin.weight * (area * height * height - skin.usual).max(0.0)).max(-0.8);
             // Кожи больше, чем нужно такому животу: форма как у большого, но сам он тоньше, это фартук.
             // Совсем тонкому животу висеть нечем.
-            let whole = area.max(skin.slack.min(3.2 * area));
+            let whole = area.max(skin.slack * ramp(0.01, 0.04, area));
             let thin = area / whole.max(1e-6);
             shapes.at(whole, firm).map(|q| Vec2::new(fold.x + (ribs.x - fold.x) * q.y.clamp(0.0, 1.0) + height * thin * q.x.max(-0.01), fold.y + height * q.y))
         };
@@ -810,7 +817,6 @@ fn perimeter(line: &[Vec2]) -> f32 {
 mod tests {
     use super::*;
     use crate::shape::Shape;
-    use genofond_core::Slider;
 
     fn person(sex: Sex, age: f32, weight: f32, belly: f32) -> Person {
         let mut p = Person { sex, age, weight, ..Default::default() };
@@ -950,7 +956,7 @@ mod tests {
     #[test]
     fn a_big_belly_ends_in_a_round_arc_and_carries_the_navel() {
         let model = Model::load();
-        for (sex, age, weight, belly) in [(Sex::Male, 45.0, 82.0, 90.0), (Sex::Male, 72.0, 80.0, 85.0), (Sex::Male, 50.0, 100.0, 100.0), (Sex::Male, 45.0, 93.0, 65.0), (Sex::Female, 70.0, 88.0, 85.0)] {
+        for (sex, age, weight, belly) in [(Sex::Male, 45.0, 82.0, 90.0), (Sex::Male, 72.0, 80.0, 85.0), (Sex::Male, 50.0, 100.0, 100.0), (Sex::Male, 45.0, 93.0, 65.0), (Sex::Male, 27.0, 97.0, 50.0), (Sex::Female, 70.0, 88.0, 85.0), (Sex::Female, 50.0, 100.0, 50.0)] {
             let p = person(sex, age, weight, belly);
             let shape = Shape::new(&model, &p);
             let bones = pose::bones(&model, &shape, pose::Motion { stoop: pose::stoop(&p), ..Default::default() });
