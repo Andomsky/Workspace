@@ -110,6 +110,8 @@ pub struct Model {
     pub seams: Seams,
     /// Бока тела и одежды: мимо них проходят руки.
     pub flanks: Flanks,
+    /// Кожа вокруг каждой кости: по ней меряем толщину рук и ног (`touch::sleeves`).
+    pub sleeves: Vec<Vec<u16>>,
     /// Туника, бельё и детский комбинезон: ткань, которую натягиваем над складками.
     pub cloth: Vec<Taut>,
     pub lips: Lips,
@@ -278,6 +280,7 @@ impl Model {
         Model {
             relief: Relief::new(&rest, skin, &masks, &sliders, |s, side| ruler.reach(race, s, side)),
             marks: Marks::new(&rest, skin, &masks),
+            sleeves: crate::touch::sleeves(&bones, &bone, &weight, corners("skin").to_vec()),
             flanks: Flanks::new(&rest, &bones, &bone, &weight, [&["shirt", "skirt", "trousers"][..], &["skin", "shorts", "top", "suit"]].map(|worn| worn.iter().flat_map(|part| corners(part)).copied().collect())),
             torso: Torso::new(&rest, |i| fat_places[i][4], &layers),
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),

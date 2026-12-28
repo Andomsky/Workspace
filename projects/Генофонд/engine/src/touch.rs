@@ -7,7 +7,7 @@
 //!
 //! Точки двигает видеокарта, функция `dented` в шейдере. Здесь та же формула: для проверок.
 
-use crate::model::Model;
+use crate::model::{Bone, Model};
 use crate::shape::Shape;
 use glam::{Mat4, Vec3, Vec4};
 
@@ -40,20 +40,14 @@ impl Touch {
     pub fn new(model: &Model, shape: &Shape, size: f32) -> Touch {
         let start = |name: &str| shape.points[model.joints + 2 * model.bone_index(name)];
         let end = |name: &str| shape.points[model.joints + 2 * model.bone_index(name) + 1];
-        let range = model.part("skin");
-        let mut skin: Vec<usize> = model.triangles[range.start as usize..range.end as usize].iter().map(|i| *i as usize).collect();
-        skin.sort_unstable();
-        skin.dedup();
-        // Средний радиус кожи этих костей около места `t` на оси.
-        let radius = |names: &[String], a: Vec3, b: Vec3, t: f32| -> f32 {
-            let own: Vec<usize> = names.iter().map(|n| model.bone_index(n)).collect();
+        // Средний радиус кожи этой кости около места `t` на оси.
+        let radius = |name: &String, a: Vec3, b: Vec3, t: f32| -> f32 {
             let axis = b - a;
             let (mut sum, mut count) = (0.0, 0.0);
-            for &i in &skin {
-                let share: f32 = model.bone[i].iter().zip(model.weight[i]).filter(|(b, _)| own.contains(&(**b as usize))).map(|(_, w)| w as f32 / 255.0).sum();
-                let at = (shape.points[i] - a).dot(axis) / axis.length_squared();
-                if share > 0.6 && (at - t).abs() < 0.16 {
-                    sum += (shape.points[i] - a - axis * at).length();
+            for p in model.sleeves[model.bone_index(name)].iter().map(|i| shape.points[*i as usize]) {
+                let at = (p - a).dot(axis) / axis.length_squared();
+                if (at - t).abs() < 0.16 {
+                    sum += (p - a - axis * at).length();
                     count += 1.0;
                 }
             }
@@ -66,25 +60,25 @@ impl Touch {
             // У самого плеча рука и так лежит на боку, поэтому валик начинается ниже подмышки. Плечо мягкое, как и
             // бок, и сминается само: бок уступает только его твёрдой середине.
             let (shoulder, elbow, wrist) = (start(&bone("upperarm")), start(&bone("lowerarm")), start(&bone("hand")));
-            let (upper, fore) = ([bone("upperarm")], [bone("lowerarm"), bone("forearm")]);
+            let (upper, fore) = (bone("upperarm"), bone("lowerarm"));
             let armpit = shoulder.lerp(elbow, 0.55);
             roll(("upperarm", armpit), ("upperarm", elbow), [0.55 * radius(&upper, shoulder, elbow, 0.55), 0.75 * radius(&upper, shoulder, elbow, 0.9)]);
             roll(("lowerarm", elbow), ("lowerarm", wrist), [radius(&fore, elbow, wrist, 0.15), radius(&fore, elbow, wrist, 0.9)]);
             // Ладонь плоская: по валику вдоль указательного и мизинца, и ещё большой палец.
             for finger in ["index", "pinky"] {
                 let (knuckle, tip) = (bone(&format!("{finger}_01")), end(&bone(&format!("{finger}_03"))));
-                let thick = radius(&[knuckle], start(&bone(&format!("{finger}_01"))), end(&bone(&format!("{finger}_01"))), 0.5);
+                let thick = radius(&knuckle, start(&bone(&format!("{finger}_01"))), end(&bone(&format!("{finger}_01"))), 0.5);
                 roll(("hand", wrist.lerp(start(&bone(&format!("{finger}_01"))), 0.45)), (&format!("{finger}_03"), tip), [1.35 * thick, 0.85 * thick]);
             }
-            let thumb = radius(&[bone("thumb_02")], start(&bone("thumb_02")), end(&bone("thumb_02")), 0.5);
+            let thumb = radius(&bone("thumb_02"), start(&bone("thumb_02")), end(&bone("thumb_02")), 0.5);
             roll(("thumb_01", end(&bone("thumb_01"))), ("thumb_03", end(&bone("thumb_03"))), [thumb, 0.85 * thumb]);
         }
         for side in ["_l", "_r"] {
             let bone = |n: &str| format!("{n}{side}");
             let (hip, knee, ankle) = (start(&bone("thigh")), start(&bone("calf")), start(&bone("foot")));
             let mut roll = |name: &str, a: Vec3, b: Vec3, radii: [f32; 2]| rolls.push(Roll { bones: [model.bone_index(&bone(name)); 2], ends: [a, b], radii });
-            roll("thigh", hip.lerp(knee, 0.30), knee, [radius(&[bone("thigh")], hip, knee, 0.35), radius(&[bone("thigh")], hip, knee, 0.9)]);
-            roll("calf", knee, ankle, [radius(&[bone("calf")], knee, ankle, 0.2), radius(&[bone("calf")], knee, ankle, 0.9)]);
+            roll("thigh", hip.lerp(knee, 0.30), knee, [radius(&bone("thigh"), hip, knee, 0.35), radius(&bone("thigh"), hip, knee, 0.9)]);
+            roll("calf", knee, ankle, [radius(&bone("calf"), knee, ankle, 0.2), radius(&bone("calf"), knee, ankle, 0.9)]);
         }
         Touch { rolls, size }
     }
@@ -107,6 +101,22 @@ impl Touch {
         }
         own
     }
+}
+
+/// Кожа вокруг каждой кости: точки, которые почти целиком ходят за ней. Предплечье это две кости, они вместе.
+pub fn sleeves(bones: &[Bone], bone: &[[u8; 4]], weight: &[[u8; 4]], mut skin: Vec<u16>) -> Vec<Vec<u16>> {
+    let whole: Vec<usize> = bones.iter().enumerate().map(|(i, b)| b.name.strip_prefix("forearm").and_then(|side| bones.iter().position(|b| b.name == format!("lowerarm{side}"))).unwrap_or(i)).collect();
+    skin.sort_unstable();
+    skin.dedup();
+    let mut out = vec![vec![]; bones.len()];
+    for i in skin {
+        let (bone, weight) = (bone[i as usize], weight[i as usize]);
+        let share = |k: usize| bone.iter().zip(weight).filter(|(b, _)| whole[**b as usize] == k).map(|(_, w)| w as f32 / 255.0).sum::<f32>();
+        if let Some(k) = bone.iter().map(|b| whole[*b as usize]).find(|k| share(*k) > 0.6) {
+            out[k].push(i);
+        }
+    }
+    out
 }
 
 /// Какой руке или ноге принадлежит кость. Те же числа в шейдере.
