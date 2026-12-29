@@ -121,7 +121,7 @@ sliders! {
     FaceOval "face_oval" Face Detail false 50 "Контур лица" "квадратный" "овальный";
     FaceTriangle "face_triangle" Face Detail false 50 "Сужение лица" "к верху" "к низу";
     ForeheadSlope "forehead_slope" Face Detail false 50 "Наклон лба" "назад" "вперёд";
-    ForeheadBulge "forehead_bulge" Face Detail false 50 "Темя" "плоское" "высокое";
+    ForeheadBulge "forehead_bulge" Face Detail false 50 "Выпуклость лба" "плоский" "выпуклый";
     Temples "temples" Face Detail false 50 "Виски" "впалые" "полные";
     CheekVolume "cheek_volume" Face Detail false 50 "Объём щёк" "впалые" "полные";
     CheekInner "cheek_inner" Face Detail false 50 "Щёки у носа" "впалые" "полные";

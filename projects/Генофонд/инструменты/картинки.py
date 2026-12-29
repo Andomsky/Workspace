@@ -251,12 +251,44 @@ def noses():
     sheet("пересадка-носа", [{"person": p, "yaw": yaw, "zoom": 1.05} for yaw in (0, 80) for _, p in people], 4, (320, 330), [n for n, _ in people])
 
 
+def trainings():
+    """Типы нагрузки: название, прибавка к общей силе и восемь мест."""
+    ids = re.findall(r'^    Train\w+ "(train_\w+)"', rust("sliders.rs"), re.M)
+    found = re.findall(r'kind\("([^"]+)", \[[^\]]*\], (-?[\d.]+), \[([\d., ]*)\]\)', rust("training.rs"))
+    return {name: (float(more), dict(zip(ids, map(float, places.split(","))))) for name, more, places in found}
+
+
+def layers():
+    """Тело по слоям: худоба, сила и полнота, типы нагрузки и телосложения."""
+    look = dict(view="body", linen=True, zoom=1.12)
+    bare = lambda sex, weight, muscle, **more: person(sex, 28, 2, "crop" if sex == "male" else "bun", weight=weight, muscle=muscle, body_hair=0, **more)
+    men = [("худой", 8, 42), ("обычный", 45, 50), ("сильный", 40, 92), ("полный", 78, 50)]
+    women = [("худая", 10, 45), ("обычная", 47, 50), ("сильная", 40, 90), ("полная", 78, 45)]
+    rows = [("Худоба открывает кости и мышцы, жир их прячет", [{"person": bare(sex, w, m), "yaw": -25, **look} for sex, who in (("male", men), ("female", women)) for _, w, m in who], [n for who in (men, women) for n, *_ in who])]
+    kinds = trainings()
+    shown = [("male", n) for n in ("Пахарь", "Кузнец", "Лучник", "Всадник", "Акробат")] + [("female", n) for n in ("Жница", "Акробат", "Рукодельник")]
+    rows.append(("Что человек качал", [{"person": bare(sex, 38, min(60 + kinds[n][0], 95), **kinds[n][1]), "yaw": -25, **look} for sex, n in shown], [n.lower() for _, n in shown]))
+    builds = dict(templates("Body"))
+    shown = ["Узкогрудое", "Широкогрудое", "Широкоплечее", "Широкобёдрое", "Длинноногое", "Коротконогое", "Тонкокостное", "Ширококостное"]
+    rows.append(("Скелет", [{"person": bare("male" if i % 2 == 0 else "female", 42, 50, **builds[n]), "yaw": 0, **look} for i, n in enumerate(shown)], [n.lower() for n in shown]))
+    shelves("тело-по-слоям", rows, 8, (200, 420))
+
+
+def rare():
+    """Альбинизм и косоглазие."""
+    white = [("белый", 2, "female", "long", 0), ("белый", 1, "male", "crop", 0), ("золотистый", 0, "female", "afro", 1), ("золотистый", 0, "male", "crop", 1), ("рыжий", 0, "female", "bun", 2)]
+    squint = [("внутрь", 2, "male", "crop", 0, 1), ("наружу", 1, "female", "bun", 1, 0), ("вверх", 2, "female", "bun", 2, 1), ("вниз", 0, "male", "crop", 3, 0), ("наружу", 2, "male", "side", 1, 1)]
+    shots = [{"person": person(sex, 28, k, hair, albinism=100, albinism_kind=kind(own, 3)), "zoom": 1.15, "lift": -0.1} for _, k, sex, hair, own in white]
+    shots += [{"person": person(sex, 28, k, hair, squint=55, squint_kind=kind(own, 4), squint_eye=kind(eye, 2)), "zoom": 1.15, "lift": -0.1} for _, k, sex, hair, own, eye in squint]
+    sheet("альбинизм-и-косоглазие", shots, 5, (300, 330), [n for n, *_ in white + squint])
+
+
 def crowd():
     sheet("случайные-люди-стало", [{"random": 300 + i, "people": k, "zoom": 0.86, "lift": -0.8, "yaw": 12} for k in (2, 1, 0) for i in range(9)], 9, (175, 205))
 
 
 ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "руки": arms, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
-       "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd}
+       "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd, "тело-по-слоям": layers, "альбинизм-и-косоглазие": rare}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or ALL:

@@ -98,7 +98,7 @@ fn mix(p: &Person) -> [(usize, usize, f32); 8] {
 pub(crate) const AGING: [Slider; 3] = [Slider::SkinAging, Slider::AgeSag, Slider::AgeDroop];
 
 /// Линейно между значениями в 0, 50 и 100.
-fn three(v: f32, at: [f32; 3]) -> f32 {
+pub(crate) fn three(v: f32, at: [f32; 3]) -> f32 {
     if v < 50.0 { at[0] + (at[1] - at[0]) * v / 50.0 } else { at[1] + (at[2] - at[1]) * (v - 50.0) / 50.0 }
 }
 
@@ -673,6 +673,85 @@ mod tests {
                 let child = tilt(&Person { age, ..grown.clone() });
                 assert!((child - adult).abs() < 2.0, "человек {seed}, {age} лет: наклон глаз {child:.1}° вместо {adult:.1}°");
             }
+        }
+    }
+
+    /// Лишняя единица от округления весов уводила точки головы на полсантиметра, и кожа на шее рвалась зубцами.
+    #[test]
+    fn bone_weights_add_up_and_the_neck_never_folds() {
+        let model = Model::load();
+        assert!(model.weight.iter().all(|w| w.iter().map(|v| *v as u32).sum::<u32>() == 255), "веса костей не складываются в единицу");
+        let part = model.part("skin");
+        for sex in [Sex::Male, Sex::Female] {
+            for people in 0..3 {
+                let mut p = Person { sex, age: 28.0, ..Default::default() };
+                p.ancestry = std::array::from_fn(|i| (i == people) as u8 as f32);
+                let s = Shape::new(&model, &p);
+                let bones = pose::bones(&model, &s, Motion::default());
+                let at: Vec<Vec3> = (0..model.joints).map(|i| s.stand(&model, &bones, i)).collect();
+                let turned = model.triangles[part.start as usize..part.end as usize].chunks_exact(3).filter(|t| {
+                    let rest = |k: usize| model.rest[t[k] as usize];
+                    let across = |f: &dyn Fn(usize) -> Vec3| (f(1) - f(0)).cross(f(2) - f(0));
+                    let middle = (rest(0) + rest(1) + rest(2)) / 3.0;
+                    (4.9..6.3).contains(&middle.y) && middle.x.abs() < 1.1 && across(&rest).dot(across(&|k| at[t[k] as usize])) <= 0.0
+                }).count();
+                assert_eq!(turned, 0, "{sex:?}, народ {people}: кожа на шее сложилась");
+            }
+        }
+    }
+
+    /// Плечи и ноги одно время тянули за собой голову: у широкоплечих лицо становилось квадратным, у длинноногих коротким.
+    #[test]
+    fn body_bones_leave_the_face_alone() {
+        use genofond_core::Size::*;
+        let model = Model::load();
+        for s in Slider::ALL.into_iter().filter(|s| s.info().group == Group::Body && !matches!(s, Slider::Height | Slider::SexLook)) {
+            for v in [0.0, 100.0] {
+                let mut p = Person { age: 28.0, ..Default::default() };
+                let size = |p: &Person| { let s = Shape::new(&model, p); [FaceHeight, CheekWidth, JawWidth, NoseHeight, EyeLength].map(|size| model.ruler.measure(size, &s.points) / s.head_scale) };
+                let before = size(&p);
+                p.set(s, v);
+                for (a, b) in before.iter().zip(size(&p)) {
+                    assert!((a - b).abs() < 1.5, "{} {v}: лицо изменилось на {:.1} мм", s.info().name, b - a);
+                }
+            }
+        }
+    }
+
+    /// Лица случайных людей не вытянуты и не приплюснуты: высота к ширине в скулах как у живых, 88 ± 4 из ста.
+    #[test]
+    fn random_faces_keep_human_proportions() {
+        use genofond_core::Size::*;
+        let model = Model::load();
+        let index = |p: &Person| { let s = Shape::new(&model, p); (model.ruler.measure(FaceHeight, &s.points) / model.ruler.measure(CheekWidth, &s.points), model.ruler.measure(JawWidth, &s.points) / model.ruler.measure(CheekWidth, &s.points)) };
+        let mut far = 0;
+        for seed in 0..240 {
+            let p = Person { age: 28.0, ..Random::new(seed).person() };
+            let usual = index(&Person { age: 28.0, sex: p.sex, ancestry: p.ancestry, weight: p.weight, ..Default::default() });
+            let own = index(&p);
+            assert!((0.84..1.17).contains(&(own.0 / usual.0)), "человек {seed}: лицо длиннее обычного в {:.2} раза", own.0 / usual.0);
+            assert!(own.1 / usual.1 < 1.17, "человек {seed}: челюсть шире обычной в {:.2} раза", own.1 / usual.1);
+            far += ((own.0 / usual.0 - 1.0).abs() > 0.09) as usize;
+        }
+        assert!(far < 24, "необычных лиц {far} из 240");
+    }
+
+    /// Крепкая спина это треугольник: от талии к подмышкам она только шире, а растёт вся, до самой шеи.
+    #[test]
+    fn a_trained_back_is_a_triangle_up_to_the_neck() {
+        let model = Model::load();
+        let skin: Vec<usize> = (0..model.joints).filter(|&i| model.rest[i].y > 1.9 && model.rest[i].y < 5.7 && model.under[i][2] > 0).collect();
+        let arm = |i: usize| (0..4).filter(|&k| { let n = &model.bones[model.bone[i][k] as usize].name; ["upperarm", "lowerarm", "forearm", "deltoid"].iter().any(|a| n.starts_with(a)) }).map(|k| model.weight[i][k] as u32).sum::<u32>();
+        let back = |v: f32| { let mut p = Person { sex: Sex::Male, age: 28.0, weight: 32.0, muscle: 62.0, ..Default::default() }; p.set(Slider::TrainBack, v); Shape::new(&model, &p).points };
+        let (usual, strong) = (back(50.0), back(100.0));
+        let wide = |y: f32| skin.iter().filter(|&&i| (model.rest[i].y - y).abs() < 0.14 && arm(i) < 60).map(|&i| strong[i].x).fold(0.0, f32::max);
+        let widths = [2.4, 2.9, 3.4, 3.9].map(wide);
+        assert!(widths.windows(2).all(|w| w[1] > w[0]), "спина не сужается к талии: {widths:?}");
+        // На сколько спина стала толще между лопатками, над ними и у самой шеи.
+        for (y, least) in [(4.3, 0.06), (4.9, 0.07), (5.3, 0.05)] {
+            let near: Vec<usize> = skin.iter().copied().filter(|&i| (model.rest[i].y - y).abs() < 0.16 && (0.12..0.75).contains(&model.rest[i].x) && model.rest[i].z < 0.0).collect();
+            let grown = near.iter().map(|&i| usual[i].z - strong[i].z).sum::<f32>() / near.len() as f32;
+            assert!(grown > least, "на высоте {y} спина выросла только на {:.1} мм", grown * 100.0);
         }
     }
 

@@ -29,6 +29,7 @@ from scipy.spatial import cKDTree
 
 import anatomy
 import face
+import features
 import hair
 import makehuman as mh
 import muscles
@@ -37,7 +38,6 @@ import skeleton
 import trunk
 import wrinkles
 from limbs import bony, human as human_limbs, rings_kept, sockets
-from sliders import BUMPS, FACE_FAT, FACE_THIN, SKULL, SLIDERS, STYLE, sides
 
 OUT = Path(__file__).resolve().parents[2] / "данные" / "человек.bin"
 SEXES, AGES, TYPES = ("female", "male"), ("baby", "child", "young", "old"), ("african", "asian", "caucasian")
@@ -52,35 +52,42 @@ _simplify.argtypes = [_uints, _uints, ctypes.c_size_t, _floats, ctypes.c_size_t,
 _simplify.restype = ctypes.c_size_t
 
 
+# Кто делает какой ползунок. Лицо, жир и старение: features.py, кости тела: skeleton.py, грудь: trunk.py. Губы лепит
+# engine/src/lips.rs. Имена те же, что в core/src/sliders.rs, это проверяет тест движка. Регулировок MakeHuman здесь больше нет.
+SLIDERS = [*features.SHAPES, *skeleton.SLIDERS, "breast"]
+
+# От MakeHuman остались головы и тела, из которых выведена нейтральная сетка, и вот эти поправки к ним.
+# Общая стилизация: крупнее глаза, мягче черты. Добавляется всем.
+STYLE = [
+    ("eyes/@-eye-scale-incr", 0.55), ("eyes/@-eye-height2-incr", 0.12),
+    ("cheek/@-cheek-inner-incr", 0.35), ("nose/nose-scale-horiz-decr", 0.12), ("mouth/mouth-scale-horiz-incr", 0.35),
+]
+# Половые различия черепа. У женщин лоб круглее, надбровья гладкие, подбородок острее; у мужчин надбровные дуги и углы челюсти
+# выступают, лоб скошен.
+SKULL = {
+    "female": [("forehead/forehead-nubian-incr", 0.30), ("eyebrows/eyebrows-trans-backward", 0.35), ("chin/chin-width-decr", 0.30),
+               ("chin/chin-bones-decr", 0.30), ("cheek/@-cheek-volume-incr", 0.15)],
+    "male": [("eyebrows/eyebrows-trans-forward", 0.22), ("forehead/forehead-trans-backward", 0.18), ("chin/chin-width-incr", 0.35),
+             ("chin/chin-bones-incr", 0.30), ("chin/chin-prominent-incr", 0.20), ("neck/neck-scale-horiz-incr", 0.20)],
+}
+
+
 def combine(spec):
+    """Сумма регулировок MakeHuman. «@» в имени означает обе стороны лица или тела."""
     total = np.zeros_like(mh.BASE)
-    for name, strength in sides(spec):
-        total += strength * mh.target(name)
-    return total
-
-
-def dents(neutral, spec):
-    """Мягкие сдвиги вокруг заданных центров, симметрично слева и справа."""
-    total = np.zeros_like(neutral)
-    for centre, radius, shift in spec:
-        for side in (1, -1) if centre[0] else (1,):
-            mirror = np.array([side, 1, 1])
-            d = (neutral - np.array(centre) * mirror) / np.array(radius)
-            total += np.exp(-(d ** 2).sum(1))[:, None] * np.array(shift) * mirror
-    total[np.abs(neutral[:, 0]) > 1.75] = 0                # руки не трогаем
+    for name, strength in spec:
+        for side in ("l", "r") if "@" in name else ("",):
+            total += strength * mh.target(name.replace("@", side))
     return total
 
 
 def slider_shapes(neutral, key):
     """Смещения всех точек на концах ползунка: при 0 и при 100. None, если с этой стороны ничего нет."""
     if key in skeleton.SLIDERS:
-        yield from skeleton.slider(neutral, key)
-        return
+        return skeleton.slider(neutral, key)
     if key == "breast":
-        yield from trunk.breast(neutral)
-        return
-    for spec, bumps in zip(SLIDERS[key], BUMPS.get(key, ([], []))):
-        yield combine(spec) + dents(neutral, bumps) if spec or bumps else None
+        return trunk.breast(neutral)
+    return features.slider(neutral, key)
 
 
 # --- Формы целиком: пол, возраст, тип внешности, полнота, мускулы -----------------------
@@ -248,6 +255,11 @@ def closed_eyes():
 
 def whole_shapes():
     """Словарь: имя -> смещения всех точек. Формы хранятся как разница с нейтральной."""
+    return faces(*bodies())
+
+
+def bodies():
+    """Тела всех возрастов и народов. Лица взрослых здесь ещё прежние, своими их делает faces()."""
     style = combine(STYLE)
     shapes, full = {}, {}
     for sex in SEXES:
@@ -263,10 +275,8 @@ def whole_shapes():
             full[sex, age] = average + middle + softness * style + eyes + narrow + grown * combine(SKULL[sex])
             for kind in TYPES[:2]:                      # третий тип: минус сумма первых двух
                 shapes[f"{kind}-{sex}-{age}"] = kinds[kind] - middle
-            # Вес в MakeHuman меняет тело и шею, а лицо почти нет: полноту и худобу лица добавляем сами.
-            on_face = {"baby": 0.5, "child": 0.75, "young": 1.0, "old": 0.9}[age]
-            shapes[f"thin-{sex}-{age}"] = universal(sex, age, "min", "min") - average + on_face * combine(FACE_THIN)
-            shapes[f"fat-{sex}-{age}"] = universal(sex, age, "min", "max") - average + on_face * combine(FACE_FAT)
+            shapes[f"thin-{sex}-{age}"] = universal(sex, age, "min", "min") - average
+            shapes[f"fat-{sex}-{age}"] = universal(sex, age, "min", "max") - average
             if age in ("young", "old"):
                 shapes[f"muscle-{sex}-{age}"] = 0.35 * universal(sex, age, "max", "average") \
                     + 0.65 * universal(sex, age, "max", "max") - average
@@ -356,8 +366,14 @@ def whole_shapes():
         shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
         if age in ("baby", "child"):                      # у взрослых худоба сама открывает кость: см. muscles.py
             shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
-    # Основа лица каждого народа встаёт на обмеры живых людей. Старикам тот же сдвиг: возраст меняет лицо поверх него.
+    return here, socket, shapes, corners
+
+
+def faces(here, socket, shapes, corners):
+    """Лица: основа каждого народа по обмерам живых людей, полнота, худоба и сила своими слоями."""
+    shapes = dict(shapes)
     marks = face.Marks(here, corners, mouth_rings()[1])
+    # Старикам тот же сдвиг, что и молодым: возраст меняет лицо поверх него.
     for sex in SEXES:
         own = {kind: shapes[f"{kind}-{sex}-young"] for kind in TYPES[:2]}
         own["european"] = -sum(own.values())
@@ -367,8 +383,24 @@ def whole_shapes():
             shapes[f"base-{sex}-{age}"] += middle + face.relaxed(closed_eyes())
             for kind in TYPES[:2]:
                 shapes[f"{kind}-{sex}-{age}"] += fits[kind] - middle
+    # Основа взрослого сдвинулась, а наклон глаз у человека один на всю жизнь: подгоняем под него детей и стариков.
+    for sex in SEXES:
+        whole = lambda age, kind: here + socket + shapes[f"base-{sex}-{age}"] + (shapes[f"{kind}-{sex}-{age}"] if kind != "caucasian" else -sum(shapes[f"{k}-{sex}-{age}"] for k in TYPES[:2]))
+        for age in ("baby", "child", "old"):
+            fixes = {kind: same_tilt(whole(age, kind), here, corners, eye_slope(whole("young", kind), corners)[0]) for kind in TYPES}
+            middle = sum(fixes.values()) / 3
+            shapes[f"base-{sex}-{age}"] = shapes[f"base-{sex}-{age}"] + middle
+            for kind in TYPES[:2]:
+                shapes[f"{kind}-{sex}-{age}"] = shapes[f"{kind}-{sex}-{age}"] + fixes[kind] - middle
     # Молодая женщина в MakeHuman суха лицом и выглядит на 35 лет. Щёки у неё полнее, с возрастом это проходит.
-    shapes["base-female-young"] += 0.34 * list(slider_shapes(here + socket, "cheek_volume"))[1]
+    flesh = face.Flesh(here)
+    shapes["base-female-young"] += flesh.grow(face.YOUTH, 1.0)
+    for sex in SEXES:
+        for age in AGES:
+            for name, layer in face.LAYERS.items():
+                key = f"{name}-{sex}-{age}"
+                if key in shapes:
+                    shapes[key] = shapes[key] * (1 - flesh.head)[:, None] + flesh.grow(layer, face.AMOUNT[name, sex] * face.CHILD.get(age, 1.0))
     return here + socket, shapes
 
 
@@ -1155,7 +1187,8 @@ def muscle_places(points, arms):
     arm = arm * (1 - np.minimum(shoulder, 1))
     rest = np.clip(1 - arm - shoulder, 0, 1)
     ahead = ramp(0.10, 0.60, z)
-    neck = ramp(5.05, 5.60, y) * np.maximum(ramp(5.55, 5.95, y), np.maximum(1 - ahead, 0.4))
+    # Спина тянется сзади до самого ворота. Шее остаются сама шея и верхний край трапеции.
+    neck = ahead * ramp(5.05, 5.60, y) * np.maximum(ramp(5.55, 5.95, y), 0.4) + (1 - ahead) * ramp(5.35, 5.90, y)
     legs = ramp(0.50, -0.70, y)
     seat = (1 - ahead) * ramp(1.55, 0.80, y) * ramp(-1.35, -0.55, y)
     legs = legs * (1 - seat)
@@ -1311,10 +1344,40 @@ class Writer:
 STEP = 0.0015                                           # точность смещений: 0,15 мм
 
 
+def even_neck(neutral, table, order):
+    """Веса костей на шее скачут от ряда к ряду, и при наклоне головы кожа мялась. Разглаживаем их; ткань и выкройка
+    меняются так же, как кожа под ними."""
+    near, x, y = neighbours(mh.quads("body")), np.abs(neutral[:, 0]), neutral[:, 1]
+    ids = np.array(sorted(near))
+    share = ramp(4.60, 5.15, y) * (1 - ramp(6.35, 6.80, y)) * (1 - ramp(1.15, 1.60, x) * (1 - ramp(5.9, 6.2, y)))
+    share = share * (1 - ramp(0.90, 0.99, table[:, order.index("head")]))      # челюсть это кость, она с шеей не гнётся
+    here = ids[share[ids] > 0]
+    rows = np.repeat(np.arange(len(here)), [len(near[i]) for i in here])
+    around = sparse.csr_matrix((1 / np.repeat([len(near[i]) for i in here], [len(near[i]) for i in here]), (rows, np.concatenate([list(near[i]) for i in here]))), (len(here), len(table)))
+    out = table.copy()
+    for _ in range(12):
+        out[here] += 0.6 * share[here][:, None] * (around @ out - out[here])
+    rest = np.setdiff1d(np.flatnonzero(share > 0), ids)
+    out[rest] += (out - table)[ids[cKDTree(neutral[ids]).query(neutral[rest])[1]]]
+    # Шею держат грудь, сама шея и голова, а ключица только у плеча и только своя: пятой кости у точки быть не может, и если
+    # их больше, лишние отбрасываются у каждой точки по-своему.
+    out = np.maximum(out, 0)
+    chest = order.index("spine_03")
+    for i, name in enumerate(order):
+        if name not in ("spine_03", "neck_01", "head"):
+            side = {"l": 1, "r": -1}.get(name[-1], 0) if "_" in name else 0
+            kept = ramp(0.45, 1.05, neutral[:, 0] * side) if side else 0
+            moved = out[:, i] * share * (1 - kept)
+            out[:, i] -= moved
+            out[:, chest] += moved
+    return out / np.maximum(out.sum(1, keepdims=True), 1e-9)
+
+
 def main():
     neutral, shapes = whole_shapes()
     mesh = build_mesh(neutral, shapes)
     bones, table = mh.rig()
+    table = even_neck(neutral, table, [b[0] for b in bones])
     # Кости предплечья перекручиваются: у локтя оно ещё не повёрнуто, у запястья повёрнуто вместе с кистью.
     # Для этого у него вторая кость на том же месте, и вес понемногу переходит на неё. Так же и плечо: дельта держится
     # за лопатку и почти не поворачивается, а у локтя плечо уже повёрнуто вместе с костью.
@@ -1354,6 +1417,8 @@ def main():
     top = np.argsort(-skin, 1)[:, :4]
     weight = np.take_along_axis(skin, top, 1)
     weight = np.rint(weight / weight.sum(1, keepdims=True) * 255)
+    # В сумме ровно 255: лишняя единица от округления уводила точку на полпроцента высоты, на голове это пять миллиметров.
+    weight[:, 0] += 255 - weight.sum(1)
 
     out = Writer()
     out.head["bones"] = [[name, [b[0] for b in bones].index(parent) if parent else -1] for name, parent, _, _ in bones]

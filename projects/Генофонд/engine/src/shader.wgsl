@@ -4,6 +4,7 @@
 struct Scene {
     view_proj: mat4x4f,
     sun_proj: mat4x4f,
+    sun: vec4f,        // откуда светит солнце; w: поворот камеры
     eye: vec4f,        // камера; w: время
     skin: vec4f,       // w: румянец
     lips: vec4f,       // w: сила цвета
@@ -13,8 +14,8 @@ struct Scene {
     trousers: vec4f,   // w: в коротких штанах
     boots: vec4f,      // w: насколько велик живот
     trim: vec4f,       // w: в короткой рубахе
-    brow: vec4f,       // половина толщины, изгиб, наклон, длина
-    brow_more: vec4f,  // промежуток, закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски
+    brow: vec4f,       // половина толщины, подъём дуги, наклон, где кончается хвост
+    brow_more: vec4f,  // где начинается бровь, закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски
     marks: vec4f,      // веснушки, закраска под бородой, место отметин, закраска под усами
     age: vec4f,        // крупные морщины, мелкие морщины, сколько родинок, пигментные пятна
     gaze: vec4f,       // взгляд в координатах головы; w: вид ресниц
@@ -41,10 +42,9 @@ struct Scene {
 @group(1) @binding(5) var root_map: texture_2d<f32>;
 @group(1) @binding(6) var anatomy_map: texture_2d<f32>;
 
-const SUN = vec3f(0.46, 0.62, 0.64);
 const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
 const FILL_COLOR = vec3f(0.26, 0.30, 0.36);
-/// Слабый свет сзади сбоку: без него спина освещена ровно, и лопаток с позвоночником не видно.
+/// Слабый свет с дальней стороны сбоку: он отделяет тело от фона.
 const BEHIND = vec3f(-0.66, 0.34, -0.67);
 const BEHIND_COLOR = vec3f(0.30, 0.33, 0.38);
 /// Седой волос и доля волос, которая седеет. Те же числа в engine/src/look.rs.
@@ -236,7 +236,7 @@ fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
     let m = pose(v);
     var now = yielded(v, (m * vec4f(tucked(v), 1.0)).xyz, (m * vec4f(turned(v), 0.0)).xyz);
     now.world = dented(v, now.world, now.normal);
-    return scene.sun_proj * vec4f(now.world - normalize(SUN) * hidden(v) * 0.30, 1.0);
+    return scene.sun_proj * vec4f(now.world - scene.sun.xyz * hidden(v) * 0.30, 1.0);
 }
 
 // --- Пиксельные текстуры ------------------------------------------------------------
@@ -299,18 +299,24 @@ fn snapped(raw: Pixel, at: vec2f) -> Pixel {
 
 // --- Свет ---------------------------------------------------------------------------
 
+/// Полутень шириной около двух сантиметров: у резкой границы проступали бы грани сетки, зубцами.
 fn shadow(world: vec3f, n: vec3f) -> f32 {
     let p = scene.sun_proj * vec4f(world + n * 0.06, 1.0);
     let uv = p.xy * vec2f(0.5, -0.5) + 0.5;
     if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return 1.0; }
-    let step = 1.0 / 2048.0;
+    let aside = vec3f(scene.sun_proj[0][0], scene.sun_proj[1][0], scene.sun_proj[2][0]);
+    let up = vec3f(scene.sun_proj[0][1], scene.sun_proj[1][1], scene.sun_proj[2][1]);
+    let near = length(aside);                                                 // доля карты на единицу мира, умноженная на два
+    let step = max(0.045 * near * 0.5, 1.0 / 2048.0);
+    // Поверхность под наклоном: соседние отсчёты лежат на ней выше или ниже, иначе она затеняла бы сама себя.
+    let lean = vec2f(dot(n, aside), dot(n, up)) / (near * max(dot(n, scene.sun.xyz), 0.18)) * (step * 2.0 / near) / 59.9;
     var sum = 0.0;
-    for (var x = -1.5; x <= 1.5; x += 1.0) {
-        for (var y = -1.5; y <= 1.5; y += 1.0) {
-            sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2f(x, y) * step * 1.3, p.z - 0.0008);
+    for (var x = -2.0; x <= 2.0; x += 1.0) {
+        for (var y = -2.0; y <= 2.0; y += 1.0) {
+            sum += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2f(x, -y) * step, p.z - 0.0008 + dot(vec2f(x, y), lean));
         }
     }
-    return sum / 16.0;
+    return sum / 25.0;
 }
 
 fn tone(c: vec3f) -> vec3f {
@@ -343,22 +349,29 @@ struct Surface {
     soft: f32,
 };
 
+/// Свет ходит вместе со зрителем, как в студии: с какой стороны ни посмотри, рельеф тела освещён одинаково.
+fn with_viewer(v: vec3f) -> vec3f {
+    let s = sin(scene.sun.w);
+    let c = cos(scene.sun.w);
+    return vec3f(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
+}
+
 fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let n = normalize(normal);
     let v = normalize(scene.eye.xyz - world);
-    let sun = normalize(SUN);
+    let sun = scene.sun.xyz;
     let d = dot(n, sun);
     // У самой границы света карта теней ломается о грани сетки и рисует зубцы. Поэтому там, где свет
     // лишь скользит, тень наступает сама, плавно, по гладкой нормали.
     // У ткани граница ещё мягче: на складке у бока скользящий луч смотрелся светлой царапиной.
-    let shade = shadow(world, n) * smoothstep(-0.02, select(0.20, 0.45, s.soft > 0.0), d);
+    let shade = select(0.0, shadow(world, n), d > -0.02) * smoothstep(-0.02, select(0.30, 0.45, s.soft > 0.0), d);
     let key = max((vec3f(d) + s.wrap) / (1.0 + s.wrap), vec3f(0.0)) * mix(vec3f(shade), vec3f(1.0), s.wrap * 0.35);
     let facing = max(dot(n, v), 0.0);
     let front = max(dot(n, normalize(v + vec3f(0.0, 0.25, 0.0))), 0.0);
     let sky = mix(vec3f(0.205, 0.185, 0.175), vec3f(0.40, 0.425, 0.46), n.y * (1.0 - s.soft) * 0.5 + 0.5);
     // У живой ткани и тень тёплая: красный свет рассеивается под поверхностью дальше синего.
     let warm = 1.0 + (s.wrap - dot(s.wrap, vec3f(1.0 / 3.0))) * 1.3;
-    let body = s.color * (key * SUN_COLOR * 0.95 * mix(0.45, 1.0, s.ao) + (sky + front * FILL_COLOR + max(dot(n, BEHIND), 0.0) * BEHIND_COLOR) * s.ao * warm);
+    let body = s.color * (key * SUN_COLOR * 0.95 * mix(0.45, 1.0, s.ao) + (sky + front * FILL_COLOR + max(dot(n, with_viewer(BEHIND)), 0.0) * BEHIND_COLOR) * s.ao * warm);
     // Блик солнца: чем шершавее, тем он шире и слабее.
     let h = normalize(sun + v);
     let close = max(dot(n, h), 0.0);
@@ -372,7 +385,7 @@ fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let smoothness = (1.0 - s.rough) * (1.0 - s.rough);
     let around = mix(vec3f(0.12, 0.11, 0.10), vec3f(0.60, 0.66, 0.74), smoothstep(-0.35, 0.65, r.y));
     let bent = s.mirror + (max(vec3f(1.0 - s.rough), s.mirror) - s.mirror) * pow(1.0 - facing, 5.0);
-    let edge = s.edge * pow(1.0 - facing, 3.0) * max(dot(n, normalize(vec3f(-0.7, 0.35, -0.55))) + 0.35, 0.0);
+    let edge = s.edge * pow(1.0 - facing, 3.0) * max(dot(n, normalize(with_viewer(vec3f(-0.7, 0.35, -0.55)))) + 0.35, 0.0);
     return tone(body + spec + around * bent * smoothness * s.ao + edge * s.ao);
 }
 
@@ -496,15 +509,17 @@ fn bleached(p: vec3f) -> f32 {
 fn brow(p: vec3f) -> f32 {
     if (p.z < 0.75 || abs(p.y - 7.6) > 0.35) { return 0.0; }
     let x = abs(p.x);
-    let start = 0.045 + scene.brow_more.x;
-    let end = start + 0.44 * scene.brow.w;
-    let u = (x - start) / (end - start);
+    // Начало у носа, вершина над наружным краем радужки, хвост за углом глаза: места сняты со средних лиц (KNOWLEDGE.md).
+    let start = scene.brow_more.x;
+    let u = (x - start) / (scene.brow.w - start);
     if (u < -0.05 || u > 1.05) { return 0.0; }
     let t = clamp(u, 0.0, 1.0);
-    // Внутренний край чуть ниже, вершина на двух третях, хвост опускается.
-    let line = 7.530 + 0.046 * smoothstep(0.0, 0.62, t) - 0.050 * smoothstep(0.62, 1.0, t)
-             + scene.brow.y * (sin(3.1416 * pow(t, 0.75)) - 0.35) + scene.brow.z * (t - 0.45);
-    let half = scene.brow.x * (0.55 + 0.45 * smoothstep(0.0, 0.30, t)) * (1.0 - 0.88 * smoothstep(0.42, 0.98, t));
+    // Одна плавная дуга без перегибов: круче всего у носа, к вершине всё положе, а хвост опускается всё быстрее.
+    let rise = scene.brow.y;
+    let before = max(0.60 - t, 0.0) / 0.60;
+    let past = max(t - 0.60, 0.0) / 0.40;
+    let line = 7.555 - 0.35 * rise + rise * (1.0 - before * before) - (0.014 + 0.72 * rise) * pow(past, 1.8) + scene.brow.z * (t - 0.45);
+    let half = scene.brow.x * (0.72 + 0.28 * smoothstep(0.0, 0.22, t)) * (1.0 - 0.86 * smoothstep(0.45, 1.0, t));
     let strokes = noise(vec2f(x * 90.0 - (p.y - line) * 70.0, (p.y - line) * 20.0));
     let ends = smoothstep(-0.05, 0.14, u + 0.10 * (strokes - 0.5)) * (1.0 - smoothstep(0.78, 0.97, u));
     let d = abs(p.y - line);
@@ -561,7 +576,7 @@ fn wrinkles(p: vec3f, uv: vec2f) -> vec4f {
 
 /// Ключица (первые семь мест) и ость лопатки, те же числа, что в инструменты/модель/anatomy.py.
 const RODS = array(vec3f(0.20, 5.32, 0.83), vec3f(0.45, 5.33, 0.78), vec3f(0.75, 5.33, 0.71), vec3f(1.05, 5.37, 0.66), vec3f(1.35, 5.45, 0.54), vec3f(1.68, 5.52, 0.42), vec3f(1.86, 5.50, 0.25),
-    vec3f(0.74, 5.00, -0.71), vec3f(1.10, 5.20, -0.65), vec3f(1.45, 5.47, -0.40), vec3f(1.72, 5.58, -0.12), vec3f(1.86, 5.50, 0.25));
+    vec3f(0.70, 5.28, -0.62), vec3f(1.05, 5.38, -0.59), vec3f(1.42, 5.50, -0.37), vec3f(1.72, 5.58, -0.12), vec3f(1.86, 5.50, 0.25));
 
 /// Рельеф под кожей лежит одной картой: туловище, рука, нога (инструменты/модель/anatomy.py и muscles.py), край шкалы 5 мм.
 const SHEET = vec2f(386.0, 216.0);
@@ -617,7 +632,9 @@ fn carved(p: vec3f, seen: vec2f) -> vec4f {
         up = bone.along;
     } else {
         let turn = atan2(q.x, q.z - 0.30);
-        here = under_skin(vec2f(clamp(turn / 3.14159 * TRUNK_COLUMNS, 1.0, TRUNK_COLUMNS - 1.5), (q.y - 0.40) / 5.40 * SHEET.y), seen);
+        // У самой руки своя развёртка: к её границе рельеф туловища сходит на нет.
+        let apart = smoothstep(0.04, 0.48, 1.874 - dot(q, vec3f(0.992, 0.030, 0.126)));
+        here = apart * under_skin(vec2f(clamp(turn / 3.14159 * TRUNK_COLUMNS, 1.0, TRUNK_COLUMNS - 1.5), (q.y - 0.40) / 5.40 * SHEET.y), seen);
         // Высота в сантиметрах это rg * 2 * 0,5, а между соседними отсчётами полсантиметра.
         slope = here.yz * 2.0 * smoothstep(0.40, 0.70, q.y);
         aside = vec3f(cos(turn), 0.0, -sin(turn));
@@ -1026,10 +1043,9 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         var bent = base_normal;
         let skin = body_skin(p, select(side_uv * body_pixels, head_uv * SKIN_PIXELS, face), body_tone, &bent);
         let deep = carved(p, in.under);
-        // Впадины темнее, и темнее склоны, которые смотрят вниз: туда не достаёт свет неба. Без этого рельеф пропадал бы там,
-        // куда солнце светит прямо.
+        // Впадины темнее, и темнее склоны, которые смотрят вниз: туда не достаёт свет неба.
         let bumped = on_skin(deep.xyz, base_normal, rest_x, rest_y, world_x, world_y);
-        let dim = min(0.9 * deep.w + 0.75 * max(-bumped.y, 0.0), 0.85);
+        let dim = min(0.40 * deep.w + 0.50 * max(-bumped.y, 0.0), 0.75);
         color = mix(color, skin.rgb * mix(vec3f(1.0), vec3f(0.72, 0.60, 0.55), dim), trunk);
         normal = normalize(mix(normal, bent, trunk) + bumped);
         rough += 0.12 * skin.w * trunk;
@@ -1183,14 +1199,14 @@ fn fs_hair(raw: HairPixel, @builtin(front_facing) front: bool) -> @location(0) v
     let surface = Surface(color * mix(0.40, 1.0, ao), vec3f(0.42), vec3f(0.0), 1.0, ao, base * 0.75, 0.45 + 0.2 * fuzz);
     var out = lit(surface, normal, in.world);
     let v = normalize(scene.eye.xyz - in.world);
-    let h = normalize(normalize(SUN) + v);
+    let h = normalize(scene.sun.xyz + v);
     // Блик волос тянется поперёк прядей и рвётся на отдельные волоски: у каждого свой наклон.
     // Первый блик белый и узкий, второй шире, цвета самих волос и ближе к концам.
     let tilt = lean * 0.45 + (in.look.y - 0.5) * 0.22;
     let first = dot(normalize(t + n * (tilt - 0.06)), h);
     let second = dot(normalize(t + n * (tilt + 0.16)), h);
     let thread = smoothstep(0.75, 1.15, tone_);
-    let light = max(dot(n, normalize(SUN)) + 0.20, 0.0) * shadow(in.world, n) * ao * (1.0 - fuzz);
+    let light = max(dot(n, scene.sun.xyz) + 0.20, 0.0) * shadow(in.world, n) * ao * (1.0 - fuzz);
     out += (pow(max(1.0 - first * first, 0.0), 26.0) * 0.030 * thread * vec3f(1.0, 0.95, 0.88)
           + pow(max(1.0 - second * second, 0.0), 8.0) * 0.26 * (0.35 + 0.65 * thread) * base) * light;
     return vec4f(screen(out), 1.0);

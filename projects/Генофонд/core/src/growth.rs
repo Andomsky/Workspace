@@ -24,15 +24,19 @@ pub fn strength(s: Slider, age: f32) -> f32 {
     use Slider::*;
     match s {
         // Кости и хрящи, которые дорастают к концу взросления: переносица, челюсть, подбородок, надбровье.
-        NoseLength | NoseBridge | NoseGreek | NoseForward | NoseDepth | NoseHeight | ChinForward | ChinHeight | ChinCleft | JawWidth | JawDrop
-        | BrowRidge | Cheekbones | Prognathism | FaceLength | ForeheadSlope | LaughLines | Philtrum => along(&[(1.0, 0.58), (6.0, 0.70), (12.0, 0.86), (18.0, 1.0)], age),
+        NoseBridge | NoseGreek | NoseForward | NoseDepth | ChinForward | ChinCleft | JawDrop | BrowRidge | Prognathism | LaughLines | Philtrum =>
+            along(&[(1.0, 0.58), (6.0, 0.70), (12.0, 0.86), (18.0, 1.0)], age),
+        // Склад лица виден с рождения, только сами кости пока мельче.
+        NoseLength | NoseHeight | ChinHeight | JawWidth | Cheekbones | FaceLength | ForeheadSlope => along(&[(1.0, 0.95), (6.0, 0.95), (18.0, 1.0)], age),
         // Наклон глаз у человека один на всю жизнь. Глазная щель у малышей уже, поэтому тот же угол это
         // сдвиг поменьше: доля её взрослой ширины в модели (печатает инструменты/модель/build.py).
         EyeTilt | EyeInnerCorner | EyeOuterCorner | EyeHeight => along(&[(1.0, 0.77), (3.0, 0.81), (6.0, 0.845), (12.0, 0.90), (14.0, 0.935), (18.0, 0.98), (25.0, 1.0)], age),
         // Мягкие черты у детей даже заметнее: щёки, форма головы, глаза и уши на маленьком лице крупнее.
-        CheekVolume | CheekInner | CheekHeight | FaceOval | HeadWidth | HeadDepth | EyeSize | EyeSpacing | EarOut | EarSize | Epicanthus =>
-            along(&[(1.0, 1.45), (6.0, 1.30), (12.0, 1.12), (18.0, 1.0)], age),
-        _ => along(&[(1.0, 1.10), (6.0, 1.05), (18.0, 1.0)], age),
+        CheekVolume | CheekInner | CheekHeight | FaceOval | HeadWidth | HeadDepth | EyeSize | EyeSpacing | EarOut | EarSize =>
+            along(&[(1.0, 1.70), (6.0, 1.40), (12.0, 1.14), (18.0, 1.0)], age),
+        // Веки и их складка у ребёнка те же, что у взрослого.
+        Epicanthus | EyeOpen | EyeInnerOpen | EyeOuterOpen | LidAngle | Eyelid | AsymEyes | AsymEyeSize => 1.0,
+        _ => along(&[(1.0, 1.38), (6.0, 1.20), (18.0, 1.0)], age),
     }
 }
 

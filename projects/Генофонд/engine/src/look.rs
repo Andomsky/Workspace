@@ -3,7 +3,7 @@
 use crate::camera::Camera;
 use crate::hair::Cut;
 use crate::marks::CENTRES;
-use crate::shape::Shape;
+use crate::shape::{Shape, three};
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
 use genofond_core::{Aging, Part, Pelt, Person, Sex, Slider, albinism, growth, marks, squint};
@@ -15,6 +15,7 @@ use glam::{Mat4, Vec3};
 pub struct Scene {
     view_proj: Mat4,
     sun_proj: Mat4,
+    sun: [f32; 4],
     eye: [f32; 4],
     skin: [f32; 4],
     lips: [f32; 4],
@@ -175,7 +176,9 @@ pub struct Eyes {
     pub closed: f32,
 }
 
-pub const SUN: Vec3 = Vec3::new(0.46, 0.62, 0.64);
+/// Откуда светит солнце, если смотреть на человека спереди. Оно ходит вместе с камерой, иначе спина всегда была бы в тени,
+/// и её мышц никто бы не увидел.
+const SUN: Vec3 = Vec3::new(0.46, 0.62, 0.64);
 
 #[allow(clippy::too_many_arguments)]
 pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes, time: f32, backdrop: Backdrop, outfit: Outfit, lash_kind: usize, growing: [Option<(&str, &Cut)>; 3]) -> Scene {
@@ -190,19 +193,21 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
     // Солнце светит на весь рост, но чем ближе камера, тем плотнее карта теней.
     let radius = (camera.distance * 0.32).clamp(1.6, shape.height_cm * 0.062);
     let centre = camera.target;
+    let from = glam::Quat::from_rotation_y(camera.yaw) * SUN.normalize();
     let sun = Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.1, 60.0)
-        * Mat4::look_at_rh(centre + SUN.normalize() * 30.0, centre, Vec3::Y);
+        * Mat4::look_at_rh(centre + from * 30.0, centre, Vec3::Y);
 
     let lips = skin * Vec3::new(0.85, 0.42, 0.46) + Vec3::new(0.035, 0.0, 0.008);
     let brows = (0.013 + 0.040 * part(Slider::BrowThickness)) * (0.90 + 0.18 * male) * (1.0 - 0.30 * child);
-    // При 0 брови прямые, при 100 крутая дуга.
-    let curve = p.signed(Slider::BrowCurve);
-    let curve = if curve < 0.0 { 0.042 * curve } else { 0.080 * curve };
+    // При 0 брови прямые, при 100 крутая дуга. У мужчин и у монголоидов дуга положе.
+    let [_, asian, _] = p.base(Part::Brows);
+    let rise = three(p.get(Slider::BrowCurve), [0.004, (0.044 - 0.016 * male) * (1.0 - 0.40 * asian), 0.092]);
     let gaze = Vec3::new(eyes.gaze[0].sin(), eyes.gaze[1].sin(), 1.0).normalize();
     let [shirt, trousers, boots] = p.clothes.map(linear);
     Scene {
         view_proj: camera.matrix(aspect),
         sun_proj: sun,
+        sun: with(from, camera.yaw),
         eye: with(camera.eye(), time),
         skin: with(skin, (0.15 + 0.95 * part(Slider::Blush)) * (1.0 + 0.25 * child)),
         lips: with(lips, (0.34 + 0.66 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
@@ -213,9 +218,9 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         boots: with(boots, ((shape.belly - 0.4) / 1.0).clamp(0.0, 1.0)),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), (outfit == Outfit::Linen && p.sex == Sex::Female) as u8 as f32),
         // У монголоидов бровь у носа лежит ниже, и при том же наклоне взгляд выходил сердитым.
-        brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.012 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
+        brow: [brows, rise, 0.07 * p.signed(Slider::BrowAngle) - 0.012 * asian, 0.578 + 0.07 * p.signed(Slider::BrowLength)],
         brow_more: [
-            0.045 + 0.045 * p.signed(Slider::BrowSpacing),
+            three(p.get(Slider::BrowSpacing), [0.012, 0.106 - 0.018 * male, 0.165]),
             (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),
             parting(growing[0].map_or("", |g| g.0)),
             growing[0].map_or(0.0, |g| g.1.shade).max(0.85 * growth::stubble(p.unshaven)) * growth::scalp(p.age),

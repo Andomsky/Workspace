@@ -86,7 +86,8 @@ fn own_spread(s: Slider) -> f32 {
         Lashes => 20.0,
         LipShape | LipEnds | LipLine | LipSplit | BowWidth | UpperLip | LowerLip => 12.0,
         MouthCorners | BrowAngle => 5.0,
-        Eyelid | BrowThickness | BrowCurve | BrowHeight | LipFullness | EarSize | EarOut => 16.0,
+        Eyelid | BrowThickness | LipFullness | EarSize | EarOut => 16.0,
+        BrowCurve | BrowHeight => 12.0,
         Height | Shoulders | Hips | LegLength | NeckLength => 17.0,
         // Кости тела: три обычных разброса у людей одного роста это край ползунка.
         BoneThick | ChestWidth | ChestDepth | TorsoVshape | ShoulderSlope | TorsoLength | BackCurve => 12.0,
@@ -136,6 +137,9 @@ const STRIKING: f32 = 21.0;
 /// Сколько ярких черт может быть у стартового жителя. Больше уже не характер, а карикатура.
 const MAX_STRIKING: usize = 2;
 
+/// Сколько квадратности помещается в одном лице, в единицах ползунков.
+const BOXY: f32 = 34.0;
+
 /// Черты лица одного человека: шаблоны народа под общий склад и личное отклонение.
 pub fn dress(p: &mut Person, random: &mut Random) {
     let all = genes::builtin();
@@ -179,9 +183,19 @@ pub fn dress(p: &mut Person, random: &mut Random) {
 
 /// Оставляет самые яркие черты лица, остальные приглушает.
 fn calm(p: &mut Person) {
-    // Совсем плоские и низкие брови поднимают внутренний край, и лицо выходит жалобным.
-    for (s, least) in [(Slider::BrowCurve, 34.0), (Slider::BrowHeight, 32.0)] {
-        p.set(s, p.get(s).max(least));
+    // Крутые дуги высоко на лбу это удивление, а не внешность, а низкие брови смотрят хмуро.
+    for (s, least, most) in [(Slider::BrowCurve, 24.0, 72.0), (Slider::BrowHeight, 30.0, 70.0), (Slider::BrowAngle, 42.0, 60.0)] {
+        p.set(s, p.get(s).clamp(least, most));
+    }
+    // Широкая челюсть, широкий подбородок и квадратный контур по отдельности хороши, а вместе это коробка.
+    let square = |s: Slider, way: f32| ((p.get(s) - 50.0) * way).max(0.0);
+    let boxy = square(Slider::JawWidth, 1.0) + square(Slider::ChinShape, 1.0) + square(Slider::FaceOval, -1.0) + square(Slider::FaceTriangle, -1.0);
+    if boxy > BOXY {
+        for (s, way) in [(Slider::JawWidth, 1.0), (Slider::ChinShape, 1.0), (Slider::FaceOval, -1.0), (Slider::FaceTriangle, -1.0)] {
+            if (p.get(s) - 50.0) * way > 0.0 {
+                p.set(s, (50.0 + (p.get(s) - 50.0) * BOXY / boxy).round());
+            }
+        }
     }
     let mut far: Vec<(Slider, f32)> = Slider::ALL.into_iter()
         .filter(|s| matches!(s.info().group, Group::Face | Group::Eyes | Group::Nose | Group::Mouth) && s.info().role != Role::Color)

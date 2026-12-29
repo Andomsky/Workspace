@@ -175,6 +175,17 @@ mod tests {
     use crate::model::Model;
     use genofond_core::random::Random;
 
+    #[test]
+    #[ignore = "печатает таблицу: что на какой размер влияет"]
+    fn what_moves_what() {
+        let model = std::env::var("GENOFOND_MODEL").map_or_else(|_| Model::load(), |f| Model::read(&std::fs::read(f).unwrap()));
+        for rule in &model.ruler.rules {
+            let mut by: Vec<(f32, f32, &str)> = rule.by_slider.iter().zip(Slider::ALL).map(|(e, s)| (e[0], e[1], s.info().id)).collect();
+            by.sort_by(|a, b| b.0.abs().max(b.1.abs()).total_cmp(&a.0.abs().max(a.1.abs())));
+            println!("{:?}: {}", rule.size, by.iter().take(7).map(|(a, b, id)| format!("{id} {a:+.1} {b:+.1}")).collect::<Vec<_>>().join(", "));
+        }
+    }
+
     /// Самое сильное отклонение среди размеров лица, в долях предела.
     fn worst(model: &Model, p: &Person) -> f32 {
         let v = model.ruler.effective(p, &model.rest).0;

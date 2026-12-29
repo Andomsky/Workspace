@@ -189,7 +189,20 @@ def layers(points, neutral, sex, thin, strong):
     «сильный» (см. figure в build.py). Слои утончаются до кости, а клетка у лёгких людей ещё и уже."""
     turn, y = chart(neutral)
     fat, muscle = (anatomy.thickness(layer, sex, turn, y) for layer in (anatomy.FAT, anatomy.MUSCLE))
-    push = -thin * (1.18 * fat + 0.34 * muscle) + strong * (0.80 * muscle - 0.15 * fat)
+    # Спина у сильных клином: широчайшая толще всего у подмышки и ровно сходит на нет к талии, шире плеч спина не бывает.
+    # Трапеция и ромбовидные крепнут от поясницы до самой шеи: крепкая спина толще вся, а не только под лопатками.
+    wings = 0.8 * np.exp(-((turn - 104) / 27) ** 2) * np.interp(y, [2.3, 3.0, 3.8, 4.4, 4.75, 5.05], [0, 0.15, 0.60, 1, 0.8, 0])
+    # Талия от силы почти не шире, иначе клина не выйдет.
+    trained = muscle * (1 - 0.45 * np.exp(-((turn - 90) / 38) ** 2) * ramp(1.3, 1.8, y) * (1 - ramp(2.9, 3.9, y)))
+    # Ягодичные толще всего на уровне лобка и сходят на нет к пояснице и к складке под ними, иначе выходит полка.
+    seat = ramp(88, 118, turn) * (1 - ramp(1.2, 1.6, y))
+    glutes = 2.7 * np.exp(-((turn - 146) / 34) ** 2) * np.interp(y, [-0.60, -0.25, 0.10, 0.35, 0.70, 1.10, 1.50], [0, 0.55, 1, 1, 0.70, 0.32, 0.12])
+    trained = trained * (1 - seat) + glutes * seat
+    # Над позвоночником мышц нет, но кожа перекинута между столбами по его бокам и поднимается вместе с ними.
+    beside = anatomy.thickness(anatomy.MUSCLE, sex, np.full(len(y), 165.0), y)
+    trained = np.maximum(trained, 0.55 * beside * np.exp(-((180 - turn) / 11) ** 2))
+    hood = 0.75 * np.exp(-((turn - 158) / 30) ** 2) * ramp(3.4, 4.5, y) * (1 - ramp(5.55, 5.95, y))
+    push = -thin * (1.18 * fat + 0.34 * muscle) + strong * (0.80 * trained + (wings + hood) * (0.7 if sex == "female" else 1.0) - 0.15 * fat)
     cage = 0.45 * ramp(2.3, 3.0, y) * np.abs(np.sin(np.radians(turn))) ** 0.5
     push = (push - thin * cage) / cm_of(points, sex)
     out = np.zeros_like(points)
@@ -209,7 +222,11 @@ SEEN = {"male": (0.22, 0.70), "female": (0.14, 0.30)}
 
 def dressed(points, neutral, sex, relief, thin, strong, fat):
     """Кладёт слои на туловище. Возвращает добавку к обычному телу и новые формы «худой», «сильный», «полный»."""
-    on, up = on_trunk(neutral)[:, None], ramp(4.0, 5.2, neutral[:, 1])[:, None]
+    on = on_trunk(neutral)[:, None]
+    # Мышцы сзади свои до самой шеи, спереди выше груди их лепят плечи.
+    turn, y = chart(neutral)
+    behind = ramp(95, 135, turn)
+    grown = ((1 - ramp(0.02, 0.40, _arms)) * ((1 - behind) * ramp(-0.25, 0.46, y) + behind * ramp(-0.62, -0.25, y)) * (1 - (1 - behind) * ramp(4.0, 5.2, y) - behind * ramp(5.45, 5.95, y)))[:, None]
     n = skin_normals(neutral)                            # рельеф лежит поперёк кожи
     own = np.maximum(1 - ramp(0.02, 0.40, _arms), ramp(4.75, 5.05, neutral[:, 1]) * (1 - ramp(1.75, 2.0, np.abs(neutral[:, 0]))))
     bones, muscles = (n * (h * own)[:, None] / cm_of(points, sex) for h in relief)
@@ -217,10 +234,10 @@ def dressed(points, neutral, sex, relief, thin, strong, fat):
     usual = b * bones + m * muscles
     thin = thin * (1 - on) + on * layers(points, neutral, sex, 1, 0) + (1.25 - b) * bones + (0.55 - m) * muscles
     # Шея и трапеция в MakeHuman от силы раздуваются вдвое сильнее, чем у людей: так выглядят только на стероидах.
-    y, wide = neutral[:, 1], np.abs(neutral[:, 0])
+    wide = np.abs(neutral[:, 0])
     collar = ramp(4.9, 5.5, y) * (1 - ramp(6.6, 7.0, y)) * (1 - ramp(1.3, 1.8, wide))
     strong = strong * (1 - 0.62 * collar)[:, None]
-    strong = strong * (1 - on * (1 - up)) + on * (1 - up) * layers(points, neutral, sex, 0, 1) + 0.8 * muscles
+    strong = strong * (1 - grown) + grown * layers(points, neutral, sex, 0, 1) + 0.8 * muscles
     return usual, thin, strong, fat - 0.85 * usual
 
 

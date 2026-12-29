@@ -450,6 +450,8 @@ def dressed(points, neutral, sex, old, thin, strong, fat):
         change = np.clip(want - far, -2.6, 1.8)
         lean = -(1.16 * padding + WASTE[limb] * muscle) + (1.2 - b) * bones + (0.70 - m) * muscles
         power = GROW[limb] * muscle - 0.12 * padding + 0.9 * muscles
+        if limb == "arm":                                 # дельта у сильных круглее всего сбоку
+            power = power + (0.35 if sex == "female" else 0.55) * np.exp(-(((angle + 180) % 360 - 180) / 48) ** 2 - ((z + 21) / 4.5) ** 2)
         for target, value in ((usual, change), (new_thin, lean), (new_strong, power)):
             target += tube.moved(value * share)
         ids, right = tube.ids, limbs.mh.mirror()[tube.ids]

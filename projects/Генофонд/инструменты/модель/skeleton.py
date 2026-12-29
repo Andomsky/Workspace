@@ -144,8 +144,9 @@ def _leg(points, neutral, bone, share):
     return np.stack([np.sign(neutral[:, 0]) * way[0] * along, way[1] * along, way[2] * along], 1)
 
 
-def same_height(points, neutral, moves, low=0.63, high=6.90):
-    """Рост у человека один: на сколько выросли ноги, шея или поясница, на столько короче остальное между low и high."""
+def same_height(points, neutral, moves, low=0.63, high=5.95):
+    """Рост у человека один: на сколько выросли ноги или поясница, на столько короче остальное между low и high. Голова выше
+    high остаётся какой была: раньше длинные ноги укорачивали и подбородок."""
     extra = np.ptp((points + moves)[SKIN, 1]) - np.ptp(points[SKIN, 1])
     share, arm = np.clip((neutral[:, 1] - low) / (high - low), 0, 1), arm_share(neutral)
     out = moves.copy()
@@ -189,7 +190,7 @@ def shoulders(points, neutral, share):
     """Ключицы длиннее: руки едут в стороны целиком, верх клетки раздаётся вслед за ними."""
     x, y = np.abs(neutral[:, 0]), neutral[:, 1]
     reach = limbs.joint(points, "upperarm_l")[0] * share
-    girdle = ramp(0.15, 1.75, x) * ramp(3.3, 4.9, y)
+    girdle = ramp(0.15, 1.75, x) * ramp(3.3, 4.9, y) * (1 - ramp(5.35, 5.90, y))      # голова от ширины плеч не зависит
     arm = arm_share(neutral)
     out = np.zeros_like(points)
     out[:, 0] = np.sign(neutral[:, 0]) * reach * np.maximum(arm, girdle * (1 - arm))
@@ -258,9 +259,10 @@ def neck(points, neutral, share):
     y = neutral[:, 1]
     long = limbs.joint(points, "head")[1] - limbs.joint(points, "neck_01")[1]
     out = np.zeros_like(points)
-    out[:, 1] = long * share * ramp(5.45, 6.45, y) * (1 - arm_share(neutral))
-    tall = np.ptp((points + out)[SKIN, 1]) / np.ptp(points[SKIN, 1])          # остальное тело чуть ниже ростом целиком
-    return (points + out) / tall - points
+    # Рост прежний и голова прежняя: на сколько длиннее шея, на столько ниже встаёт всё тело от стоп до плеч.
+    arm, feet = arm_share(neutral), neutral[SKIN, 1].min()
+    out[:, 1] = long * share * (ramp(5.35, 6.15, y) * (1 - arm) - np.maximum(np.clip((y - feet) / (5.35 - feet), 0, 1), arm))
+    return out
 
 
 # Где кость лежит под самой кожей: сустав, размах вдоль ноги или руки, насколько она там видна.
