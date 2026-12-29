@@ -34,24 +34,28 @@ struct Head {
     figure: HashMap<String, Vec<f32>>,
     /// Доля жира в каждом месте у обычных полных: по полу.
     fat: HashMap<String, [f32; 7]>,
+    /// То же с мышцами у обычных сильных.
+    muscle: HashMap<String, [f32; 8]>,
     body: Vec<(f32, Vec<f32>)>,
     /// Причёска, борода или усы: первая прядь и сколько их, потом то же для точек и углов облака;
     /// сколько прядей обязательны; карта корней и закраска кожи.
     hair: Vec<(String, String, usize, usize, usize, usize, usize, usize, usize, usize, f32)>,
     hair_bones: [u8; 2],
     wrinkle_map: [f32; 3],
+    anatomy_map: [f32; 3],
     /// Кромки век и губ: левый глаз, правый, рот; у каждого верхняя и нижняя.
     seams: Vec<[Vec<(usize, f32)>; 2]>,
     /// Губы: столбцы точек от линии рта наружу.
     lips: Vec<[usize; 11]>,
 }
 
-/// Развёртка головы с глубиной морщин: крупные борозды и сетка трещин.
-pub struct Wrinkles {
+/// Карта рельефа в два слоя. На голове это глубина морщин: крупные борозды и сетка трещин. На туловище то, что под
+/// кожей: кости и мышцы.
+pub struct Sheets {
     pub size: (u32, u32),
     /// Два слоя через один байт.
     pub pixels: Vec<[u8; 2]>,
-    /// Полуширина развёртки и её границы по высоте нейтрального лица.
+    /// Ширина развёртки и её границы по высоте нейтрального человека.
     pub span: [f32; 3],
 }
 
@@ -80,6 +84,9 @@ pub struct Model {
     pub cover: Vec<[u8; 4]>,
     /// Сколько точка принадлежит каждому месту, где лежит жир, см. `genofond_core::fat`.
     pub fat_places: Vec<[u8; 7]>,
+    /// То же для мышц (`genofond_core::training`) и какая доля их где лежит у обычного сильного человека.
+    pub muscle_places: Vec<[u8; 8]>,
+    pub muscle_volume: HashMap<String, [f32; 8]>,
     pub fat_volume: HashMap<String, [f32; 7]>,
     /// Туловище: живот, поясница и всё, что на них надето.
     pub torso: Torso,
@@ -91,7 +98,11 @@ pub struct Model {
     pub shapes: HashMap<String, Vec<Vec3>>,
     /// Смещения ползунка ниже и выше середины. Пусто, если форма от него не зависит.
     pub sliders: Vec<[Morph; 2]>,
-    pub wrinkles: Wrinkles,
+    pub wrinkles: Sheets,
+    /// Рельеф костей и мышц туловища и то, что нужно, чтобы понять, виден ли он: толщина жира у обычных мужчины и
+    /// женщины (в пятидесятых сантиметра) и доля туловища в точке. См. `anatomy`.
+    pub anatomy: Sheets,
+    pub under: Vec<[u8; 3]>,
     pub figure: HashMap<String, Vec<f32>>,
     /// По полу и возрасту: собственный рост формы и объём тела в литрах.
     pub body: Vec<(f32, Vec<f32>)>,
@@ -169,6 +180,12 @@ impl Reader {
     fn vectors(&self, name: &str) -> Vec<Vec3> {
         let f: Vec<f32> = self.bytes(name).chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
         f.chunks_exact(3).map(Vec3::from_slice).collect()
+    }
+
+    fn sheets(&self, name: &str, span: [f32; 3]) -> Sheets {
+        let shape = &self.head.arrays[name].1;
+        let (first, second) = self.bytes(name).split_at(shape[1] * shape[2]);
+        Sheets { size: (shape[2] as u32, shape[1] as u32), pixels: first.iter().zip(second).map(|(a, b)| [*a, *b]).collect(), span }
     }
 
     fn quads(&self, name: &str) -> Vec<[u8; 4]> {
@@ -317,20 +334,16 @@ impl Model {
             masks,
             fat_places,
             fat_volume: r.head.fat.clone(),
+            muscle_places: r.bytes("muscle_places").chunks_exact(8).map(|c| c.try_into().unwrap()).collect(),
+            muscle_volume: r.head.muscle.clone(),
             cover: r.bytes("cover").chunks_exact(4).map(|c| [c[0], c[1], c[2], c[3]]).collect(),
             triangles,
             parts: r.head.parts.iter().map(|(n, s, c)| (n.clone(), *s as u32..(s + c) as u32)).collect(),
             shapes,
             sliders,
-            wrinkles: {
-                let shape = &r.head.arrays["wrinkles"].1;
-                let (coarse, fine) = r.bytes("wrinkles").split_at(shape[1] * shape[2]);
-                Wrinkles {
-                    size: (shape[2] as u32, shape[1] as u32),
-                    pixels: coarse.iter().zip(fine).map(|(a, b)| [*a, *b]).collect(),
-                    span: r.head.wrinkle_map,
-                }
-            },
+            wrinkles: r.sheets("wrinkles", r.head.wrinkle_map),
+            anatomy: r.sheets("anatomy", r.head.anatomy_map),
+            under: r.bytes("under").chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
             figure: r.head.figure.clone(),
             body: r.head.body.clone(),
         }

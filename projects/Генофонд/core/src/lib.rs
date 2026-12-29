@@ -21,6 +21,7 @@ pub mod posture;
 pub mod race;
 pub mod random;
 pub mod sliders;
+pub mod training;
 pub mod units;
 
 pub use aging::Aging;

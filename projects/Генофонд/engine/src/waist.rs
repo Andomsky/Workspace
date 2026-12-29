@@ -35,6 +35,8 @@ const AXIS: f32 = 0.30;
 pub const LONGEST: f32 = 130.0;
 /// Какую часть живота вдавливает внутрь свободный ремень. Остальное раздвигает поясницу вперёд.
 const SQUEEZE: f32 = 0.35;
+/// Одетый живот качается слабее голого: его держат ремень и ткань.
+const DRESSED: f32 = 0.86;
 /// Насколько живот растекается в стороны, в шагах сглаживания.
 const SPREAD: usize = 14;
 /// Направления от живота (0) через бок до спины, через 10 градусов.
@@ -252,7 +254,7 @@ impl Torso {
         waist.soft = self.spots.iter().filter_map(|s| {
             let belted = strapped.get(&s.index).copied();
             let under = belted.unwrap_or_default();
-            let soft = if s.layer.over() { belted? } else { Soft { loose_dressed: under.loose, held_dressed: under.held, ..*own.get(&s.index)? } };
+            let soft = if s.layer.over() { belted? } else { Soft { loose_dressed: under.loose_dressed, held_dressed: under.held, ..*own.get(&s.index)? } };
             Some((s.index, soft))
         }).collect();
         for s in &self.spots {
@@ -362,8 +364,8 @@ impl Torso {
                     let (was, now) = (self.neutral[k][r] + wider[k][r], self.neutral[k][r] + below[k] + 0.08);
                     (was * was - now * now).max(0.0) / 2.0 * STEP
                 }).sum();
-                // Ремень часть жира оставляет под собой, а сама складка нет.
-                (wedge(&path) - wedge(&[start, end]) + if belted { 0.4 } else { 1.0 } * pressed).max(0.0) * (1.0 - ramp(10.0, 14.0, k as f32))
+                // Всё, что было под ремнём или ниже складки, уходит наверх, в мешок.
+                (wedge(&path) - wedge(&[start, end]) + pressed).max(0.0) * (1.0 - ramp(10.0, 14.0, k as f32))
             });
             // Содержимое мягкое и растекается: соседние места живота делят давление между собой.
             for _ in 0..SPREAD {
@@ -507,7 +509,7 @@ impl Torso {
             soft.push((s.index, Soft {
                 held, held_dressed: held,
                 pressed: round * mine * front * stays * (1.0 - tucked) * ramp(0.02, 0.15, up),
-                loose, loose_dressed: loose, linen: matches!(s.layer, Layer::Shorts | Layer::Linen),
+                loose, loose_dressed: DRESSED * loose, linen: matches!(s.layer, Layer::Shorts | Layer::Linen),
             }));
         }
         if !belted {
@@ -515,7 +517,7 @@ impl Torso {
             soft.extend(self.spots.iter().filter(|s| s.layer.tunic() && s.y <= at(&fold, s.bin)).map(|s| {
                 let (mine, down) = (round * at(&full, s.bin) * s.share, ramp(at(&fold, s.bin), HEM, s.y));
                 let loose = 0.5 * mine * (1.0 - 0.7 * down);
-                (s.index, Soft { held: mine, held_dressed: mine, pressed: mine * (1.0 - ramp(5.0, 8.5, s.bin)), loose, loose_dressed: loose, linen: false })
+                (s.index, Soft { held: mine, held_dressed: mine, pressed: mine * (1.0 - ramp(5.0, 8.5, s.bin)), loose, loose_dressed: DRESSED * loose, linen: false })
             }));
         }
         let grown = (0..BINS).map(|k| here[k].max(on(&wider, k as f32, 0.5))).fold(0.0, f32::max);

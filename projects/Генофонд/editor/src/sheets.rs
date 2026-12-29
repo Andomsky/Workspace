@@ -248,24 +248,26 @@ impl App {
 
     fn gene_sheet(&mut self, ui: &mut Ui, part: &mut Part, name: &mut String) -> bool {
         // В одном разделе бывает несколько частей, и детям они передаются отдельно.
-        let near: Vec<(Part, &str)> = Part::ALL.into_iter().filter(|p| p.group() == part.group()).map(|p| (p, p.name())).collect();
+        let near: Vec<(Part, &str)> = Part::shown(part.group()).map(|p| (p, p.name())).collect();
         if near.len() > 1 && let Some(other) = widgets::chips(ui, "gene part", &near, Some(*part)) {
             *part = other;
         }
         let part = *part;
         let base = if part.has_base() { " Вместе с основой народа, поэтому на другом человеке черта будет такой же." } else { "" };
         note(ui, &format!("Сохранит «{}» под одним именем.{base}", part.name()));
-        let field = ui.add(egui::TextEdit::singleline(name).hint_text("Имя гена").desired_width(f32::INFINITY).margin(vec2(12.0, 9.0)));
+        let field = ui.add(egui::TextEdit::singleline(name).hint_text(if part == Part::Training { "Имя типа" } else { "Имя гена" }).desired_width(f32::INFINITY).margin(vec2(12.0, 9.0)));
         if name.is_empty() && !field.has_focus() {
             field.request_focus();
         }
         let taken = self.saved.library.of(part).any(|g| g.name == name.trim());
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ready = !name.trim().is_empty();
-        let label = if taken { "Заменить ген с этим именем" } else { "Сохранить ген" };
+        let load = part == Part::Training;
+        let label = match (taken, load) { (true, true) => "Заменить тип с этим именем", (true, false) => "Заменить ген с этим именем", (false, true) => "Сохранить тип", (false, false) => "Сохранить ген" };
         if ready && (ui.button(label).clicked() || enter) {
             self.saved.library.add(Gene::capture(&self.saved.person, part, name));
-            self.say(ui.ctx(), "Ген сохранён");
+            self.worn.insert(part, name.trim().to_string());
+            self.say(ui.ctx(), if load { "Тип нагрузки сохранён" } else { "Ген сохранён" });
             return true;
         }
         false

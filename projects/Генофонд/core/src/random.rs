@@ -3,7 +3,7 @@
 
 use crate::marks;
 use crate::metabolism;
-use crate::{barber, pelt, peoples};
+use crate::{barber, pelt, peoples, training};
 use crate::person::{DYES, Mole, Person, Sex};
 use crate::place::SPOTS;
 use crate::sliders::Slider;
@@ -72,7 +72,8 @@ impl Random {
         p.set(Slider::ObesityRisk, risk.round());
         let (weight, muscle) = metabolism::usual(&p);
         p.weight = self.bell(weight, 8.0).clamp(3.0, 98.0).round();
-        p.muscle = self.bell(muscle, 8.0).clamp(3.0, 98.0).round();
+        let work = training::settle(&mut p, self);
+        p.muscle = self.bell(muscle + work, 8.0).clamp(3.0, 98.0).round();
         barber::groom(&mut p, self);
         // Туника любого цвета, штаны неяркие, сапоги кожаные.
         p.clothes = [&DYES[..], &DYES[5..], &DYES[6..9]].map(|dyes| *self.pick(dyes));

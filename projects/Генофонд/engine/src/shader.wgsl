@@ -38,10 +38,14 @@ struct Scene {
 @group(1) @binding(3) var wrinkle_sampler: sampler;
 @group(1) @binding(4) var lash_art: texture_2d_array<f32>;
 @group(1) @binding(5) var root_map: texture_2d<f32>;
+@group(1) @binding(6) var anatomy_map: texture_2d<f32>;
 
 const SUN = vec3f(0.46, 0.62, 0.64);
 const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
 const FILL_COLOR = vec3f(0.26, 0.30, 0.36);
+/// Слабый свет сзади сбоку: без него спина освещена ровно, и лопаток с позвоночником не видно.
+const BEHIND = vec3f(-0.66, 0.34, -0.67);
+const BEHIND_COLOR = vec3f(0.30, 0.33, 0.38);
 /// Седой волос и доля волос, которая седеет. Те же числа в engine/src/look.rs.
 const GRAY = vec3f(0.60, 0.59, 0.58);
 const GRAYED = 0.95;
@@ -59,7 +63,7 @@ struct Vertex {
     @location(9) closing: vec3f,
     @location(10) closed_normal: vec4f,
     @location(11) soft: vec4f,      // живот: держит таз, мнётся о бедро, качается без одежды и под ней
-    @location(12) give: vec4f,      // x: насколько глубоко точка может промяться под рукой или ногой; y: держит таз в одежде
+    @location(12) give: vec4f,      // насколько глубоко точка может промяться; держит ли её таз в одежде; видны ли кости и мышцы
 };
 
 struct Pixel {
@@ -72,6 +76,7 @@ struct Pixel {
     /// Точка на теле этого человека до позы. По ней идёт сетка пикселей: на большом животе их
     /// больше, а не каждый крупнее.
     @location(5) local: vec3f,
+    @location(6) under: vec2f,      // насколько под кожей видны кости и мышцы
 };
 
 fn pose(v: Vertex) -> mat4x4f {
@@ -221,6 +226,7 @@ fn vs_body(v: Vertex) -> Pixel {
     out.local = v.position;
     out.masks = v.masks;
     out.edge = v.edge;
+    out.under = v.give.zw * 2.5;
     return out;
 }
 
@@ -351,7 +357,7 @@ fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let sky = mix(vec3f(0.205, 0.185, 0.175), vec3f(0.40, 0.425, 0.46), n.y * (1.0 - s.soft) * 0.5 + 0.5);
     // У живой ткани и тень тёплая: красный свет рассеивается под поверхностью дальше синего.
     let warm = 1.0 + (s.wrap - dot(s.wrap, vec3f(1.0 / 3.0))) * 1.3;
-    let body = s.color * (key * SUN_COLOR * 0.95 * mix(0.45, 1.0, s.ao) + (sky + front * FILL_COLOR) * s.ao * warm);
+    let body = s.color * (key * SUN_COLOR * 0.95 * mix(0.45, 1.0, s.ao) + (sky + front * FILL_COLOR + max(dot(n, BEHIND), 0.0) * BEHIND_COLOR) * s.ao * warm);
     // Блик солнца: чем шершавее, тем он шире и слабее.
     let h = normalize(sun + v);
     let close = max(dot(n, h), 0.0);
@@ -550,6 +556,44 @@ fn wrinkles(p: vec3f, uv: vec2f) -> vec4f {
     // Глубокие складки тёмные, мелкая сетка едва заметна.
     let lines = 0.52 * smoothstep(0.16, 0.95, -deep.x) + 0.20 * smoothstep(0.22, 0.90, -deep.y);
     return vec4f(-side * steep.x - vec3f(0.0, steep.y, 0.0), lines);
+}
+
+/// Ключица (первые семь мест) и ость лопатки, те же числа, что в инструменты/модель/anatomy.py.
+const RODS = array(vec3f(0.20, 5.32, 0.83), vec3f(0.45, 5.33, 0.78), vec3f(0.75, 5.33, 0.71), vec3f(1.05, 5.37, 0.66), vec3f(1.35, 5.45, 0.54), vec3f(1.68, 5.52, 0.42), vec3f(1.86, 5.50, 0.25),
+    vec3f(0.74, 5.00, -0.71), vec3f(1.10, 5.20, -0.65), vec3f(1.45, 5.47, -0.40), vec3f(1.72, 5.58, -0.12), vec3f(1.86, 5.50, 0.25));
+
+/// Кости и мышцы под кожей туловища: карта высот из инструменты/модель/anatomy.py, край шкалы 5 мм. Возвращает сдвиг
+/// нормали и глубину впадины.
+fn carved(p: vec3f, seen: vec2f) -> vec4f {
+    var RODS = RODS;
+    if (max(seen.x, seen.y) < 0.02 || p.y > 5.8) { return vec4f(0.0); }
+    let turn = atan2(abs(p.x), p.z - 0.30);
+    let at = vec2f(turn / 3.14159, (p.y - 0.40) / 5.40);
+    let e = vec2f(1.0 / 166.0, 1.0 / 216.0);
+    let here = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, at, 0.0).rg * 2.0 - 1.004, seen);
+    let around = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, at + vec2f(e.x, 0.0), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, at - vec2f(e.x, 0.0), 0.0).rg, seen);
+    let up = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, at + vec2f(0.0, e.y), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, at - vec2f(0.0, e.y), 0.0).rg, seen);
+    // Высота в сантиметрах это rg * 2 * 0,5, а между соседними отсчётами полсантиметра.
+    let slope = vec2f(around, up) * 2.0 * smoothstep(0.40, 0.70, p.y);
+    let steep = slope / (1.0 + 0.35 * length(slope));
+    var tilt = -vec3f(cos(turn), 0.0, -sin(turn)) * steep.x - vec3f(0.0, steep.y, 0.0);
+    var hollow = max(-here, 0.0);
+    if (p.y > 4.8) {
+        // Ключица и ость лопатки: на плечах развёртка сжимается, поэтому их берём прямо в пространстве.
+        let q = vec3f(abs(p.x), p.yz);
+        var away = vec3f(9.0);
+        for (var i = 0; i < 11; i++) {
+            if (i == 6) { continue; }
+            let along = RODS[i + 1] - RODS[i];
+            let off = q - RODS[i] - along * clamp(dot(q - RODS[i], along) / dot(along, along), 0.0, 1.0);
+            away = select(away, off, dot(off, off) < dot(away, away));
+        }
+        tilt += away * (2.0 * 0.034 / (0.085 * 0.085)) * exp(-dot(away, away) / (0.085 * 0.085)) * min(seen.x, 1.0);
+        // Ямка над ключицей.
+        let pit = q - vec3f(0.62, 5.51, 0.58);
+        hollow += 0.75 * exp(-dot(pit, pit) / (0.16 * 0.16)) * min(seen.x, 1.0);
+    }
+    return vec4f(tilt * vec3f(sign(p.x), 1.0, 1.0), hollow);
 }
 
 /// Насколько точка выше (плюс) или ниже (минус) линии между губами.
@@ -921,8 +965,12 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     if (trunk > 0.0) {
         var bent = base_normal;
         let skin = body_skin(p, select(side_uv * body_pixels, head_uv * SKIN_PIXELS, face), body_tone, &bent);
-        color = mix(color, skin.rgb, trunk);
-        normal = normalize(mix(normal, bent, trunk));
+        let deep = carved(p, in.under);
+        // Впадины темнее, и темнее склоны, которые смотрят вниз: туда не достаёт свет неба. Без этого рельеф пропадал бы там,
+        // куда солнце светит прямо.
+        let dim = min(0.9 * deep.w + 0.75 * max(-deep.y, 0.0), 0.85);
+        color = mix(color, skin.rgb * mix(vec3f(1.0), vec3f(0.72, 0.60, 0.55), dim), trunk);
+        normal = normalize(mix(normal, bent, trunk) + deep.xyz);
         rough += 0.12 * skin.w * trunk;
         mirror = mix(mirror, 0.024, trunk);
     }

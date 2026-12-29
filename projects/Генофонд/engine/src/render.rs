@@ -1,11 +1,12 @@
 //! Рисование на видеокарте. Кадр попадает в текстуру, её показывает редактор или игра.
 
+use crate::anatomy;
 use crate::camera::{Camera, Framing};
 use crate::flesh::Wobble;
 use crate::look::{self, Backdrop, Eyes, Outfit, Scene};
 use crate::hair::{Cut, Hair};
 use crate::roots::{Baldness, TALL, WIDE, Zones};
-use crate::model::{LASH, Model, Wrinkles};
+use crate::model::{LASH, Model, Sheets};
 use crate::pose::{self, Motion};
 use crate::shape::Shape;
 use crate::waist::{self, Strap};
@@ -44,7 +45,7 @@ struct Moving {
     /// Насколько точка мягкая (`flesh::Soft`), у волос и ремня нули.
     soft: [u8; 4],
     /// Первое число: насколько глубоко точка может промяться (`Shape::give`). Второе: насколько её в одежде держит
-    /// таз (`Soft::held_dressed`).
+    /// таз (`Soft::held_dressed`). Третье и четвёртое: видны ли под кожей кости и мышцы (`Shape::under`).
     give: [u8; 4],
 }
 
@@ -194,6 +195,12 @@ impl Renderer {
                     count: None,
                 },
                 wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
                     binding: 4,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false },
@@ -216,7 +223,7 @@ impl Renderer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let wrinkles = wrinkle_texture(device, queue, &model.wrinkles).create_view(&Default::default());
+        let [wrinkles, anatomy] = [&model.wrinkles, &model.anatomy].map(|map| relief_texture(device, queue, map).create_view(&Default::default()));
         let wrinkle_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -236,6 +243,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&wrinkle_sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&lash_art) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&roots.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&anatomy) },
             ],
         });
 
@@ -332,6 +340,7 @@ impl Renderer {
         body.iter_mut().zip(&self.shape.bare).for_each(|(v, open)| v.closed_normal[3] = (open * 127.0) as i8);
         body.iter_mut().zip(&self.shape.soft).for_each(|(v, soft)| v.soft = soft.bytes());
         body.iter_mut().zip(&self.shape.give).zip(&self.shape.soft).for_each(|((v, give), soft)| v.give[..2].copy_from_slice(&[give / GIVE, soft.held_dressed].map(|k| (k.min(1.0) * 255.0) as u8)));
+        body.iter_mut().zip(&self.shape.under).for_each(|(v, under)| v.give[2..].copy_from_slice(&under.map(|k| (k / anatomy::MOST * 255.0) as u8)));
         self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&body));
         let model = self.model.clone();
         let show = |piece: &Piece, hair: &Hair, spread: f32| {
@@ -620,11 +629,11 @@ impl Belt {
     }
 }
 
-/// Карта морщин со всеми уменьшенными копиями: издалека мелкие трещины не рябят.
-fn wrinkle_texture(device: &wgpu::Device, queue: &wgpu::Queue, map: &Wrinkles) -> wgpu::Texture {
+/// Карта рельефа со всеми уменьшенными копиями: издалека мелкие трещины не рябят.
+fn relief_texture(device: &wgpu::Device, queue: &wgpu::Queue, map: &Sheets) -> wgpu::Texture {
     const LEVELS: u32 = 6;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("wrinkles"),
+        label: Some("relief"),
         size: wgpu::Extent3d { width: map.size.0, height: map.size.1, depth_or_array_layers: 1 },
         mip_level_count: LEVELS,
         sample_count: 1,

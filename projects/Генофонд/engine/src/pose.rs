@@ -102,6 +102,8 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     // ноги встают шире. Сутулость при этом остаётся наверху спины.
     let sway_back = sway_back(shape.belly);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
+    // Свой изгиб спины: плюс сильнее прогнута поясница и круглее верх, минус спина плоская.
+    let arch = shape.arch;
     // Насколько бока шире плеч: 0 у стройного, 1 у очень полного.
     let propped = {
         let shoulder = joint(model.bone_index("upperarm_l")).0;
@@ -115,7 +117,8 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     let mut hung = [Quat::IDENTITY; 2];
     // Ноги шагают по очереди: одна идёт вверх, на другой стоят. Руки качаются навстречу.
     let phase = |left: f32| (motion.step + if left < 0.0 { std::f32::consts::PI } else { 0.0 }).sin();
-    let raise = |left: f32| motion.stride * phase(left).max(0.0).powf(1.3);
+    // Тяжёлый человек поднимает ноги ниже.
+    let raise = |left: f32| motion.stride * phase(left).max(0.0).powf(1.3) * (1.0 - 0.10 * propped);
     let (turning, squat) = (0.06 * motion.stride * phase(1.0), motion.squat);
     // Кисть висит свободно: ладонь повёрнута к бедру, тыльная сторона наружу и чуть вперёд.
     let palm = |left: f32| {
@@ -196,10 +199,10 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
             // боках, и бока держат плечи выше.
             "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.12 + 0.07 * propped) * left) * Quat::from_rotation_y(-0.03 * left),
             _ => match name {
-                "pelvis" => Quat::from_rotation_y(-turning) * Quat::from_rotation_x(pelvis_tilt(shape.belly) + 0.30 * squat),
-                "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back + 0.34 * squat),
-                "spine_02" => Quat::from_rotation_y(turning) * Quat::from_rotation_x(0.34 * squat + 0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back),
-                "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back),
+                "pelvis" => Quat::from_rotation_y(-turning) * Quat::from_rotation_x(pelvis_tilt(shape.belly) + 0.07 * arch + 0.30 * squat),
+                "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back - 0.05 * arch + 0.34 * squat),
+                "spine_02" => Quat::from_rotation_y(turning) * Quat::from_rotation_x(0.34 * squat + 0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back - 0.13 * arch),
+                "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back + 0.17 * arch),
                 "neck_01" => Quat::from_rotation_x((0.32 * motion.stoop + 0.04 * motion.stoop * motion.stoop).min(1.05)) * Quat::from_rotation_y(motion.head[0] * 0.35 + sway * 0.012) * Quat::from_rotation_x(-motion.head[1] * 0.35),
                 "head" => Quat::from_rotation_y(motion.head[0] + sway * 0.02) * Quat::from_rotation_x(-motion.head[1] + breath * 0.004),
                 _ if is_finger(name) => {

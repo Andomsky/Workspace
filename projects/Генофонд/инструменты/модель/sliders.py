@@ -33,13 +33,14 @@ SLIDERS = {
     "mouth_width": ([("mouth/mouth-scale-horiz-decr", 1.0)], [("mouth/mouth-scale-horiz-incr", 1.1)]),
     "ear_size": ([("ears/@-ear-scale-decr", 0.75)], [("ears/@-ear-scale-incr", 0.70)]),
     "ear_out": ([("ears/@-ear-wing-decr", 0.7)], [("ears/@-ear-wing-incr", 1.1)]),
-    "shoulders": ([("torso/measure-shoulder-dist-decr", 1.4)], [("torso/measure-shoulder-dist-incr", 1.4)]),
-    "hips": ([("hip/hip-scale-horiz-decr", 1.4)], [("hip/hip-scale-horiz-incr", 1.4)]),
-    "leg_length": ([("legs/upperlegs-height-decr", 1.0), ("legs/lowerlegs-height-decr", 1.0)],
-                   [("legs/upperlegs-height-incr", 1.0), ("legs/lowerlegs-height-incr", 1.0)]),
-    "neck_length": ([("neck/neck-scale-vert-decr", 0.55)], [("neck/neck-scale-vert-incr", 0.5)]),
+    "shoulders": ([], []),
+    "hips": ([], []),
+    "leg_length": ([], []),
+    "neck_length": ([], []),
 
-    # Тонкие настройки: видны в точном режиме, в сравнении двойников не участвуют.
+    # Тонкие настройки: видны в точном режиме, в сравнении двойников не участвуют. Кости тела, у которых здесь пусто,
+    # двигает свой скелет: skeleton.py, SLIDERS.
+    "chest_width": ([], []), "sternum": ([], []), "shoulder_slope": ([], []), "forearm": ([], []), "foot_size": ([], []), "bone_thick": ([], []),
     "head_width": ([("head/head-scale-horiz-decr", 0.6)], [("head/head-scale-horiz-incr", 0.6)]),
     "head_depth": ([("head/head-scale-depth-decr", 0.6)], [("head/head-scale-depth-incr", 0.6)]),
     "head_back": ([("head/head-back-scale-depth-decr", 0.8)], [("head/head-back-scale-depth-incr", 0.8)]),
@@ -79,12 +80,11 @@ SLIDERS = {
     "ear_tilt": ([("ears/@-ear-rot-backward", 0.8)], [("ears/@-ear-rot-forward", 0.8)]),
     "ear_pointed": ([("ears/@-ear-shape-round", 1.0)], [("ears/@-ear-shape-pointed", 1.0)]),
     "neck_width": ([("neck/neck-scale-horiz-decr", 0.7)], [("neck/neck-scale-horiz-incr", 0.7)]),
-    "torso_length": ([("torso/torso-scale-vert-decr", 0.5)], [("torso/torso-scale-vert-incr", 0.5)]),
-    "chest_depth": ([("torso/torso-scale-depth-decr", 0.7)], [("torso/torso-scale-depth-incr", 0.7)]),
-    "torso_vshape": ([("torso/torso-vshape-decr", 0.8)], [("torso/torso-vshape-incr", 0.8)]),
-    "arm_length": ([("arms/measure-upperarm-length-decr", 0.8), ("arms/measure-lowerarm-length-decr", 0.8)],
-                   [("arms/measure-upperarm-length-incr", 0.8), ("arms/measure-lowerarm-length-incr", 0.8)]),
-    "hand_size": ([("hands/@-hand-scale-decr", 0.8)], [("hands/@-hand-scale-incr", 0.8)]),
+    "torso_length": ([], []),
+    "chest_depth": ([], []),
+    "torso_vshape": ([], []),
+    "arm_length": ([], []),
+    "hand_size": ([], []),
 
     # Положение, наклон и выпирание отдельных частей.
     "eye_bulge": ([], []),
@@ -104,8 +104,8 @@ SLIDERS = {
     "head_forward": ([("head/head-trans-backward", 0.5)], [("head/head-trans-forward", 0.35)]),
     "neck_forward": ([("neck/neck-trans-backward", 0.8)], [("neck/neck-trans-forward", 0.6)]),
     "nape": ([("neck/neck-back-scale-depth-decr", 1.0)], [("neck/neck-back-scale-depth-incr", 1.0)]),
-    "waist": ([("torso/measure-waist-circ-decr", 0.6)], [("torso/measure-waist-circ-incr", 0.6)]),
-    "waist_height": ([("hip/hip-waist-down", 0.8)], [("hip/hip-waist-up", 0.8)]),
+    "waist": ([], []),
+    "waist_height": ([], []),
 
     # Полнота. Сам жир между местами делит core/src/fat.rs по маскам fat_places, здесь только то,
     # чего простым «больше или меньше» не показать: круглый живот, складка под подбородком.
@@ -117,7 +117,7 @@ SLIDERS = {
     "face_fat": ([], [("neck/neck-double-incr", 0.7)]),
     "breast": ([("breast/female-young-averagemuscle-averageweight-mincup-averagefirmness", 1.0)],
                [("breast/female-young-averagemuscle-averageweight-maxcup-averagefirmness", 0.9)]),
-    "leg_stance": ([("legs/@-leg-valgus-decr", 0.8)], [("legs/@-leg-valgus-incr", 0.8)]),
+    "leg_stance": ([], []),
     "finger_length": ([("hands/@-hand-fingers-length-decr", 0.8)], [("hands/@-hand-fingers-length-incr", 0.8)]),
     "finger_width": ([("hands/@-hand-fingers-diameter-decr", 0.8)], [("hands/@-hand-fingers-diameter-incr", 0.8)]),
 
@@ -180,8 +180,10 @@ SAG = [
     ((0.30, 6.95, 1.20), (0.16, 0.18, 0.25), (0.010, -0.050, 0.020)),    # щека над складкой
     ((0.00, 6.19, 0.88), (0.22, 0.17, 0.26), (0.000, -0.075, 0.020)),    # складка под подбородком
     ((0.16, 5.98, 0.78), (0.09, 0.26, 0.16), (0.000, -0.015, 0.018)),    # тяжи на шее
-    ((0.74, 3.98, 1.10), (0.56, 0.58, 0.70), (0.020, -0.420, 0.030)),    # грудь
-    ((0.74, 4.70, 0.95), (0.50, 0.40, 0.50), (0.000, 0.000, -0.110)),    # верх груди становится площе
+    # Грудь держится на клетке: мягкое чуть сползает и круглится внизу, а верх над ним становится площе. Насколько, решает
+    # толщина жира на ней (engine/src/shape.rs, grow_old): у худых сползать нечему.
+    ((0.82, 3.84, 1.10), (0.44, 0.30, 0.70), (0.010, -0.085, 0.045)),
+    ((0.76, 4.55, 0.95), (0.50, 0.36, 0.50), (0.000, 0.000, -0.050)),
     ((0.00, 0.55, 1.10), (1.00, 0.55, 0.80), (0.000, -0.200, 0.110)),    # низ живота
 ]
 

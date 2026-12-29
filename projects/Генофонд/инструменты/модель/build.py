@@ -27,8 +27,11 @@ from scipy import sparse
 from scipy.interpolate import RBFInterpolator
 from scipy.spatial import cKDTree
 
+import anatomy
 import hair
 import makehuman as mh
+import skeleton
+import trunk
 import wrinkles
 from limbs import bony, human as human_limbs, rings_kept, sockets
 from sliders import BUMPS, FACE_FAT, FACE_THIN, SKULL, SLIDERS, STYLE, sides
@@ -67,6 +70,9 @@ def dents(neutral, spec):
 
 def slider_shapes(neutral, key):
     """Смещения всех точек на концах ползунка: при 0 и при 100. None, если с этой стороны ничего нет."""
+    if key in skeleton.SLIDERS:
+        yield from skeleton.slider(neutral, key)
+        return
     for spec, bumps in zip(SLIDERS[key], BUMPS.get(key, ([], []))):
         yield combine(spec) + dents(neutral, bumps) if spec or bumps else None
 
@@ -219,6 +225,16 @@ def same_tilt(points, neutral, corners, slope):
     return shift
 
 
+def flat_chest(points):
+    """В MakeHuman на груди торчат острые бугорки, и точки в них лежат внахлёст: рисунок на них рвётся. Разглаживаем."""
+    near, shift = neighbours(mh.quads("body")), points.copy()
+    for side in (1, -1):
+        ids = [i for i in np.flatnonzero(np.linalg.norm(points[:13380] - [side * 1.02, 3.88, 1.42], axis=1) < 0.20) if i in near]
+        for _ in range(60):
+            shift[ids] = [shift[list(near[i])].mean(0) for i in ids]
+    return shift - points
+
+
 def whole_shapes():
     """Словарь: имя -> смещения всех точек. Формы хранятся как разница с нейтральной."""
     style = combine(STYLE)
@@ -244,6 +260,7 @@ def whole_shapes():
                 shapes[f"muscle-{sex}-{age}"] = 0.35 * universal(sex, age, "max", "average") \
                     + 0.65 * universal(sex, age, "max", "max") - average
     neutral = (full["female", "young"] + full["male", "young"]) / 2
+    neutral += flat_chest(mh.BASE + neutral)
     here = mh.BASE + neutral
     corners = eye_corners(here)
     for sex, age in [*GROWN, ("male", "old"), ("female", "old")]:
@@ -297,8 +314,31 @@ def whole_shapes():
             + 0.6 * mh.target("breast/breast-point-decr")               # без острого кончика
     # Длину и обхват рук нейтрального тела не трогаем: на него опираются выкройка, волосы на теле и текстуры кистей.
     socket = sockets(here)
+    relief = anatomy.Anatomy(here[trunk.BODY]).heights(here)
+    body_only = (1 - ramp(5.75, 6.25, here[:, 1]))[:, None]       # лицо и череп у народов свои, их скелет меняет только тело
     for (sex, age), delta in full.items():
-        delta = delta + human_limbs(mh.BASE + delta, sex, age)
+        delta = delta + skeleton.human(mh.BASE + delta, here, sex, age)
+        delta = delta + cached(f"limbs-{sex}-{age}", [Path(human_limbs.__globals__["__file__"]).read_bytes(), delta.tobytes()], lambda: human_limbs(mh.BASE + delta, sex, age))
+        if age in ("young", "old"):
+            delta = delta + skeleton.shoulder_line(mh.BASE + delta, here, sex)
+            torso = trunk.human(mh.BASE + delta, here, sex, age == "old")
+            delta = delta + torso
+            # Обычный человек стал стройнее, а полные остались такими же: владелец их уже одобрил. Живот и бока жир
+            # возвращает на прежнее место.
+            shapes[f"fat-{sex}-{age}"] = shapes[f"fat-{sex}-{age}"] - trunk.belly(here)[:, None] * torso
+            names = [f"{kind}-{sex}-{age}" for kind in ("thin", "muscle", "fat")]
+            usual, *forms = trunk.dressed(mh.BASE + delta, here, sex, relief, *(shapes[n] for n in names))
+            delta = delta + usual
+            shapes |= dict(zip(names, forms))
+        # Народы: голова своя, скелет по обмерам. Европейская голова остаётся как была, под неё подгоняем ширину и длину
+        # черепа двух других, а основа это среднее всех трёх.
+        own = {kind: skeleton.head_only(mh.BASE + full[sex, age], shapes[f"{kind}-{sex}-{age}"]) * (1 - body_only) for kind in TYPES[:2]}
+        european = mh.BASE + delta - sum(own.values())
+        own = {kind: move + skeleton.skull(mh.BASE + delta + move, here, sex, kind, european) for kind, move in own.items()}
+        middle = (sum(own.values()) + european - mh.BASE - delta) / 3
+        for kind, move in own.items():
+            shapes[f"{kind}-{sex}-{age}"] = move - middle + skeleton.people(mh.BASE + delta, here, sex, kind)
+        delta = delta + middle
         shapes[f"base-{sex}-{age}"] = delta + sockets(mh.BASE + delta) - neutral - socket
         # Жир прячет кости локтя, запястья и колена, у худых они торчат сильнее.
         shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
@@ -536,6 +576,8 @@ def build_mesh(neutral, shapes):
     # Формы, на которых упрощённая сетка обязана остаться похожей.
     bodies = [N] + [N + shapes[k] for k in ("fat-male-young", "base-male-old", "base-female-child", "base-female-young", "fat-female-young")]
     bodies += [N + 0.9 * shapes["fat-male-old"], pot_belly(N)]
+    own = N + shapes["base-male-young"]
+    bodies += [own + 0.72 * shapes["thin-male-young"], own + shapes["muscle-male-young"]]
 
     # Голова целиком. Изнанку век берём только у самого края, рот полностью: он тёмный внутри,
     # иначе между губами виден фон.
@@ -575,16 +617,20 @@ def build_mesh(neutral, shapes):
     pair = np.where(middle, np.arange(size, grid.shape[0]), grid.shape[0] + np.arange(len(middle)))
     flip, grid = np.concatenate([flip, pair]), sparse.vstack([grid, twin]).tocsr()
     grown = [grid @ b for b in bodies]
-    # На руках и ногах оставляем кольца MakeHuman целиком: по ним они гнутся ровно, и в них вылеплены локоть и колено.
-    # Упрощение рвало их на длинные клинья. Квадрат режем по той диагонали, на которой он глаже.
+    # На руках, ногах и туловище оставляем исходные квадраты целиком: по их кольцам суставы гнутся ровно, и в них
+    # вылеплены локоть, колено, грудь, лопатки и ключицы. Упрощение рвало их на длинные клинья. Квадрат режем по той
+    # диагонали, на которой он глаже. Квадраты живота, уже поделённые на ряды, остаются как поделены.
     ringed = np.zeros(grid.shape[0], bool)
     ringed[:size] = rings_kept()
-    held = needed(grown[0]) | ringed
+    # Частые мелкие кольца на груди не нужны, их упрощаем.
+    chest = (grown[0][:, 1] > -0.3) & (np.linalg.norm(np.abs(grown[0]) - [1.02, 3.88, 1.42], axis=1) > 0.17)
+    held = needed(grown[0]) | ringed | chest
     for name, ratio, extra in (("body", 0.30, 1100), ("hand.L", 0.34, 0), ("foot.L", 0.13, 0)):
         faces = body[(kind == name) & left]
         tris, whole = triangles(faces), np.zeros(len(faces), bool)
         if name == "body":
-            whole = ringed[faces].all(1)
+            uncut = {tuple(sorted(t)) for t in trunk}
+            whole = ringed[faces].all(1) | (chest[faces].all(1) & [tuple(sorted(f[:3])) in uncut and tuple(sorted(f[[0, 2, 3]])) in uncut for f in faces])
             ours = {tuple(sorted(np.delete(f, k))) for f in faces[whole] for k in range(4)}
             tris = np.array([t for t in trunk if tuple(sorted(t)) not in ours])
         half = reduce(tris, grown, 2 * (~whole).sum() * ratio + extra, held)
@@ -1054,6 +1100,43 @@ def fat_places(points):
     return out / out.sum(1, keepdims=True)
 
 
+def muscle_places(points, arms):
+    """Сколько каждой точке принадлежит каждому месту, где растут мышцы. Порядок как в core/src/training.rs: шея с
+    трапецией, плечи, грудные, спина, руки, пресс и бока, ягодицы, ноги. arms: вес костей руки в точке."""
+    x, y, z = np.abs(points[:, 0]), points[:, 1], points[:, 2]
+    joint, elbow = np.array([1.93, 5.05, 0.20]), np.array([3.45, 2.95, 0.20])
+    along = (np.stack([x, y, z], 1) - joint) @ (elbow - joint) / ((elbow - joint) @ (elbow - joint))
+    arm = ramp(0.15, 0.70, arms)
+    cap = np.exp(-(np.linalg.norm((np.stack([x, y, z], 1) - joint) / [0.62, 0.75, 0.80], axis=1)) ** 4)   # дельта заходит и на туловище
+    shoulder = np.maximum(arm * (1 - ramp(0.24, 0.55, along)), 0.85 * cap)
+    arm = arm * (1 - np.minimum(shoulder, 1))
+    rest = np.clip(1 - arm - shoulder, 0, 1)
+    ahead = ramp(0.10, 0.60, z)
+    neck = ramp(5.05, 5.60, y) * np.maximum(ramp(5.55, 5.95, y), np.maximum(1 - ahead, 0.4))
+    legs = ramp(0.50, -0.70, y)
+    seat = (1 - ahead) * ramp(1.55, 0.80, y) * ramp(-1.35, -0.55, y)
+    legs = legs * (1 - seat)
+    chest = ahead * ramp(3.35, 3.85, y) * (1 - neck)
+    back = (1 - ahead) * ramp(1.55, 2.30, y) * (1 - neck)
+    core = np.clip(1 - neck - legs - seat - chest - back, 0, 1)
+    trunk_ = np.stack([neck, chest, back, core, seat, legs], 1)
+    trunk_ = trunk_ / np.maximum(trunk_.sum(1, keepdims=True), 1e-6) * rest[:, None]
+    out = np.stack([trunk_[:, 0], shoulder, trunk_[:, 1], trunk_[:, 2], arm, trunk_[:, 3], trunk_[:, 4], trunk_[:, 5]], 1)
+    return out / out.sum(1, keepdims=True)
+
+
+def muscle_volumes(neutral, shapes, arms):
+    """Доля мышц в каждом месте у обычных сильных мужчин и женщин."""
+    tris, places = triangles(mh.quads("body")), muscle_places(neutral, arms)
+    normal = np.cross(neutral[tris[:, 1]] - neutral[tris[:, 0]], neutral[tris[:, 2]] - neutral[tris[:, 0]]) / 2
+    out = {}
+    for sex in SEXES:
+        grown = (shapes[f"muscle-{sex}-young"][tris].mean(1) * normal).sum(1)
+        share = (places[tris].mean(1) * grown[:, None]).sum(0)
+        out[sex] = [round(float(v), 3) for v in share / share.sum()]
+    return out
+
+
 def fat_volumes(neutral, shapes):
     """Доля жира в каждом месте у обычных полных мужчин и женщин."""
     tris = triangles(mh.quads("body"))
@@ -1068,7 +1151,7 @@ def fat_volumes(neutral, shapes):
 
 
 def cached(name, sources, make):
-    """Волосы лепятся дольше всего. Если голова и причёски не менялись, берём готовое из .cache."""
+    """Волосы, морщины и руки считаются дольше всего. Если их исходники не менялись, берём готовое из .cache."""
     key = hashlib.sha256(b"".join(hashlib.sha256(s).digest() for s in sources)).hexdigest()[:16]
     path = Path(__file__).parent / ".cache" / f"{name}-{key}.pickle"
     if not path.exists():
@@ -1104,8 +1187,8 @@ def hairstyles(mesh, neutral, rest, bones):
         heads[covered].used, heads[covered].near = used, cKDTree(rest[used])
     roots = np.vstack([rest[np.unique(skin)], rest[skin].mean(1)])
     root_normals = np.vstack([normals[np.unique(skin)], hair.unit(normals[skin].sum(1))])
-    # Корни только на голове и шее: иначе от каждой правки сетки тела бороды ложились бы заново.
-    near = (roots[:, 1] > 5.2) & (np.abs(roots[:, 0]) < 1.4)
+    # Корни только на голове: ниже сетку тела мы меняем, и от каждой её правки бороды ложились бы заново.
+    near = (roots[:, 1] > 5.9) & (np.abs(roots[:, 0]) < 1.4)
     roots, root_normals = roots[near], root_normals[near]
     if "HAIR_BASE" in os.environ:                       # голова для быстрых проб причёсок без всей модели
         Path(os.environ["HAIR_BASE"]).write_bytes(pickle.dumps((heads, roots, root_normals)))
@@ -1210,8 +1293,7 @@ def main():
     order, places, y = [b[0] for b in bones], fat_places(rest), rest[:, 1]
     ahead = np.clip((np.degrees(np.arctan2(np.abs(rest[:, 0]), rest[:, 2] - 0.3)) - 95) / -45, 0, 1)
     held = np.interp(y, [BELT - 0.15, 2.4, 4.2], [0, 0.85, 0]) * ahead * (1 - places[:, 4])
-    trunk = 1 - places[:, 4]
-    hoop = np.interp(y, [0.7, BELT_EDGES[0] - 0.05, BELT_EDGES[1] + 0.05, 2.8], [0, 1, 1, 0]) * trunk
+    hoop = np.interp(y, [0.7, BELT_EDGES[0] - 0.05, BELT_EDGES[1] + 0.05, 2.8], [0, 1, 1, 0]) * (1 - places[:, 4])
     for name, to, share in [(n, "spine_01", held) for n in ("spine_02", "spine_03")] \
             + [(n, "pelvis", hoop) for n in ("spine_01", "spine_02", "spine_03", "thigh_l", "thigh_r")]:
         moved = skin[:, order.index(name)] * share
@@ -1260,6 +1342,8 @@ def main():
     blink = sum(mh.target(f"expression/units/{kind}/eye-{side}-closure") for kind in TYPES for side in ("left", "right")) / 3
     out.head["fat"] = fat_volumes(neutral, shapes)
     out.array("fat_places", np.rint(fat_places(rest) * 255), "|u1")
+    out.head["muscle"] = muscle_volumes(neutral, shapes, trunk._arms)
+    out.array("muscle_places", np.rint(muscle_places(rest, moves @ trunk._arms) * 255), "|u1")
     out.head["seams"], points = seams(neutral, mesh.skin_place, blink)
     out.array("seam_points", points, "<u2")
     out.head["lips"] = lip_columns(neutral, mesh.skin_place)
@@ -1285,11 +1369,20 @@ def main():
     out.head["hair"], columns, out.head["hair_bones"] = hairstyles(mesh, neutral, rest, bones)
     for name, scale, dtype in HAIR_ARRAYS + LASH_ARRAYS:
         out.array(name, rounded(name, columns[name], scale), dtype)
-    out.array("wrinkles", wrinkles.layers().transpose(2, 0, 1), "|u1")
+    out.array("wrinkles", cached("wrinkles", [Path(wrinkles.__file__).read_bytes()], wrinkles.layers).transpose(2, 0, 1), "|u1")
     out.head["wrinkle_map"] = [wrinkles.SPAN, wrinkles.LOW, wrinkles.HIGH]
+    # Рельеф под кожей туловища и толщина жира над ним у обычных мужчины и женщины. Доля туловища ноль, где рельефа нет.
+    out.array("anatomy", anatomy.Anatomy(neutral[trunk.BODY]).map(), "|u1")
+    out.head["anatomy_map"] = [anatomy.ROUND, anatomy.LOW, anatomy.HIGH]
+    turn, y = trunk.chart(rest)
+    under = [50 * anatomy.thickness(anatomy.FAT, sex, turn, y) for sex in ("male", "female")]
+    share = np.maximum(1 - ramp(0.02, 0.50, moves @ trunk._arms), ramp(4.75, 5.05, y) * (1 - ramp(1.75, 2.0, np.abs(rest[:, 0])))) * (y > anatomy.LOW) * (y < anatomy.HIGH)
+    share[np.setdiff1d(np.arange(len(rest)), np.vstack(parts["skin"]))] = 0
+    out.array("under", np.stack([*under, 255 * share], 1).clip(0, 255), "|u1")
     raw, packed = out.save(OUT)
     print("точек", mesh.count, "| треугольников", start // 3, "|", {n: c // 3 for n, _, c in out.head["parts"]})
     print("жир по местам:", out.head["fat"])
+    print("мышцы по местам:", out.head["muscle"])
     print("прядей:", ", ".join(f"{k} {n}" for _, k, _, n, *_ in out.head["hair"]))
     print(f"форм {len(names)}, ползунков {len(SLIDERS)}, файл {packed / 1e6:.2f} МБ (без сжатия {raw / 1e6:.1f} МБ)")
 

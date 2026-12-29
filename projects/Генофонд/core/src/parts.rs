@@ -39,6 +39,8 @@ pub enum Part {
     Metabolism,
     /// Склонность к ожирению как к болезни.
     Obesity,
+    /// Какие мышцы качал: это жизнь, а не гены.
+    Training,
     /// Асимметрия, места родинок и пятен случайны при рождении и детям не передаются.
     Asymmetry,
 }
@@ -79,6 +81,7 @@ impl Part {
             Part::Breast => "Грудь",
             Part::Metabolism => "Обмен веществ",
             Part::Obesity => "Склонность к ожирению",
+            Part::Training => "Нагрузка",
             Part::Asymmetry => "Асимметрия",
         }
     }
@@ -113,6 +116,7 @@ impl Part {
                 Group::Ears => Part::Ears,
                 Group::Body => Part::Body,
                 Group::Fat => Part::FatPlace,
+                Group::Muscles => Part::Training,
                 Group::Asymmetry | Group::Skin | Group::Hair => Part::Asymmetry,
             },
         }
@@ -131,8 +135,14 @@ impl Part {
             Part::SkinTone | Part::Marks | Part::Vitiligo | Part::Aging => Group::Skin,
             Part::HairColor | Part::HairKind | Part::Beard | Part::Graying | Part::Balding | Part::BodyHair => Group::Hair,
             Part::FatPlace | Part::Breast | Part::Metabolism | Part::Obesity => Group::Fat,
+            Part::Training => Group::Muscles,
             Part::Asymmetry => Group::Asymmetry,
         }
+    }
+
+    /// Части, у которых в редакторе есть готовые наборы: всё, что наследуется, и нагрузка.
+    pub fn shown(group: Group) -> impl Iterator<Item = Part> {
+        Part::ALL.into_iter().chain([Part::Training]).filter(move |p| p.group() == group)
     }
 
     pub fn has_base(self) -> bool {

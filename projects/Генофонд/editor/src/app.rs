@@ -11,6 +11,7 @@ use genofond_core::random::Random;
 use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, balding, genes, growth, lashes, marks, metabolism, pelt, place, units};
 use genofond_engine::{Activity, Framing, LONGEST_BELT, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// С такой ширины окна панель стоит справа, у́же она снизу.
 pub const WIDE: f32 = 760.0;
@@ -95,6 +96,8 @@ pub struct App {
     placing: bool,
     search: String,
     pub typing: Typing,
+    /// Какой готовый набор взяли последним в каждой части: свой можно тут же подправить.
+    pub worn: BTreeMap<Part, String>,
     toast: Option<(String, f64)>,
     random: Random,
 }
@@ -112,7 +115,7 @@ impl App {
             history: begun(&saved),
             no_warnings: false, any_hair: false,
             saved, view, tab: Tab::Basics, sheet: None, files: Files::default(), compare: None, placing: false,
-            search: String::new(), typing: None, toast: None, random: Random::new(1),
+            search: String::new(), worn: BTreeMap::new(), typing: None, toast: None, random: Random::new(1),
         }
     }
 
@@ -287,7 +290,7 @@ impl App {
             self.tab = tab;
             self.placing = false;
             self.view.look_at(match tab {
-                Tab::Trait(Group::Body | Group::Fat) => Framing::Body,
+                Tab::Trait(Group::Body | Group::Fat | Group::Muscles) => Framing::Body,
                 Tab::Trait(Group::Hair) => Framing::Bust,
                 Tab::Basics => Framing::Bust,
                 _ => Framing::Face,
@@ -467,7 +470,7 @@ impl App {
 
     /// Вес и мускулы: они нужны и в «Основе», и рядом с тем, куда уходит жир.
     fn figure(&mut self, ui: &mut Ui) {
-        let (weight, muscle, kg) = (self.saved.person.weight, self.saved.person.muscle, self.view.weight_kg());
+        let (weight, kg) = (self.saved.person.weight, self.view.weight_kg());
         match widgets::row(ui, Id::unique("weight"), weight, Row { shown: Some(kg), ..plain_row("Вес", ("худой", "полный"), " кг") }, &mut self.typing) {
             Some(Change::Slide(v)) => {
                 self.saved.person.weight = v;
@@ -482,6 +485,11 @@ impl App {
             }
             None => {}
         }
+        self.muscle(ui);
+    }
+
+    fn muscle(&mut self, ui: &mut Ui) {
+        let muscle = self.saved.person.muscle;
         if let Some(Change::Slide(v) | Change::Typed(v)) = widgets::row(ui, Id::unique("muscle"), muscle, plain_row("Мускулы", ("слабые", "сильные"), ""), &mut self.typing) {
             self.saved.person.muscle = v.clamp(0.0, 100.0);
             self.tuned("muscle", "Мускулы");
@@ -500,7 +508,7 @@ impl App {
         } else {
             format!("Обхват пояса {waist:.0} см.")
         });
-        for part in Part::ALL.into_iter().filter(|p| p.group() == Group::Fat) {
+        for part in Part::shown(Group::Fat) {
             heading(ui, part.name());
             let person = &self.saved.person;
             match part {
@@ -519,15 +527,30 @@ impl App {
         self.reset_button(ui, Group::Fat);
     }
 
+    /// Мышцы: общая сила и где её больше. Типы нагрузки устроены как гены, только детям не передаются.
+    fn muscle_page(&mut self, ui: &mut Ui) {
+        self.muscle(ui);
+        note(ui, if self.saved.person.age < 15.0 {
+            "Мышцы по местам видны с юности."
+        } else {
+            "Общий ползунок: насколько человек силён. Ползунки ниже: какие мышцы он качал. Детям это не передаётся."
+        });
+        self.genes(ui, &[Part::Training]);
+        Part::Training.sliders().for_each(|s| self.slider(ui, s, false));
+        self.reset_button(ui, Group::Muscles);
+    }
+
     fn trait_page(&mut self, ui: &mut Ui, group: Group) {
-        if group == Group::Fat {
-            return self.fat_page(ui);
+        match group {
+            Group::Fat => return self.fat_page(ui),
+            Group::Muscles => return self.muscle_page(ui),
+            _ => {}
         }
         if group == Group::Hair {
             self.hair(ui);
         }
         self.palettes(ui, group);
-        let parts: Vec<Part> = Part::ALL.into_iter().filter(|p| p.group() == group).collect();
+        let parts: Vec<Part> = Part::shown(group).collect();
         if !parts.is_empty() {
             self.genes(ui, &parts);
         }
@@ -653,10 +676,12 @@ impl App {
     /// Готовые гены раздела и кнопка, которая сохраняет новый. Если в разделе несколько частей,
     /// у каждой свой ряд: детям они передаются отдельно.
     fn genes(&mut self, ui: &mut Ui, parts: &[Part]) {
+        // Нагрузка это жизнь, а не ген, но готовые наборы и свои сохраняются так же.
+        let load = parts == [Part::Training];
         ui.horizontal(|ui| {
-            note(ui, if parts.len() > 1 { "Гены" } else { "Гены этой черты" });
+            note(ui, if load { "Типы нагрузки" } else if parts.len() > 1 { "Гены" } else { "Гены этой черты" });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::link(ui, "Сохранить как ген").clicked() {
+                if widgets::link(ui, if load { "Сохранить свой тип" } else { "Сохранить как ген" }).clicked() {
                     self.sheet = Some(Sheet::NewGene(parts[0], String::new()));
                 }
             });
@@ -672,7 +697,23 @@ impl App {
             let names: Vec<(usize, &str)> = all.iter().enumerate().map(|(i, g)| (i, g.name.as_str())).collect();
             let current = all.iter().position(|g| g.matches(&self.saved.person));
             if let Some(i) = widgets::chips(ui, ("genes", part), &names, current) {
+                self.worn.insert(*part, all[i].name.clone());
                 self.sweep(Sweep::Gene(all[i].clone()));
+            }
+            // Свой набор можно подправить: выбрал его, подвигал ползунки и записал под тем же именем.
+            let own = self.worn.get(part).filter(|name| self.saved.library.of(*part).any(|g| g.name == **name)).cloned();
+            if let Some(name) = own {
+                ui.horizontal(|ui| {
+                    if current.is_none_or(|i| all[i].name != name) && widgets::link(ui, &format!("Записать правки в «{name}»")).clicked() {
+                        self.saved.library.add(Gene::capture(&self.saved.person, *part, &name));
+                        self.say(ui.ctx(), format!("«{name}» изменён"));
+                    }
+                    if widgets::link(ui, &format!("Удалить «{name}»")).clicked() {
+                        self.saved.library.remove(*part, &name);
+                        self.worn.remove(part);
+                        self.say(ui.ctx(), format!("«{name}» удалён"));
+                    }
+                });
             }
         }
     }

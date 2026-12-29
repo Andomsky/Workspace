@@ -17,13 +17,14 @@ pub enum Group {
     Hair,
     Body,
     Fat,
+    Muscles,
     Asymmetry,
 }
 
 impl Group {
-    pub const ALL: [Group; 11] = [
+    pub const ALL: [Group; 12] = [
         Group::Face, Group::Eyes, Group::Brows, Group::Nose, Group::Mouth,
-        Group::Ears, Group::Skin, Group::Hair, Group::Body, Group::Fat, Group::Asymmetry,
+        Group::Ears, Group::Skin, Group::Hair, Group::Body, Group::Fat, Group::Muscles, Group::Asymmetry,
     ];
 
     pub fn name(self) -> &'static str {
@@ -38,6 +39,7 @@ impl Group {
             Group::Hair => "Волосы",
             Group::Body => "Тело",
             Group::Fat => "Полнота",
+            Group::Muscles => "Мышцы",
             Group::Asymmetry => "Асимметрия",
         }
     }
@@ -248,15 +250,22 @@ sliders! {
     HeadForward "head_forward" Body Detail false 50 "Посадка головы" "назад" "вперёд";
     Nape "nape" Body Detail false 50 "Загривок" "плоский" "выпирает";
     Stoop "stoop" Body Detail false 50 "Сутулость в старости" "прямая спина" "горб";
-    TorsoLength "torso_length" Body Detail false 50 "Длина туловища" "короткое" "длинное";
-    ChestDepth "chest_depth" Body Detail false 50 "Глубина груди" "плоская" "бочкой";
-    TorsoVshape "torso_vshape" Body Detail false 50 "Форма туловища" "прямая" "клином";
+    BoneThick "bone_thick" Body Detail true 50 "Толщина костей" "тонкие" "толстые";
+    ShoulderSlope "shoulder_slope" Body Detail false 50 "Скат плеч" "прямые" "покатые";
+    ChestWidth "chest_width" Body Detail false 50 "Ширина рёбер" "узкие" "широкие";
+    ChestDepth "chest_depth" Body Detail false 50 "Глубина рёбер" "плоские" "бочкой";
+    TorsoVshape "torso_vshape" Body Detail false 50 "Низ рёбер" "широкий" "клином";
+    Sternum "sternum" Body Detail false 50 "Грудина" "воронкой" "килем";
+    BackCurve "back_curve" Body Detail false 50 "Изгиб спины" "плоская" "прогиб";
+    TorsoLength "torso_length" Body Detail false 50 "Поясница" "короткая" "длинная";
     Waist "waist" Body Detail false 50 "Талия" "узкая" "широкая";
     WaistHeight "waist_height" Body Detail false 50 "Посадка талии" "ниже" "выше";
     ArmLength "arm_length" Body Detail false 50 "Длина рук" "короткие" "длинные";
+    Forearm "forearm" Body Detail false 50 "Предплечья" "короткие" "длинные";
     HandSize "hand_size" Body Detail false 50 "Кисти" "маленькие" "большие";
     FingerLength "finger_length" Body Detail false 50 "Длина пальцев" "короткие" "длинные";
     FingerWidth "finger_width" Body Detail false 50 "Толщина пальцев" "тонкие" "толстые";
+    FootSize "foot_size" Body Detail false 50 "Стопы" "маленькие" "большие";
     LegStance "leg_stance" Body Detail false 50 "Постановка ног" "дугой" "коленями внутрь";
 
     // Полнота: куда уходит жир и как легко он набирается.
@@ -270,6 +279,16 @@ sliders! {
     FatGain "fat_gain" Fat Detail true 50 "Набор жира" "трудно" "легко";
     MuscleGain "muscle_gain" Fat Detail true 50 "Набор мышц" "трудно" "легко";
     ObesityRisk "obesity_risk" Fat Detail true 0 "Склонность к ожирению" "нет" "сильная";
+
+    // Мышцы: какие качались. 50 как общий ползунок мускулов. Детям не передаются.
+    TrainNeck "train_neck" Muscles Detail true 50 "Шея и трапеция" "слабые" "сильные";
+    TrainShoulders "train_shoulders" Muscles Detail true 50 "Плечи" "слабые" "сильные";
+    TrainChest "train_chest" Muscles Detail true 50 "Грудные" "слабые" "сильные";
+    TrainBack "train_back" Muscles Detail true 50 "Спина" "слабая" "сильная";
+    TrainArms "train_arms" Muscles Detail true 50 "Руки" "слабые" "сильные";
+    TrainCore "train_core" Muscles Detail true 50 "Пресс и бока" "слабые" "сильные";
+    TrainSeat "train_seat" Muscles Detail true 50 "Ягодицы" "слабые" "сильные";
+    TrainLegs "train_legs" Muscles Detail true 50 "Ноги" "слабые" "сильные";
 
     // Асимметрия: 50 = лицо ровное
     AsymBrows "asym_brows" Asymmetry Detail false 50 "Брови" "выше справа" "выше слева";

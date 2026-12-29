@@ -3,6 +3,7 @@
 use crate::parts::Part;
 use crate::person::Person;
 use crate::sliders::Slider;
+use crate::training;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -141,7 +142,9 @@ pub fn builtin() -> Vec<Gene> {
     };
     use Part::*;
     use Slider::*;
-    vec![
+    let loads = training::KINDS.iter().map(|k| gene(Training, k.name, None, &training::PLACES.into_iter().zip(k.places).filter(|(_, v)| *v != 50.0).collect::<Vec<_>>()));
+    let mut all: Vec<Gene> = loads.collect();
+    all.extend([
         gene(Face, "Овальное", None, &[(FaceOval, 66.0), (ChinShape, 45.0), (FaceTriangle, 54.0)]),
         gene(Face, "Мягкое", None, &[(CheekVolume, 60.0), (FaceOval, 63.0), (JawWidth, 41.0), (ChinForward, 47.0)]),
         gene(Face, "Круглое", None, &[(FaceLength, 36.0), (CheekVolume, 64.0), (ChinShape, 50.0), (FaceOval, 62.0)]),
@@ -202,14 +205,19 @@ pub fn builtin() -> Vec<Gene> {
         gene(Ears, "Прижатые", None, &[(EarOut, 24.0), (EarSize, 46.0)]),
         gene(Ears, "Торчком", None, &[(EarOut, 73.0), (EarSize, 56.0)]),
         gene(Ears, "С крупной мочкой", None, &[(EarLobe, 70.0), (EarSize, 56.0)]),
+        // Телосложение по костям: какие оси различий бывают на самом деле, см. KNOWLEDGE.md, «Скелет».
         gene(Body, "Обычное", None, &[]),
-        gene(Body, "Широкоплечее", None, &[(Shoulders, 76.0), (Hips, 40.0), (LegLength, 54.0)]),
-        gene(Body, "Широкобёдрое", None, &[(Hips, 77.0), (Shoulders, 40.0), (LegLength, 44.0)]),
-        gene(Body, "Длинноногое", None, &[(LegLength, 77.0), (NeckLength, 62.0), (Hips, 44.0)]),
-        gene(Body, "Коротконогое", None, &[(LegLength, 25.0), (NeckLength, 40.0), (Shoulders, 54.0)]),
-        gene(Body, "Коренастое", None, &[(Shoulders, 66.0), (NeckLength, 37.0), (NeckWidth, 62.0), (LegLength, 41.0)]),
-        gene(Body, "Статное", None, &[(LegLength, 64.0), (NeckLength, 59.0), (Shoulders, 57.0)]),
-        gene(Body, "Хрупкое", None, &[(Shoulders, 35.0), (Hips, 43.0), (NeckWidth, 37.0), (HandSize, 40.0)]),
+        gene(Body, "Узкогрудое", None, &[(ChestWidth, 16.0), (ChestDepth, 32.0), (TorsoVshape, 74.0), (ShoulderSlope, 72.0), (NeckLength, 66.0), (BoneThick, 34.0), (Shoulders, 38.0), (LegLength, 60.0)]),
+        gene(Body, "Широкогрудое", None, &[(ChestWidth, 86.0), (ChestDepth, 74.0), (TorsoVshape, 28.0), (NeckLength, 34.0), (NeckWidth, 64.0), (Shoulders, 60.0), (LegLength, 40.0), (TorsoLength, 38.0)]),
+        gene(Body, "Широкоплечее", None, &[(Shoulders, 86.0), (ChestWidth, 64.0), (TorsoVshape, 76.0), (Hips, 38.0), (ShoulderSlope, 36.0)]),
+        gene(Body, "Широкобёдрое", None, &[(Hips, 86.0), (Shoulders, 38.0), (LegLength, 44.0), (TorsoVshape, 60.0), (Waist, 42.0)]),
+        gene(Body, "Длинноногое", None, &[(LegLength, 86.0), (Forearm, 70.0), (ArmLength, 62.0), (HandSize, 60.0), (FootSize, 60.0), (NeckLength, 60.0)]),
+        gene(Body, "Коротконогое", None, &[(LegLength, 15.0), (Forearm, 32.0), (ArmLength, 40.0), (HandSize, 42.0), (NeckLength, 42.0), (ChestDepth, 58.0)]),
+        gene(Body, "Коренастое", None, &[(Shoulders, 66.0), (ChestWidth, 72.0), (Hips, 62.0), (NeckLength, 28.0), (NeckWidth, 66.0), (LegLength, 32.0), (BoneThick, 76.0)]),
+        gene(Body, "Статное", None, &[(LegLength, 68.0), (NeckLength, 64.0), (Shoulders, 64.0), (ShoulderSlope, 30.0), (ChestDepth, 60.0), (Waist, 40.0), (BackCurve, 58.0)]),
+        gene(Body, "Тонкокостное", None, &[(BoneThick, 12.0), (HandSize, 38.0), (FootSize, 40.0), (NeckWidth, 32.0), (Shoulders, 42.0), (ChestWidth, 42.0)]),
+        gene(Body, "Ширококостное", None, &[(BoneThick, 90.0), (HandSize, 66.0), (FootSize, 64.0), (NeckWidth, 64.0), (Shoulders, 60.0), (Hips, 56.0)]),
+        gene(Body, "Хрупкое", None, &[(BoneThick, 20.0), (Shoulders, 22.0), (ChestWidth, 26.0), (Hips, 40.0), (NeckWidth, 32.0), (HandSize, 34.0), (ShoulderSlope, 62.0)]),
         gene(Part::Height, "Низкий", None, &[(Slider::Height, 27.0)]),
         gene(Part::Height, "Средний", None, &[]),
         gene(Part::Height, "Высокий", None, &[(Slider::Height, 75.0)]),
@@ -266,7 +274,8 @@ pub fn builtin() -> Vec<Gene> {
         gene(Aging, "Стареет поздно", None, &[(SkinAging, 10.0), (AgeSag, 30.0), (AgeWrinkle, 30.0)]),
         gene(Aging, "Обвисает", None, &[(AgeSag, 90.0), (AgeDroop, 74.0)]),
         gene(Aging, "Сморщивается", None, &[(AgeWrinkle, 94.0), (AgeSag, 26.0)]),
-    ]
+    ]);
+    all
 }
 
 #[cfg(test)]
