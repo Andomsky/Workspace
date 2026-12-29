@@ -60,6 +60,13 @@ HEADS = {
     ("male", "african"): (201.1, 154.6, 129.9, 59.5, 106.0), ("female", "african"): (193.2, 148.0, 126.5, 56.8, 99.0),
 }
 TRAGUS = {"male": 20.5, "female": 19.5}                  # козелок ниже переносицы
+# Красивое лицо это среднее, чуть сдвинутое к своему полу и к молодости: так лепят и лица CK3. У женщин меньше подбородок и нос,
+# уже контур книзу, выше скулы, у мужчин крепче челюсть. Сдвиги в миллиметрах, каждый не больше 0,7 стандартного отклонения
+# по Фаркашу: лицо остаётся живым.
+FAIR = {"male": dict(chin=0.8, lip=-0.5, mouth=-2.6), "female": dict(chin=-2.3, nose=-1.0, wings=-0.6, lip=-0.8, outer=0.8, mouth=-2.4)}
+FAIR_LINE = {"male": [0, 0.006, 0.012, 0.014, 0.012, 0.010], "female": [-0.010, -0.026, -0.038, -0.040, -0.034, -0.026]}
+FAIR_PROFILE = {"male": (0.6, 0, 0, 0, 0, 0.6, 0.3), "female": (0.3, -0.7, 0.2, 0.2, 0, 0.3, 0.8)}
+FAIR_CHEEKS = {"male": (0.3, 0.6, 0.2, 0), "female": (0.6, 1.4, 0.8, 0.2)}
 EYES = -4.5                                              # уголки глаз ниже переносицы
 # Середина лица в миллиметрах назад от той же вертикали: край глазницы под зрачком, скула под наружным углом глаза, под зрачком
 # на полпути к крылу, ямка у крыла носа. У европеоидов обмеры Арнетта. Лицо монголоидов площе на 14% у скул и на 19% у глаз,
@@ -141,7 +148,7 @@ def contour(points, marks, sex, want, k, old=False):
     corner = np.exp(-((z - 0.70) / 0.30) ** 2 - ((y - 6.50) / 0.17) ** 2) * ramp(0.25, 0.45, np.abs(x))
     out[:, 1] = RISE[sex] * k * corner
     above, below = OUTLINE[sex]
-    below = np.array(below) + (np.array(JOWLS) if old else 0)
+    below = np.array(below) + np.array(JOWLS if old else FAIR_LINE[sex])
     depth = points[marks.line, 1] - points[marks.low, 1]
     heights = points[marks.line, 1] + np.r_[-np.array(BELOW[::-1]) * depth, np.array(ABOVE[1:]) * k]
     goal = np.r_[below[::-1], above[1:]] * want["cheeks"] * k / 2
@@ -182,13 +189,14 @@ def outline(points, tris, heights):
 
 # На какую долю сомкнуты веки в покое. Щель открытого глаза у живых 9–11 мм, веко прикрывает верх радужки на полтора миллиметра.
 # У мужских голов MakeHuman веки опущены, и взгляд выходил сонным, поэтому у них доля меньше нуля.
-LIDS = {("male", "european"): -0.12, ("male", "asian"): -0.05, ("male", "african"): -0.10, ("female", "european"): 0.02, ("female", "asian"): 0.0, ("female", "african"): 0.04}
+# Плюс прикрывает глаз. У спокойного человека верхнее веко лежит на радужке, белка над ней не видно; широко открытый глаз пугает.
+LIDS = {("male", "european"): 0.02, ("male", "asian"): 0.05, ("male", "african"): 0.02, ("female", "european"): 0.09, ("female", "asian"): 0.06, ("female", "african"): 0.10}
 
 
 def fit(points, marks, sex, people, blink, old=False):
     """Сдвиги всех точек головы, которые ставят это лицо на средние размеры его народа и пола."""
-    want = {name: size + (OLDER.get(name, 0) if old else 0) for name, size in FACES[sex, people].items()}
-    (glabella, tip, upper, lower, fold, chin, rise) = PROFILE[sex, people]
+    want = {name: size + (OLDER.get(name, 0) if old else FAIR[sex].get(name, 0)) for name, size in FACES[sex, people].items()}
+    (glabella, tip, upper, lower, fold, chin, rise) = np.array(PROFILE[sex, people]) + (0 if old else np.array(FAIR_PROFILE[sex]))
     long, broad, tall, ear, reach = HEADS[sex, people]
     k, origin, tragus = BIG / MM[sex], points[marks.root], points[marks.tragus].mean(0)
     own = lambda v: points[v] - origin
@@ -227,7 +235,7 @@ def fit(points, marks, sex, people, blink, old=False):
     # Бок лица: ширина от виска до челюсти меняется плавно, у подбородка она идёт за челюстью.
     y = marks.neutral[:, 1]
     cheek, jaw = marks.side[(y[marks.side] > 6.95) & (y[marks.side] < 7.35)], marks.side[(y[marks.side] > 6.42) & (y[marks.side] < 6.66)]
-    wide, narrow = want["cheeks"] * k / 2 / half(points, cheek), want["cheeks"] * OUTLINE[sex][1][2] * k / 2 / half(points, jaw)
+    wide, narrow = want["cheeks"] * k / 2 / half(points, cheek), want["cheeks"] * (OUTLINE[sex][1][2] + (0 if old else FAIR_LINE[sex][2])) * k / 2 / half(points, jaw)
     share = lambda up: np.interp(up, [6.30, 6.53, 6.85, 7.12, 7.40], [1 + 0.7 * (narrow - 1), narrow, (narrow + wide) / 2, wide, (wide + wider) / 2])
     down = lambda v: heights(own(v)[1]) - own(v)[1]
     by_ear = cKDTree(marks.neutral[marks.ear]).query(marks.neutral[marks.side])[0]
@@ -241,8 +249,9 @@ def fit(points, marks, sex, people, blink, old=False):
     # Глаз сдвигается целиком, вместе с яблоком: у него меняется только место и чуть длина щели.
     inner, outer = want["inner"] * k / 2, want["outer"] * k / 2
     # Середина лица: глубина от основания носа. Глаз сидит в глазнице и двигается вместе с её краем.
-    deeper = [base[2] + d * k - np.mean([own(v)[2] for v in ids]) for d, ids in zip(MIDFACE[sex, people], marks.hollows)]
-    globe = base[2] + (MIDFACE[sex, people][0] + GLOBE[sex]) * k - (points[marks.eyes, 2].max() - origin[2])
+    middle = np.array(MIDFACE[sex, people]) + (0 if old else np.array(FAIR_CHEEKS[sex]))
+    deeper = [base[2] + d * k - np.mean([own(v)[2] for v in ids]) for d, ids in zip(middle, marks.hollows)]
+    globe = base[2] + (middle[0] - (0 if old else FAIR_CHEEKS[sex][0]) + GLOBE[sex]) * k - (points[marks.eyes, 2].max() - origin[2])
     eye = np.array([(inner + outer) / 2 - (points[marks.inner, 0] + points[marks.outer, 0]) / 2, EYES * k - (own(marks.inner)[1] + own(marks.outer)[1]) / 2, globe])
     for d, ids in zip(deeper, marks.hollows):
         for v in ids:
@@ -282,6 +291,10 @@ def fit(points, marks, sex, people, blink, old=False):
     for _ in range(26):
         smooth = smooth + 0.6 * marks.cheeks[:, None] * (marks.around @ smooth - smooth)
     out = smooth - points + LIDS[sex, people] * blink
+    if not old:                                          # под подбородком подтянуто: шея отделена от челюсти, а не идёт от неё прямым скатом
+        x, y, z = marks.neutral.T
+        under = np.exp(-(x / 0.40) ** 2) * ramp(5.70, 6.02, y) * (1 - ramp(6.27, 6.40, y)) * ramp(0.35, 0.60, z) * (1 - ramp(1.12, 1.28, z)) * np.isin(np.arange(len(y)), BODY)
+        out += under[:, None] * [0, 0.040, -0.034]
     # Яблоко круглое: оно только переезжает вместе с глазом.
     for name, sign in (("helper-l-eye", 1), ("helper-r-eye", -1)):
         out[np.unique(mh.quads(name))] = eye * [sign, 1, 1]

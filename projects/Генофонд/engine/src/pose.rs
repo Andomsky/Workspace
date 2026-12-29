@@ -103,7 +103,11 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     let sway_back = sway_back(shape.belly);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
     // Свой изгиб спины: плюс сильнее прогнута поясница и круглее верх, минус спина плоская.
-    let arch = shape.arch;
+    // У женщин поясница прогнута сильнее.
+    let arch = shape.arch + 0.35 * shape.womanly;
+    // Женщина стоит, перенеся вес на одну ногу: таз с той стороны выше, другая нога расслаблена и чуть согнута. Так фигура
+    // читается плавной S-линией, а не доской. В движении, у полных и у сутулых этого нет.
+    let rest = shape.womanly * (1.0 - motion.stride) * (1.0 - motion.squat / 0.2).clamp(0.0, 1.0) * (1.0 - motion.stoop).clamp(0.0, 1.0) * shape.narrow;
     // Насколько бока шире плеч: 0 у стройного, 1 у очень полного.
     let propped = {
         let shoulder = joint(model.bone_index("upperarm_l")).0;
@@ -119,7 +123,11 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     let phase = |left: f32| (motion.step + if left < 0.0 { std::f32::consts::PI } else { 0.0 }).sin();
     // Тяжёлый человек поднимает ноги ниже.
     let raise = |left: f32| motion.stride * phase(left).max(0.0).powf(1.3) * (1.0 - 0.10 * propped);
-    let (turning, squat) = (0.06 * motion.stride * phase(1.0), motion.squat);
+    // Походка разная: у женщин таз сильнее качается и поворачивается, а грудная клетка и голова держатся ровнее
+    // (Bruening и др., 2020; размах подобран на глаз). Над поднятой ногой таз опускается.
+    let more = |man: f32, woman: f32| man + (woman - man) * shape.womanly;
+    let (turning, squat) = (more(0.05, 0.085) * motion.stride * phase(1.0), motion.squat);
+    let roll = -more(0.028, 0.070) * motion.stride * phase(1.0) - 0.045 * rest;
     // Кисть висит свободно: ладонь повёрнута к бедру, тыльная сторона наружу и чуть вперёд.
     let palm = |left: f32| {
         let side = if left > 0.0 { "_l" } else { "_r" };
@@ -154,7 +162,7 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
                 }).collect();
                 let side = &name[name.len() - 2..];
                 let [elbow, wrist, tip] = ["lowerarm", "hand", "middle_03"].map(|b| joint(model.bone_index(&format!("{b}{side}"))));
-                let swing = [-0.34 * motion.stride * phase(left) - 0.45 * squat, 0.26 * motion.stoop + motion.stride * (0.16 + 0.04 * phase(left)) + 0.55 * squat];
+                let swing = [-0.34 * more(1.0, 1.2) * motion.stride * phase(left) - 0.45 * squat, 0.26 * motion.stoop + motion.stride * (0.16 + 0.04 * phase(left)) + 0.55 * squat];
                 let arm = Arm::hang(&wall, Vec3::new(shoulder.x * left, shoulder.y, shoulder.z), [elbow.0.distance(start), wrist.0.distance(elbow.0), tip.1.distance(wrist.0)],
                     shape.carry, swing, if motion.undressed { 0.12 } else { 0.135 + 0.02 * motion.stride.max(squat) });
                 arms[(left < 0.0) as usize] = arm;
@@ -192,16 +200,16 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
                     turned * Quat::from_axis_angle(back, 0.14 * left) * Quat::from_axis_angle(back.cross(direction).normalize_or(Vec3::X), 0.05)
                 }
             }
-            "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop + 0.78 * raise(left) + 0.95 * squat),
-            "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.30 * squat),
-            "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left) * Quat::from_rotation_x(0.42 * raise(left) + 0.35 * (motion.air / 1.6).min(1.0)),
+            "thigh" => toward(0.040 - CLOSER * shape.narrow + 0.02 * motion.stoop + 0.05 * sway_back + rest * if left > 0.0 { 0.030 } else { -0.014 }, -1.0, 0.16 * rest * left.max(0.0) + 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop + 0.78 * raise(left) + 0.95 * squat),
+            "calf" => toward(0.050 - 0.9 * CLOSER * shape.narrow, -1.0, -0.15 * rest * left.max(0.0) - 0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.30 * squat),
+            "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back + 0.14 * rest * left.max(0.0)) * left) * Quat::from_rotation_x(0.42 * raise(left) + 0.35 * (motion.air / 1.6).min(1.0)),
             // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают. У полного руки лежат на
             // боках, и бока держат плечи выше.
             "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.12 + 0.07 * propped) * left) * Quat::from_rotation_y(-0.03 * left),
             _ => match name {
-                "pelvis" => Quat::from_rotation_y(-turning) * Quat::from_rotation_x(pelvis_tilt(shape.belly) + 0.07 * arch + 0.30 * squat),
+                "pelvis" => Quat::from_rotation_y(-turning) * Quat::from_rotation_z(roll) * Quat::from_rotation_x(pelvis_tilt(shape.belly) + 0.07 * arch + 0.30 * squat),
                 "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back - 0.05 * arch + 0.34 * squat),
-                "spine_02" => Quat::from_rotation_y(turning) * Quat::from_rotation_x(0.34 * squat + 0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back - 0.13 * arch),
+                "spine_02" => Quat::from_rotation_y(turning) * Quat::from_rotation_z(0.020 * rest - 0.35 * (1.0 - shape.womanly) * roll) * Quat::from_rotation_x(0.34 * squat + 0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back - 0.13 * arch),
                 "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back + 0.17 * arch),
                 "neck_01" => Quat::from_rotation_x((0.32 * motion.stoop + 0.04 * motion.stoop * motion.stoop).min(1.05)) * Quat::from_rotation_y(motion.head[0] * 0.35 + sway * 0.012) * Quat::from_rotation_x(-motion.head[1] * 0.35),
                 "head" => Quat::from_rotation_y(motion.head[0] + sway * 0.02) * Quat::from_rotation_x(-motion.head[1] + breath * 0.004),
@@ -252,6 +260,21 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     let lift = ["foot_l", "foot_r"].map(|name| { let ankle = model.bone_index(name); joint(ankle).0.y - place[ankle].y }).into_iter().fold(f32::MIN, f32::max) + motion.air;
     place.iter_mut().for_each(|p| p.y += lift);
     (turn, place)
+}
+
+/// Насколько стройная женщина сводит ноги против широкой стойки, тангенс угла. То же число в `инструменты/модель/trunk.py`.
+pub const CLOSER: f32 = 0.045;
+
+/// 1 у взрослой женщины, 0 у мужчины и у ребёнка. Скелеты разные не только размерами: стоят и ходят они тоже по-разному.
+pub fn womanly(p: &genofond_core::Person) -> f32 {
+    if p.sex == genofond_core::Sex::Female { ((p.age - 13.0) / 5.0).clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// Стойка: стройные женщины ставят ноги почти вместе, бёдра у них плавно сходятся к коленям. Мужчины стоят шире, полным мешают ляжки.
+pub fn narrow(p: &genofond_core::Person) -> f32 {
+    let ramp = |a: f32, b: f32, x: f32| ((x - a) / (b - a)).clamp(0.0, 1.0);
+    let slim = 1.0 - ramp(54.0, 78.0, p.weight);
+    0.25 * slim + if p.sex == genofond_core::Sex::Female { 0.75 * slim * ramp(12.0, 18.0, p.age) } else { 0.0 }
 }
 
 /// Локоть в позе А: куда смотрит локтевая ямка, вокруг какой оси он гнётся и насколько уже согнут.

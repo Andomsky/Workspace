@@ -329,9 +329,8 @@ def bodies():
     # выпуклое место остаётся около середины плеча. Проверка: engine/src/shape.rs, тест про грудь.
     arms = sum(table[:, i] for i, name in enumerate(order) if name.split("_")[0] in ("upperarm", "lowerarm", "hand", "clavicle"))
     chest = np.exp(-((np.abs(here[:, 0]) - 0.80) / 0.95) ** 4 - ((here[:, 1] - 4.15) / 0.95) ** 4) * np.clip((here[:, 2] - 0.05) / 0.5, 0, 1) * np.clip(1 - arms, 0, 1)
-    fuller = list(trunk.breast(here))[1]
     for age in ("young", "old"):
-        shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.55 * fuller
+        shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"])
     # Длину и обхват рук нейтрального тела не трогаем: на него опираются выкройка, волосы на теле и текстуры кистей.
     socket = sockets(here)
     relief = anatomy.Anatomy(here[trunk.BODY]).heights(here)
@@ -367,9 +366,17 @@ def bodies():
         if age in ("young", "old"):
             for form in ("fat", "muscle", "thin"):
                 shapes[f"{form}-{sex}-{age}"] *= living(here, sex, form, wrists)[:, None]
-            if sex == "female":                          # тяжёлая грудь ниже: её вершина около середины плеча
-                turn, y = trunk.chart(here)
-                shapes[f"fat-{sex}-{age}"][:, 1] -= 0.24 * np.exp(-(turn / 46) ** 2 - ((y - 3.80) / 0.62) ** 2) * (1 - ramp(0.02, 0.40, trunk._arms))
+            # Грудь у полных: MakeHuman наращивает её вперёд на 3–5 см больше, чем у живых того же веса, и она торчала дальше
+            # живота. У худых жир уходит и с груди. У полных женщин она ещё и тяжелее, вершина ниже.
+            turn, y = trunk.chart(here)
+            front = np.exp(-(turn / 62) ** 4) * (1 - ramp(0.02, 0.40, trunk._arms))
+            shapes[f"fat-{sex}-{age}"][:, 2] -= (0.27 if sex == "female" else 0.15) * front * np.interp(y, [2.7, 3.4, 3.9, 4.5, 5.0, 5.4], [0, 0.85, 1, 0.80, 0.35, 0])
+            if sex == "female":
+                shapes[f"fat-{sex}-{age}"][:, 1] -= 0.36 * np.exp(-(turn / 46) ** 2 - ((y - 3.80) / 0.62) ** 2) * (1 - ramp(0.02, 0.40, trunk._arms))
+                shapes[f"thin-{sex}-{age}"] += 1.1 * list(trunk.breast(here))[0]
+                # У полных женщин грудь шире, а не только дальше: иначе обхват меньше живого на 5–7 см.
+                aside = np.exp(-((turn - 62) / 24) ** 2 - ((y - 3.70) / 0.55) ** 2) * (1 - ramp(0.02, 0.30, trunk._arms))
+                shapes[f"fat-{sex}-{age}"][:, 0] += 0.17 * np.sign(here[:, 0]) * aside
             # Последним выравниваем силуэт бёдер: у обычного человека и у каждой формы, значит, и у всех между ними.
             usual = hips_even(mh.BASE + delta, here, sex)
             shapes[f"base-{sex}-{age}"] += usual
@@ -895,7 +902,7 @@ def clothes(mesh, N, bodies, figure):
     whole = sparse.identity(size, format="csr")
     # Туловище туники делим и поперёк: из длинных узких полосок ткань у ремня рвалась бы. Ряды чаще, чем через 2 см,
     # тоже нельзя: когда поясница гнётся, соседние меняются местами, и там появляются щёлочки.
-    grid, tris = belly_rows(N, whole, suit[shirt], [(1.2, 3.75)], columns=(1.2, 4.6))
+    grid, tris = belly_rows(N, whole, suit[shirt], [(1.2, 4.35)], columns=(1.2, 4.6))
     # Под ремнём верх туники кончается, дальше идёт подол: иначе в шаге его клочки торчали бы из-под подола.
     low = grid @ N
     grid, tris, _ = cut(grid, tris, np.maximum(low[:, 1] - 1.42, np.abs(low[:, 0]) - 2.2))
@@ -959,7 +966,7 @@ def underwear(mesh, N, bodies, figure):
     snug = drape(suit, skin, np.full(len(N), 0.5), 4, bodies)
     loose = drape(suit, skin, np.full(len(N), 0.85), 16, bodies)       # свободная ткань тело не обрисовывает
     # Бретели узкие: без лишних точек они выходили рваной лентой.
-    grid, tris = belly_rows(N, sparse.identity(len(N), format="csr"), suit, [(-0.1, 3.75), (4.1, 5.9, 9)], columns=(4.1, 5.9))
+    grid, tris = belly_rows(N, sparse.identity(len(N), format="csr"), suit, [(-0.1, 4.2), (4.2, 5.9, 9)], columns=(4.1, 5.9))
     for name, inside in linen.items():
         # Бельё не упрощаем: от этого край становится рваным, а рисуют его редко.
         rows, faces, rim = cut((grid @ (loose if name == "suit" else snug)).tocsr(), tris, grid @ inside)

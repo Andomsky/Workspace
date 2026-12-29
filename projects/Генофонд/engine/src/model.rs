@@ -128,6 +128,8 @@ pub struct Model {
     pub sleeves: Vec<Vec<u16>>,
     /// Туника, бельё и детский комбинезон: ткань, которую натягиваем над складками.
     pub cloth: Vec<Taut>,
+    /// Верх туники на груди и боках: там толстая ткань лежит одной ровной формой.
+    pub bodice: Taut,
     pub lips: Lips,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
@@ -307,6 +309,12 @@ impl Model {
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
             skin: Skin::new(&rest, skin),
+            // Низ живота не трогаем: ткань поднялась бы, и под ней показалась бы кожа.
+            bodice: Taut::new(corners("shirt"), 0, 0, |i| {
+                let (p, ramp) = (rest[i], |a: f32, b: f32, x: f32| ((x - a) / (b - a)).clamp(0.0, 1.0));
+                let turn = p.x.abs().atan2(p.z - 0.30).to_degrees();
+                0.2 * ramp(2.60, 3.05, p.y) * ramp(4.85, 4.40, p.y) * ramp(135.0, 105.0, turn) * ramp(0.55, 0.15, fat_places[i][4] as f32 / 255.0)
+            }),
             cloth: [
                 Taut::new(corners("shorts"), 14, 3, |i| edge[i]),
                 Taut::new(corners("top"), 14, 3, |i| edge[i]),
@@ -315,11 +323,6 @@ impl Model {
                 Taut::new(corners("trousers"), 14, 3, |i| 0.2 * ((rest[i].y + 1.3) / 0.6).min((1.62 - rest[i].y) / 0.15).clamp(0.0, 1.0)),
                 // Тунику уже натянул `Torso::span`, здесь только разглаживаем её сетку. Поднимать впадины нельзя: над
                 // ремнём ткань раздувалась бы уступом. Рукава не трогаем.
-                // На груди толстая ткань натянута от вершины к вершине и вниз: острых кончиков и заломов сбоку под ней не видно.
-                Taut::new(corners("shirt"), 9, 4, |i| {
-                    let p = rest[i];
-                    edge[i].min(0.2 * (-((p.x.abs() - 0.78) / 0.62).powi(2) - ((p.y - 3.62) / 0.46).powi(2)).exp() * ((p.z - 0.35) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))
-                }),
                 Taut::new(corners("shirt"), 0, 10, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
             ].into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),

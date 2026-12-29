@@ -323,9 +323,10 @@ def sternum(points, neutral, shift):
 
 
 def waist(points, neutral, share):
-    """Талия шире или уже: это не кость, а мягкое между рёбрами и тазом."""
+    """Талия шире или уже: это не кость, а мягкое между рёбрами и тазом. Вместе с ней понемногу сходятся нижние рёбра и верх таза,
+    поэтому линия плавная и вверх, и вниз. Самая узкая спереди 0,65 от ширины бёдер, как на снимках владельца (29.12)."""
     y, x, z = neutral[:, 1], points[:, 0], points[:, 2]
-    near = np.exp(-((y - 2.28) / 0.55) ** 2) * (1 - arm_share(neutral)) * share
+    near = np.exp(-(np.abs(y - 2.45) / np.where(y > 2.45, 0.85, 0.72)) ** 2.2) * (1 - arm_share(neutral)) * share
     middle = trunk.AXIS
     return np.stack([x * near, np.zeros(len(points)), (z - middle) * 0.45 * near], 1)
 
@@ -347,7 +348,7 @@ SLIDERS = {
     "sternum": ([(sternum, -0.34)], [(sternum, 0.30)]), "torso_length": ([(loin, -0.55)], [(loin, 0.65)]),
     "arm_length": ([(upperarm, -0.12), (forearm, -0.10)], [(upperarm, 0.12), (forearm, 0.10)]), "forearm": ([(forearm, -0.14)], [(forearm, 0.15)]),
     "hand_size": ([(hand, -0.16)], [(hand, 0.17)]), "foot_size": ([(feet, -0.15)], [(feet, 0.16)]), "bone_thick": ([(thick, -0.115)], [(thick, 0.135)]),
-    "leg_stance": ([(knees, -0.38)], [(knees, 0.32)]), "waist": ([(waist, -0.17)], [(waist, 0.18)]), "waist_height": ([(waist_up, 0.06)], [(waist_up, -0.06)]),
+    "leg_stance": ([(knees, -0.38)], [(knees, 0.32)]), "waist": ([(waist, -0.095)], [(waist, 0.17)]), "waist_height": ([(waist_up, 0.06)], [(waist_up, -0.06)]),
 }
 
 

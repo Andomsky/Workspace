@@ -17,7 +17,9 @@ const SKIN: [f32; 3] = [0.62, 0.30, 0.10];
 
 /// Высота красной каймы посередине рта, сверху и снизу, в мм при ширине рта 48 мм: женщины, мужчины.
 /// Источники в KNOWLEDGE.md, «Губы». Порядок народов как в `Person::ancestry`.
-const RED: [[(f32, f32); 2]; 3] = [[(11.8, 12.6), (11.6, 12.8)], [(9.0, 9.8), (7.8, 9.8)], [(6.8, 11.2), (6.0, 10.9)]];
+/// Пропорции сверены со снимками CK3 (владелец, 29.12): верхняя губа 0,16–0,19 ширины рта, нижняя 0,19–0,21. Прежняя верхняя губа
+/// европеоидов в 6–7 мм выглядела ниткой над тяжёлой нижней.
+const RED: [[(f32, f32); 2]; 3] = [[(11.6, 12.0), (11.2, 12.0)], [(9.2, 9.6), (8.2, 9.2)], [(8.3, 10.0), (7.3, 9.2)]];
 /// Насколько губы выступают у каждого народа.
 const FORWARD: [f32; 3] = [1.18, 1.0, 0.94];
 
@@ -91,16 +93,16 @@ impl Form {
         let out = sum(&|k| FORWARD[k]) * (1.0 + 0.34 * v(LipsOut)) * (1.0 - 0.38 * aging.bone);
         let plump = |height: f32, usual: f32| (height / usual).powf(0.45);
         let lean = p.signed(AsymSag) * 0.5;
-        let corner = 0.05 + if v(MouthCorners) < 0.0 { 4.0 } else { 3.2 } * v(MouthCorners);
+        let corner = -0.10 + if v(MouthCorners) < 0.0 { 4.0 } else { 3.2 } * v(MouthCorners);
         let droop = 2.4 * aging.droop;
         Form {
             upper: upper * mm,
             lower: lower * mm,
             bow: bow * mm,
             bow_at: 0.24 * (1.0 + 0.55 * v(BowWidth)) * (1.0 - 0.10 * shape.max(0.0)),
-            ends: [2.1 * (0.75 * v(LipEnds) - 0.18 * shape.max(0.0)).exp(), 2.45 * (0.60 * v(LipEnds)).exp()],
-            bead: (0.55 - if v(UpperLipMiddle) < 0.0 { 1.9 } else { 1.5 } * v(UpperLipMiddle) + 0.5 * child) * mm,
-            wave: (0.35 + if v(LipLine) < 0.0 { 0.35 } else { 1.5 } * v(LipLine)) * mm,
+            ends: [1.75 * (0.75 * v(LipEnds) - 0.18 * shape.max(0.0)).exp(), 3.3 * (0.60 * v(LipEnds)).exp()],
+            bead: (0.62 - if v(UpperLipMiddle) < 0.0 { 1.9 } else { 1.5 } * v(UpperLipMiddle) + 0.5 * child) * mm,
+            wave: (0.55 + if v(LipLine) < 0.0 { 0.50 } else { 1.5 } * v(LipLine)) * mm,
             corners: [corner - droop * (1.0 + lean), corner - droop * (1.0 - lean)].map(|c| c * mm),
             out: [0.33 * out * plump(upper, 8.0), 0.275 * out * plump(lower, 11.0)],
             split: 0.25 + 1.3 * v(LipSplit),
@@ -110,12 +112,14 @@ impl Form {
     /// Насколько линия рта в этом месте выше или ниже прямой между его краями.
     fn line(&self, s: f32) -> f32 {
         let corner = self.corners[(s < 0.0) as usize];
-        -self.bead * bell(s / 0.17) + self.wave * bell((s.abs() - 0.46) / 0.24) + corner * s.abs().powi(3)
+        // Мягкая волна: под бугорком линия ниже, к краям чуть поднимается и у самого угла снова опускается в ямочку.
+        -self.bead * bell(s / 0.19) + self.wave * bell((s.abs() - 0.50) / 0.27) + corner * s.abs().powi(3)
     }
 
     /// Высота каймы: верхней (`side` 1) или нижней.
     fn height(&self, side: f32, s: f32) -> f32 {
-        let taper = |power: f32| (1.0 - s.abs().powf(power)).max(0.0);
+        // Нижняя губа кончается раньше верхней: у самых углов рта её красной каймы нет.
+        let taper = |power: f32| (1.0 - (s.abs() / if side > 0.0 { 1.0 } else { 0.92 }).powf(power)).max(0.0);
         if side > 0.0 {
             self.upper * taper(self.ends[0]) + self.bow * bell((s.abs() - self.bow_at) / (0.6 * self.bow_at)) * taper(4.0)
         } else {
@@ -125,7 +129,8 @@ impl Form {
 
     /// Выступ каймы вперёд в её самом полном месте.
     fn swell(&self, side: f32, s: f32) -> f32 {
-        let along = 0.27 + 0.73 * (1.0 - s.abs().powf(2.6)).max(0.0);
+        // К самому углу губы плоские и ложатся вровень с щекой: иначе щель между ними продолжалась бы тёмным крючком.
+        let along = (1.0 - s.abs().powf(3.2)).max(0.0) * (0.45 + 0.55 * (1.0 - s.abs().powf(2.2)).max(0.0));
         if side > 0.0 {
             self.out[0] * along
         } else {
@@ -160,20 +165,33 @@ impl Lips {
             let k = ring - LINE;
             let (tall, out) = if c.side < 0.0 { LOWER } else { UPPER };
             // Углы рта: кольца расходятся в стороны, а не вверх и вниз.
-            let aside = 0.11 * half * s.signum() * s.abs().powi(6) * k as f32 / (EDGE - LINE) as f32;
+            let aside = 0.05 * half * s.signum() * s.abs().powi(6) * k as f32 / (EDGE - LINE) as f32;
             // Желобок под носом продолжается ложбинкой на краю губы.
             let groove = if c.side > 0.0 { 0.022 * bell(s / 0.13) * out[k] } else { 0.0 };
             at + Vec3::new(aside, half * c.side * form.height(c.side, s) * tall[k], half * (form.swell(c.side, s) * out[k] - groove))
         };
-        let new: Vec<[Vec3; RINGS]> = self.columns.iter().map(|c| std::array::from_fn(|ring| {
+        let mut new: Vec<[Vec3; RINGS]> = self.columns.iter().map(|c| std::array::from_fn(|ring| {
             let own = points[c.points[ring]];
             match ring {
                 0 => own + place(c, LINE) - points[c.points[LINE]],
                 LINE..=EDGE => place(c, ring),
-                // За углом рта кожа собрана в щель: приподнимаем её, иначе рот продолжался бы тёмной чёрточкой к щеке.
-                _ => own + (place(c, EDGE) - points[c.points[EDGE]]) * SKIN[ring - EDGE - 1] + Vec3::Z * half * 0.055 * ((c.s.abs() - 0.80) / 0.20).clamp(0.0, 1.0),
+                _ => own + (place(c, EDGE) - points[c.points[EDGE]]) * SKIN[ring - EDGE - 1],
             }
         })).collect();
+        // У углов рта кожа за краем губ в сетке сложена гармошкой, и рот продолжался бы тёмным крючком. Расправляем её: от угла
+        // к щеке она идёт ровно.
+        for (c, new) in self.columns.iter().zip(&mut new) {
+            let part = ((c.s.abs() - 0.72) / 0.18).clamp(0.0, 1.0);
+            if part > 0.0 {
+                let (edge, away) = (new[EDGE], Vec3::new(c.s.signum(), 0.55 * c.side * (1.0 - c.s.abs()) / 0.28, -0.42).normalize());
+                let short = 0.20 * half - (new[RINGS - 1] - edge).dot(away);
+                let far = new[RINGS - 1] + away * short.max(0.0);
+                for ring in EDGE + 1..RINGS {
+                    let goal = edge.lerp(far, (ring - EDGE) as f32 / (RINGS - 1 - EDGE) as f32);
+                    new[ring] = new[ring].lerp(goal, part);
+                }
+            }
+        }
         for (c, new) in self.columns.iter().zip(new) {
             c.points.iter().zip(new).for_each(|(i, q)| points[*i] = q);
         }

@@ -33,6 +33,17 @@ impl Taut {
         Taut { steps, even, points: near.into_iter().map(|(p, mut n)| { n.sort(); n.dedup(); (p, (edge(p as usize) / 0.2).clamp(0.0, 1.0), n) }).filter(|p| p.1 > 0.0).collect() }
     }
 
+    /// Разглаживает ткань целиком, и внутрь тоже: толстая туника мелкого рельефа тела не повторяет. Объём остаётся прежним:
+    /// за шагом к соседям идёт чуть больший шаг обратно (Таубин).
+    pub fn soften(&self, points: &mut [Vec3], steps: usize) {
+        for step in 0..2 * steps {
+            let k = if step % 2 == 0 { 0.50 } else { -0.52 };
+            let shift: Vec<Vec3> = self.points.iter()
+                .map(|(p, free, near)| (near.iter().map(|n| points[*n as usize]).sum::<Vec3>() / near.len() as f32 - points[*p as usize]) * k * *free).collect();
+            self.points.iter().zip(shift).for_each(|((p, ..), d)| points[*p as usize] += d);
+        }
+    }
+
     /// Поднимает ткань над впадинами. Наружу она уходит только по своей нормали.
     pub fn pull(&self, points: &mut [Vec3], normals: &[Vec3]) {
         for _ in 0..self.steps {

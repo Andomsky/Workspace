@@ -433,7 +433,7 @@ def dressed(points, neutral, sex, old, thin, strong, fat):
     """Лепит руки и ноги взрослого. Возвращает добавку к обычному телу и новые формы «худой», «сильный», «полный»."""
     body = np.zeros(len(points), bool)
     body[trunk.BODY[trunk.BODY < 13380]] = True
-    usual, new_thin, new_strong, on = (np.zeros_like(points) for _ in range(4))
+    usual, new_thin, new_strong, new_fat, on = (np.zeros_like(points) for _ in range(5))
     for limb in ("arm", "leg"):
         tube = LIMB[limb](points)
         angle, z, far = np.degrees(np.arctan2(tube.flat[:, 1], tube.flat[:, 0])) % 360, tube.z, np.hypot(*tube.flat.T)
@@ -452,13 +452,19 @@ def dressed(points, neutral, sex, old, thin, strong, fat):
         power = GROW[limb] * muscle - 0.12 * padding + 0.9 * muscles
         if limb == "arm":                                 # дельта у сильных круглее всего сбоку
             power = power + (0.35 if sex == "female" else 0.55) * np.exp(-(((angle + 180) % 360 - 180) / 48) ** 2 - ((z + 21) / 4.5) ** 2)
+        if limb == "leg":
+            # Ляжки по обмерам: у полных MakeHuman недодаёт до пяти сантиметров обхвата, у худых забирал три лишних. Снаружи не
+            # добавляем: там линию бёдер ведёт trunk.hip_line.
+            thigh = np.interp(z, [-36, -30, -14, -6, 0], [0.8, 1, 1, 0.45, 0]) * (1 - 0.75 * np.maximum(np.cos(np.radians(angle)), 0))
+            lean = lean * (1 - 0.28 * np.interp(z, [-36, -30, -14, -4], [0.8, 1, 1, 0]))
+            new_fat += tube.moved((0.75 if sex == "female" else 0.40) * thigh * share)
         for target, value in ((usual, change), (new_thin, lean), (new_strong, power)):
             target += tube.moved(value * share)
         ids, right = tube.ids, limbs.mh.mirror()[tube.ids]
         on[ids, 0] = np.maximum(on[ids, 0], share)
         on[right, 0] = np.maximum(on[right, 0], share)
     on = on[:, :1]
-    usual, new_thin, new_strong = (trunk.spread(neutral, f, body) for f in (usual, new_thin, new_strong))
+    usual, new_thin, new_strong, new_fat = (trunk.spread(neutral, f, body) for f in (usual, new_thin, new_strong, new_fat))
     on = trunk.spread(neutral, np.repeat(on, 3, 1), body)[:, :1]
-    # Полные остаются такими же, какими были: их владелец уже одобрил.
-    return usual, thin * (1 - on) + new_thin, strong * (1 - on) + new_strong, fat - usual
+    # Полные, кроме ляжек, остаются такими же, какими были: их владелец уже одобрил.
+    return usual, thin * (1 - on) + new_thin, strong * (1 - on) + new_strong, fat - usual + new_fat

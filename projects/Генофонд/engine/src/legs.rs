@@ -73,7 +73,8 @@ impl Legs {
 
     /// Край коротких штанов ровный, когда человек стоит. Выкройка снята с ноги, отставленной в сторону, а у мужчин и женщин
     /// внутренняя сторона бедра ещё и разной высоты, поэтому край шёл наискосок.
-    pub fn level(&self, points: &mut [Vec3]) {
+    pub fn level(&self, points: &mut [Vec3], narrow: f32) {
+        let stance = STANCE + crate::pose::CLOSER * narrow;
         for leg in 0..2 {
             let hem: Vec<Vec3> = self.shorts.iter().filter(|s| s.1 == leg && s.2 > 0.98).map(|s| points[s.0]).collect();
             let middle = hem.iter().sum::<Vec3>() / hem.len().max(1) as f32;
@@ -81,7 +82,7 @@ impl Legs {
                 let (up, all) = hem.iter().map(|p| *p - middle).fold((0.0, 1e-6), |(up, all), d| (up + way(d) * d.y, all + way(d).powi(2)));
                 up / all
             };
-            let (aside, ahead) = (slope(|d| d.x) - if leg == 0 { STANCE } else { -STANCE }, slope(|d| d.z));
+            let (aside, ahead) = (slope(|d| d.x) - if leg == 0 { stance } else { -stance }, slope(|d| d.z));
             for (i, _, share) in self.shorts.iter().filter(|s| s.1 == leg) {
                 let d = points[*i] - middle;
                 points[*i].y -= (d.x * aside + d.z * ahead) * share * share * (3.0 - 2.0 * share);

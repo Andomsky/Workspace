@@ -75,9 +75,14 @@ def ring(section, axis):
     return PchipInterpolator(turn, far)(ANGLES)
 
 
+# Талия у женщин: насколько она уже таблицы по высотам LEVELS. По обмерам она уже нашей, и без этого фигура выходила
+# прямой, «бревном» (слова владельца 29.12). К рёбрам и к гребням таза сужение сходит на нет: силуэт плавный.
+SLIM = {"male": lambda y: 1.0, "female": lambda y: float(np.interp(y, [1.25, 1.75, 2.0, 2.25, 2.55, 2.8, 3.2, 3.6], [1, 0.990, 0.975, 0.965, 0.960, 0.965, 0.985, 1]))}
+
+
 def rings(sex, cm):
     """Таблица: высоты LEVELS на углы ANGLES. cm: сантиметров в единице тела."""
-    return np.stack([ring(SECTIONS[sex][y], AXIS * cm) for y in LEVELS])
+    return np.stack([ring([(x * SLIM[sex](y), z) for x, z in SECTIONS[sex][y]], AXIS * cm) for y in LEVELS])
 
 
 # --- Как сечения надеваются на сетку ----------------------------------------------------
@@ -158,7 +163,7 @@ def human(points, neutral, sex, old=False):
 
 
 TROCHANTER = 0.40                                        # высота самого широкого места бёдер на нейтральном теле
-STANCE = 0.089                                           # насколько сводит ноги спокойная стойка, см. engine/src/pose.rs
+STANCE = {"male": 0.100, "female": 0.125}                # насколько сводит ноги спокойная стойка, см. engine/src/pose.rs
 
 
 def hip_line(points, neutral, sex):
@@ -166,7 +171,7 @@ def hip_line(points, neutral, sex):
     ступенька: у стройных ляжка шире таза, у полных бок нависал над ляжкой. Возвращает сдвиги, в единицах points."""
     y, joint = neutral[:, 1], points[list(next(b for b in _bones if b[0] == "thigh_l")[2]), 1].mean()
     # У выкройки ноги расставлены, а стоит человек, сведя их на пять градусов: линию меряем такой, какой её видно.
-    far = np.abs(points[:, 0]) - STANCE * np.maximum(joint - points[:, 1], 0)
+    far = np.abs(points[:, 0]) - STANCE[sex] * np.maximum(joint - points[:, 1], 0)
     skin = np.zeros(len(points), bool)
     skin[BODY[BODY < 13380]] = True
     skin &= (_arms < 0.02) & (y > -4.2) & (y < 3.2)
@@ -212,10 +217,15 @@ def groin(points, neutral):
     return np.stack([np.zeros(len(points)), np.zeros(len(points)), at * share], 1)
 
 
-# Женская грудь: мягкая капля на грудной мышце. Самое выпуклое место там, где у сетки сосок, нижний край в складке под
-# грудью, верхний склон почти прямой. Размер это на сколько сантиметров она выступает над стенкой.
-BUST = {"apex": (1.00, 3.86), "middle": 0.86, "wide": 0.70, "up": 1.05, "down": 0.56}
-SIZES = {"none": 1.4, "usual": 4.0, "big": 7.6}
+# Женская грудь под тканью, как в CK3 (снимок владельца 29.12): одна мягкая округлая форма без острой вершины. Нижний край в
+# складке под грудью, верхний склон полого сходит от ключицы. Размер это на сколько сантиметров она выступает над стенкой.
+# По статьям (взрослые, ИМТ 21,8): от ярёмной ямки до вершины 19,8 см, между вершинами 20,3, от вершины до складки 7,7; верхний
+# склон почти прямой, низ круглый, верх к низу от 45:55 до 65:35. Проверено замером, KNOWLEDGE.md «Женская грудь под одеждой».
+BUST = {"apex": (1.00, 3.86), "middle": 1.02, "wide": 0.74, "up": 1.10, "down": 0.63}
+# Шкала владельца (29.12): размер это обхват груди минус обхват под ней, от 10 см у первого до 23 у шестого. Ползунок идёт от
+# неполного первого через второй к шестому, посередине и глубина груди почти как у живых женщин (ANSUR II). Только взрослые: до
+# 18 лет груди у модели нет (core/src/fat.rs).
+SIZES = {"none": 1.9, "usual": 3.4, "big": 7.6}
 
 
 def bust(neutral, size, droop=0.0):
@@ -226,11 +236,12 @@ def bust(neutral, size, droop=0.0):
     u = (x - np.interp(v, [-0.4, 0, 1.0], [BUST["middle"] + 0.04, BUST["middle"] + 0.03, BUST["middle"] + 0.06])) / (BUST["wide"] * grow)
     v = np.where(v > 0, v / (BUST["up"] * grow ** 0.5 + 0.05 * droop), v / (BUST["down"] * grow))
     far = np.clip(np.hypot(u, v), 0, 1)
-    full, slope = (1 - far ** 2) ** 1.05, (1 - far) ** 1.25 * (1 + 0.55 * far)      # низ круглый, верх полого сходит к ключице
-    high = full + (slope - full) * ramp(-0.30, 0.45, v)
+    # Низ круглый, верх полого сходит к ключице. У вершины обе кривые плоские, иначе выходит острый уголок.
+    full, slope = (1 - far ** 2.2) ** 1.12, ((1 + np.cos(np.pi * far)) / 2) ** 0.95
+    high = full + (slope - full) * ramp(-0.35, 0.40, v)
     high *= ramp(0.05, 0.45, neutral[:, 2]) * (1 - ramp(0.02, 0.30, _arms))
-    sink = high ** 0.8 * (0.10 * size + 0.4 * droop)
-    return np.stack([side * 0.20 * size * high, -sink, 0.98 * size * high], 1)
+    sink = high ** 0.8 * (0.035 * size ** 2 + 0.4 * droop)      # чем больше, тем ниже вершина
+    return np.stack([side * 0.27 * size * high, -sink, 0.96 * size * high], 1)       # вершины чуть врозь, как у живых
 
 
 def breast(neutral):

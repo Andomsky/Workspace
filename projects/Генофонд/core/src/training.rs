@@ -66,7 +66,9 @@ pub fn settle(p: &mut Person, random: &mut Random) -> f32 {
         at < 0.0
     }).unwrap_or(&KINDS[0]);
     for (slider, value) in PLACES.into_iter().zip(kind.places) {
-        p.set(slider, random.bell(50.0 + (value - 50.0) * EVEN[sex], 3.0).clamp(30.0, 70.0).round());
+        // Накачанные плечи у случайных женщин владелец назвал ошибкой, у них предел ниже.
+        let top = if p.sex == Sex::Female && slider == Slider::TrainShoulders { 60.0 } else { 70.0 };
+        p.set(slider, random.bell(50.0 + (value - 50.0) * EVEN[sex], 3.0).clamp(30.0, top).round());
     }
     kind.strong
 }

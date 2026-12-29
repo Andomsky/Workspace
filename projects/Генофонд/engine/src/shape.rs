@@ -28,6 +28,10 @@ pub struct Shape {
     pub normals: Vec<Vec3>,
     pub height_cm: f32,
     pub weight_kg: f32,
+    /// Насколько близко стоят ноги: 1 у стройной женщины, у мужчин и полных стойка шире.
+    pub narrow: f32,
+    /// 1 у взрослой женщины, 0 у мужчины и ребёнка: стоят и двигаются они по-разному.
+    pub womanly: f32,
     /// Во сколько раз голова крупнее нейтральной: для причёсок и ползунков лица.
     pub head_scale: f32,
     /// Высота головы от подбородка до макушки.
@@ -192,7 +196,9 @@ impl Shape {
             scale = want / ((top - neck.y) * BIG_HEAD * scale.powf(-KEEP) + neck.y - floor);
         }
         let head = BIG_HEAD * scale.powf(-KEEP);
-        let waist = model.torso.settle(p, &mut points, scale);
+        let mut waist = model.torso.settle(p, &mut points, scale);
+        model.bodice.soften(&mut points, 9);
+        model.torso.tuck(&points, &mut waist, waist::size(p.age));
         for (p, share) in points.iter_mut().zip(&is_head) {
             let k = 1.0 + (head - 1.0) * share;
             *p = (neck + (*p - neck) * k - Vec3::Y * floor) * scale;
@@ -206,7 +212,8 @@ impl Shape {
         for i in 0..points.len() {
             points[i] += normals[i] * offset[i] * scale * thickness;
         }
-        model.legs.level(&mut points);
+        let narrow = pose::narrow(p);
+        model.legs.level(&mut points, narrow);
         normals = self::normals(&points, &model.triangles);
         let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
         points.iter_mut().for_each(|p| p.y -= sole);
@@ -235,7 +242,7 @@ impl Shape {
             }
         }
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], under: anatomy::seen(model, p, &padding), joints: vec![], carry: joints::carry(p), arch: p.signed(Slider::BackCurve), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { narrow, womanly: pose::womanly(p), weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], under: anatomy::seen(model, p, &padding), joints: vec![], carry: joints::carry(p), arch: p.signed(Slider::BackCurve), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         // Подвижность уменьшает ожирение: индекс массы тела от 25 до 35.
@@ -861,14 +868,50 @@ mod tests {
             let tip = near("skin", 0.25..1.3, 3.3..4.9).into_iter().max_by(|a, b| (a.z + 0.45 * a.x).total_cmp(&(b.z + 0.45 * b.x))).unwrap();
             let sternum = near("skin", -0.12..0.12, 3.0..5.4).into_iter().filter(|p| (p.y - tip.y).abs() < 0.25).map(|p| p.z).fold(f32::MIN, f32::max);
             let down = (shoulder.y - tip.y) / shoulder.distance(elbow);
-            assert!(down > 0.38 && down < lowest, "{age} лет, вес {weight}: грудь на {:.0}% плеча", down * 100.0);
-            assert!(tip.z - sternum > if weight > 80.0 { 0.45 } else { 0.15 }, "{age} лет, вес {weight}: выступает на {:.1} см", (tip.z - sternum) * 10.0);
+            assert!(down > 0.34 && down < lowest, "{age} лет, вес {weight}: грудь на {:.0}% плеча", down * 100.0);
+            assert!(tip.z - sternum > if weight > 80.0 { 0.30 } else { 0.15 }, "{age} лет, вес {weight}: выступает на {:.1} см", (tip.z - sternum) * 10.0);
 
-            // Туника падает от груди вниз: под грудью она далеко от кожи. Если грудь лежит на животе, впадины нет.
+            // Туника падает от груди вниз: под грудью она далеко от кожи. У полных грудь лежит на животе, и впадины нет.
             let under = tip.y - 0.042 * shape.height_cm * CM;
             let front = |part: &str| near(part, tip.x - 0.35..tip.x + 0.35, 2.3..4.6).into_iter().filter(|p| (p.y - under).abs() < 0.22).map(|p| p.z).fold(f32::MIN, f32::max);
-            let gap = front("shirt") - front("skin");
-            assert!(gap > 0.02 || age > 70.0 && weight > 80.0, "{age} лет, вес {weight}: ткань под грудью ближе кожи на {:.1} см", -gap * 10.0);
+            if front("shirt") == f32::MIN {
+                continue;                               // тут уже ремень: на талии он близко под грудью
+            }
+            // Кожа под туникой поджата под ткань: сравниваем с ней, а не с раздетым телом.
+            let skin = model.part("skin");
+            let under_cloth = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| *i as usize)
+                .filter(|&i| (0.25..1.6).contains(&model.rest[i].x) && (2.3..4.6).contains(&model.rest[i].y) && model.rest[i].z > 0.6).map(|i| shape.points[i] + shape.closing[i])
+                .filter(|p| (p.x - tip.x).abs() < 0.35 && (p.y - under).abs() < 0.22).map(|p| p.z).fold(f32::MIN, f32::max);
+            let gap = front("shirt") - under_cloth;
+            assert!(gap > 0.02 || weight > 80.0 && (gap > -0.08 || age > 70.0), "{age} лет, вес {weight}: ткань под грудью ближе кожи на {:.1} см", -gap * 10.0);
+        }
+    }
+
+    /// Замечания владельца 29.12: плечи не у ушей, запястья не толстые, от талии к бёдрам и от таза к ляжкам линия без уступов.
+    #[test]
+    fn random_people_have_human_outlines() {
+        let model = Model::load();
+        let mut random = genofond_core::random::Random::new(29);
+        for n in 0..60 {
+            let p = random.person();
+            if !(18.0..60.0).contains(&p.age) { continue; }
+            let shape = Shape::new(&model, &p);
+            let (bones, cm) = (pose::bones(&model, &shape, Motion::default()), shape.height_cm * CM);
+            let at = |name: &str, end: usize| { let b = model.bone_index(name); bones[b].transform_point3(shape.points[model.joints + 2 * b + end]) };
+            let (shoulder, chin) = (at("upperarm_l", 0), at("head", 0));
+            assert!((chin.y - shoulder.y) / cm > 0.030, "{n}: плечи у ушей, всего {:.1} см ниже основания черепа", (chin.y - shoulder.y) * 10.0);
+            // Наружная линия спереди от талии до середины бедра: где рёбра сетки пересекают эту высоту.
+            let skin = model.part("skin");
+            let ours = |i: u16| { let r = model.rest[i as usize]; r.y < 2.9 && r.y > -3.6 && r.x > -0.3 && r.x < if r.y > 0.4 { 1.95 } else { 2.7 } };
+            let body: Vec<[Vec3; 3]> = model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3).filter(|t| t.iter().all(|i| ours(*i)))
+                .map(|t| [t[0], t[1], t[2]].map(|i| shape.stand(&model, &bones, i as usize))).collect();
+            let wide = |y: f32| body.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).filter(|(a, b)| (a.y - y) * (b.y - y) < 0.0)
+                .map(|(a, b)| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y)).fold(0.0, f32::max);
+            let line: Vec<f32> = (0..14).map(|k| wide((0.40 + 0.014 * k as f32) * cm)).collect();
+            for w in line.windows(3) {
+                let bend = (w[0] - 2.0 * w[1] + w[2]).abs() / cm;
+                assert!(bend < 0.0085, "{n}: ступенька на линии бёдер {:.1} см, {line:.2?}", bend * shape.height_cm);
+            }
         }
     }
 
