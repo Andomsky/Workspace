@@ -28,9 +28,11 @@ from scipy.interpolate import RBFInterpolator
 from scipy.spatial import cKDTree
 
 import anatomy
+import face
 import hair
 import makehuman as mh
 import muscles
+import shade
 import skeleton
 import trunk
 import wrinkles
@@ -239,6 +241,11 @@ def flat_chest(points):
     return shift - points
 
 
+def closed_eyes():
+    """Сдвиг, который закрывает оба глаза."""
+    return sum(mh.target(f"expression/units/{kind}/eye-{side}-closure") for kind in TYPES for side in ("left", "right")) / 3
+
+
 def whole_shapes():
     """Словарь: имя -> смещения всех точек. Формы хранятся как разница с нейтральной."""
     style = combine(STYLE)
@@ -349,6 +356,19 @@ def whole_shapes():
         shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
         if age in ("baby", "child"):                      # у взрослых худоба сама открывает кость: см. muscles.py
             shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
+    # Основа лица каждого народа встаёт на обмеры живых людей. Старикам тот же сдвиг: возраст меняет лицо поверх него.
+    marks = face.Marks(here, corners, mouth_rings()[1])
+    for sex in SEXES:
+        own = {kind: shapes[f"{kind}-{sex}-young"] for kind in TYPES[:2]}
+        own["european"] = -sum(own.values())
+        fits = {kind: face.fit(here + socket + shapes[f"base-{sex}-young"] + move, marks, sex, kind) for kind, move in own.items()}
+        middle = sum(fits.values()) / 3
+        for age in ("young", "old"):
+            shapes[f"base-{sex}-{age}"] += middle + face.relaxed(closed_eyes())
+            for kind in TYPES[:2]:
+                shapes[f"{kind}-{sex}-{age}"] += fits[kind] - middle
+    # Молодая женщина в MakeHuman суха лицом и выглядит на 35 лет. Щёки у неё полнее, с возрастом это проходит.
+    shapes["base-female-young"] += 0.34 * list(slider_shapes(here + socket, "cheek_volume"))[1]
     return here + socket, shapes
 
 
@@ -570,6 +590,21 @@ def smoothing(faces, strength, steps):
     return out
 
 
+def hollows(N):
+    """Затенение впадин на коже: на голове подробное и усиленное, на теле мягкое."""
+    body, kind = mh.quads("body"), mh.face_classes()
+    skin = triangles(body[np.isin(kind, ("head", "body", "hand.L", "hand.R", "foot.L", "foot.R"))])
+    solid = np.vstack([skin, *(triangles(mh.quads(f"helper-{side}-eye")) for side in "lr")])
+    normals, out = point_normals(N, skin), np.ones(len(N))
+    ids = np.unique(skin)
+    head, high = ids[N[ids, 1] > 5.0], N[solid][:, :, 1].min(1) > 4.4
+    out[ids] = shade.open_sky(N, solid, N[ids], normals[ids], 0.045) ** 0.8
+    fine = shade.open_sky(N, solid[high], N[head], normals[head], 0.016) ** 1.7
+    part = ramp(5.1, 5.9, N[head, 1])
+    out[head] = out[head] * (1 - part) + fine * part
+    return out
+
+
 def build_mesh(neutral, shapes):
     mesh, N = Mesh(neutral), neutral
     body, kind = mh.quads("body"), mh.face_classes()
@@ -600,6 +635,8 @@ def build_mesh(neutral, shapes):
     out = rings(neighbours(body[head]), [v for v in np.unique(mouth) if v in head_points])
     masks["ao"] = np.array([np.interp(dist[v], [0, 1, 2], [0.12, 0.06, 0.0]) if v in dist
                             else np.interp(out.get(v, 9), [0, 1, 2, 3], [0.12, 0.30, 0.80, 1.0]) for v in range(len(mh.BASE))])
+    hollow = cached("shade", [Path(shade.__file__).read_bytes(), N.tobytes()], lambda: hollows(N))
+    masks["ao"] *= hollow + (1 - hollow) * np.clip(1.5 * lips, 0, 1)      # губы на нейтральном лице приоткрыты, их не темним
     # Глубину рта собираем к его середине: иначе у стариков она прорывает впалые щёки.
     same = sparse.identity(len(mh.BASE), format="lil")
     rim = [v for v in dist if dist[v] == 1]
@@ -1346,7 +1383,7 @@ def main():
 
     out.head["figure"] = FIGURE
     out.head["body"] = body_table(neutral, shapes)
-    blink = sum(mh.target(f"expression/units/{kind}/eye-{side}-closure") for kind in TYPES for side in ("left", "right")) / 3
+    blink = closed_eyes()
     out.head["fat"] = fat_volumes(neutral, shapes)
     out.array("fat_places", np.rint(fat_places(rest) * 255), "|u1")
     out.head["muscle"] = muscle_volumes(neutral, shapes, trunk._arms)

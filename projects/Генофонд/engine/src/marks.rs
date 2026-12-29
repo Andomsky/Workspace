@@ -114,9 +114,9 @@ impl Marks {
         let count = marks::moles(p);
         let kind = marks::kind(p.get(Slider::MoleKind), marks::MOLE_KINDS.len());
         let mut random = Random::new(1000 + p.get(Slider::MolePlace) as u64);
-        // Лицо это малая часть кожи, но родинок на нём обычно больше его доли.
-        let on_face = count as f32 * [0.28, 0.42, 0.42, 0.30, 0.45, 0.06][kind];
-        let on_face = (on_face.ceil() as usize).min(count).min(if kind == 4 { 5 } else { 16 });
+        // Лицо это малая часть кожи, но родинок на нём обычно больше его доли. Чаще всего их там одна-две или ни одной.
+        let on_face = count as f32 * [0.13, 0.34, 0.34, 0.16, 0.45, 0.05][kind] + random.range(0.0, 1.0);
+        let on_face = (on_face as usize).min(count).min(if kind == 4 { 4 } else { 9 });
         let side = if random.range(0.0, 1.0) < 0.5 { 1.0 } else { -1.0 };
         let mut out: Vec<Vec4> = vec![];
         for (table, need, small) in [(&self.face, on_face, true), (&self.body, count - on_face, false)] {
@@ -159,10 +159,12 @@ impl Marks {
                 let q = here(&mut random);
                 let gap = if small { 0.06 } else { 0.16 };
                 // Больше на видимой стороне лица, чем у ушей и под челюстью.
-                let seen = if small { ((q.z - 0.30) / 0.80).clamp(0.05, 1.0) } else { 1.0 };
+                // У самого глаза кожа круто уходит под веко, и пятнышко вытянулось бы каплей.
+                let by_eye = small && Vec3::new(q.x.abs() - 0.289, 1.2 * (q.y - 7.39), 0.0).length() < 0.19;
+                let seen = if by_eye { 0.0 } else if small { ((q.z - 0.30) / 0.80).clamp(0.05, 1.0) } else { 1.0 };
                 if random.range(0.0, 1.0) < fits(q) * seen && found.iter().all(|m| m.xyz().distance(q) > gap) {
                     // Меньше 1,42 мм нельзя: такая родинка может не попасть ни в один пиксель.
-                    let size = if small { 0.0150 + 0.011 * random.range(0.0, 1.0).powi(2) } else { 0.0170 + 0.018 * random.range(0.0, 1.0).powi(2) };
+                    let size = if small { 0.0146 + 0.006 * random.range(0.0, 1.0).powi(3) } else { 0.0170 + 0.018 * random.range(0.0, 1.0).powi(2) };
                     found.push(q.extend(size));
                 }
             }

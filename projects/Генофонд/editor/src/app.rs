@@ -145,7 +145,7 @@ impl App {
                 p.reset(|s| s.info().group == *group);
                 p.bases.retain(|part, _| part.group() != *group);
             }
-            Sweep::Usual => (p.weight, p.muscle) = metabolism::usual(&p),
+            Sweep::Usual => (p.weight, p.muscle) = metabolism::usual(&p, metabolism::Table::PLENTY),
             Sweep::Share(None, i, share) => p.set_ancestry(*i, *share, self.kept(None)),
             Sweep::Share(Some(part), i, share) => p.set_base_share(*part, *i, *share, self.kept(Some(*part))),
             Sweep::OwnBase(part) => { p.bases.remove(part); }

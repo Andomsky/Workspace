@@ -98,7 +98,7 @@ impl Form {
             lower: lower * mm,
             bow: bow * mm,
             bow_at: 0.24 * (1.0 + 0.55 * v(BowWidth)) * (1.0 - 0.10 * shape.max(0.0)),
-            ends: [2.1 * (0.75 * v(LipEnds) - 0.18 * shape.max(0.0)).exp(), 3.2 * (0.60 * v(LipEnds)).exp()],
+            ends: [2.1 * (0.75 * v(LipEnds) - 0.18 * shape.max(0.0)).exp(), 2.45 * (0.60 * v(LipEnds)).exp()],
             bead: (0.55 - if v(UpperLipMiddle) < 0.0 { 1.9 } else { 1.5 } * v(UpperLipMiddle) + 0.5 * child) * mm,
             wave: (0.35 + if v(LipLine) < 0.0 { 0.35 } else { 1.5 } * v(LipLine)) * mm,
             corners: [corner - droop * (1.0 + lean), corner - droop * (1.0 - lean)].map(|c| c * mm),

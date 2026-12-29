@@ -60,8 +60,8 @@ pub fn settle(p: &mut Person, random: &mut Random) {
     p.set(Slider::Freckles, amount.round());
     let kinds = [4.0, 1.6, 1.4, 1.2, 0.8, 1.4];
     p.set(Slider::FreckleKind, value(choose(&kinds, random), kinds.len()));
-    // Родинки есть почти у всех, обычно немного.
-    let amount = if random.range(0.0, 1.0) < 0.85 { random.bell(14.0, 13.0).clamp(2.0, 70.0) } else { 0.0 };
+    // Родинки есть почти у всех, обычно немного. С десятком на каждом лица выглядели неряшливо.
+    let amount = if random.range(0.0, 1.0) < 0.80 { random.bell(9.0, 9.0).clamp(2.0, 60.0) } else { 0.0 };
     p.set(Slider::Moles, amount.round());
     let kinds = [5.0, 1.2, 0.8, 1.0, 1.2, 1.2];
     p.set(Slider::MoleKind, value(choose(&kinds, random), kinds.len()));

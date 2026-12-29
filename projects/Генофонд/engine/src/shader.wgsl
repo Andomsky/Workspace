@@ -1038,7 +1038,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, side_uv, false) * (1.0 - pale) * 0.55);
     }
     let mole = moles(p);
-    color *= mix(vec3f(1.0), vec3f(0.36, 0.24, 0.20), mole);
+    color *= mix(vec3f(1.0), vec3f(0.46, 0.33, 0.28), mole);
     mirror *= 1.0 - mole;                                                     // иначе на тёмной коже они светлеют
     // Край кожи против света просвечивает тёплым.
     let s = Surface(color, mix(vec3f(0.42, 0.22, 0.17), vec3f(0.30), scalp), vec3f(mirror), clamp(rough, 0.2, 1.0), in.masks.w * (1.0 - 0.35 * scalp), color * vec3f(0.62, 0.36, 0.30) * (1.0 - mouth), 0.0);
@@ -1048,7 +1048,10 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
 // --- Глаза --------------------------------------------------------------------------
 
 /// Глаз рисуем по клеткам: зрачок всегда ровный и сдвигается за взглядом целыми клетками.
-/// Размеры в миллиметрах: радужка 17, зрачок 7, она чуть крупнее настоящей, чтобы читался взгляд.
+/// Размеры в миллиметрах, почти настоящие: радужка 13, зрачок 5. С радужкой в 17 мм взгляд был кукольным и пугал:
+/// большие глаза при живой коже это верный путь в «зловещую долину» (MacDorman, 2009).
+const IRIS = 0.76;
+
 @fragment
 fn fs_eye(raw: Pixel) -> @location(0) vec4f {
     let q = (raw.rest.xy - vec2f(sign(raw.rest.x) * 0.289, 7.392)) * EYE_PIXELS;
@@ -1057,18 +1060,19 @@ fn fs_eye(raw: Pixel) -> @location(0) vec4f {
     let mm = 100.0 / EYE_PIXELS;
     let cell = mix(floor(q + 0.5), q, smoothstep(0.45, 0.9, wide));
     let gaze = floor(normalize(scene.gaze.xyz).xy * 15.5 / mm + 0.5);         // радиус глаза 15,5 мм
-    let at = (cell - gaze) * mm / scene.sky_top.w;
+    let at = (cell - gaze) * mm / (scene.sky_top.w * IRIS);
     let r = length(at);
     // У каждой клетки радужки свой оттенок: лучики. Край темнее, низ светлее, верх в тени века.
     let ray = floor(atan2(at.y, at.x) * 3.2) + floor(r / 2.6) * 31.0;
-    let rays = 0.82 + 0.22 * hash(vec2f(ray, 5.0)) + 0.14 * hash(cell - gaze + vec2f(17.0, 5.0));
-    var iris = scene.iris.rgb * rays * mix(1.45, 0.95, smoothstep(3.0, 6.4, r)) * (1.0 - 0.05 * at.y);
-    iris *= 1.0 - 0.52 * smoothstep(6.9, 7.7, r);
-    iris = mix(vec3f(0.012, 0.010, 0.012), iris, smoothstep(3.3, 3.7, r));
-    let white = vec3f(0.86, 0.83, 0.80) * (0.97 + 0.05 * hash(cell)) * mix(vec3f(1.0), vec3f(1.0, 0.86, 0.83), smoothstep(9.0, 15.0, abs(cell.x) * mm));
-    let color = mix(iris, white, smoothstep(8.6, 9.0, r));
-    // Верхнее веко бросает тень на глаз.
-    let lid = 1.0 - 0.58 * smoothstep(7.375, 7.445, in.rest.y) - 0.18 * smoothstep(0.10, 0.15, abs(in.rest.x) - 0.289);
+    let rays = 0.80 + 0.26 * hash(vec2f(ray, 5.0)) + 0.16 * hash(cell - gaze + vec2f(17.0, 5.0));
+    var iris = scene.iris.rgb * rays * mix(1.50, 0.92, smoothstep(3.0, 6.4, r)) * (1.0 - 0.06 * at.y);
+    iris *= 1.0 - 0.58 * smoothstep(6.6, 7.9, r);
+    iris = mix(vec3f(0.012, 0.010, 0.012), iris, smoothstep(3.1, 3.7, r));
+    // Белок не белый: он влажный, в тени век, к уголкам розовеет.
+    let white = vec3f(0.70, 0.665, 0.635) * (0.96 + 0.06 * hash(cell)) * mix(vec3f(1.0), vec3f(0.94, 0.70, 0.66), smoothstep(9.0, 15.5, abs(cell.x) * mm));
+    let color = mix(iris, white, smoothstep(8.2, 9.2, r));
+    // Верхнее веко бросает тень на глаз, нижнее и уголки притеняют его слабее.
+    let lid = (1.0 - 0.72 * smoothstep(7.365, 7.445, in.rest.y)) * (1.0 - 0.22 * smoothstep(7.350, 7.325, in.rest.y)) * (1.0 - 0.32 * smoothstep(0.07, 0.15, abs(abs(in.rest.x) - 0.289)));
     let s = Surface(color * lid, vec3f(0.35), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
     let n = normalize(in.normal);
     var out = lit(s, n, in.world);

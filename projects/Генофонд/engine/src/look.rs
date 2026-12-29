@@ -98,7 +98,7 @@ fn along(points: &[(f32, [u8; 3])], x: f32) -> Vec3 {
 
 pub fn skin_color(p: &Person) -> Vec3 {
     let tone = along(&[(0.0, [58, 36, 27]), (17.0, [88, 56, 40]), (35.0, [128, 84, 59]), (50.0, [166, 114, 82]),
-                       (65.0, [203, 151, 116]), (80.0, [229, 183, 151]), (100.0, [246, 214, 193])], p.get(Slider::SkinTone));
+                       (65.0, [203, 151, 116]), (80.0, [226, 179, 146]), (100.0, [240, 206, 183])], p.get(Slider::SkinTone));
     let warm = p.signed(Slider::SkinWarmth);
     tone * Vec3::ONE.lerp(if warm > 0.0 { Vec3::new(1.0, 1.02, 0.76) } else { Vec3::new(1.05, 0.93, 1.02) }, warm.abs())
 }
@@ -204,7 +204,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         boots: with(boots, ((shape.belly - 0.4) / 1.0).clamp(0.0, 1.0)),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), (outfit == Outfit::Linen && p.sex == Sex::Female) as u8 as f32),
         // У монголоидов бровь у носа лежит ниже, и при том же наклоне взгляд выходил сердитым.
-        brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.050 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
+        brow: [brows, curve, 0.09 * p.signed(Slider::BrowAngle) - 0.012 * p.base(Part::Brows)[1], 1.0 + 0.18 * p.signed(Slider::BrowLength)],
         brow_more: [
             0.045 + 0.045 * p.signed(Slider::BrowSpacing),
             (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),

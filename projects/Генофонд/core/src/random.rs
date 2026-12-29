@@ -70,8 +70,8 @@ impl Random {
         // Склонность к ожирению есть у каждого восьмого. Вес складывается из обмена веществ и жизни.
         let risk = if self.range(0.0, 1.0) < 0.12 { self.range(35.0, 100.0) } else { 0.0 };
         p.set(Slider::ObesityRisk, risk.round());
-        let (weight, muscle) = metabolism::usual(&p);
-        p.weight = self.bell(weight, 8.0).clamp(3.0, 98.0).round();
+        let (weight, muscle) = metabolism::usual(&p, metabolism::Table::of_settler(self));
+        p.weight = self.bell(weight, 5.0).clamp(3.0, 98.0).round();
         let work = training::settle(&mut p, self);
         p.muscle = self.bell(muscle + work, 8.0).clamp(3.0, 98.0).round();
         barber::groom(&mut p, self);
