@@ -218,8 +218,8 @@ pub fn builtin() -> Vec<Gene> {
         gene(Body, "Тонкокостное", None, &[(BoneThick, 12.0), (HandSize, 38.0), (FootSize, 40.0), (NeckWidth, 32.0), (Shoulders, 42.0), (ChestWidth, 42.0)]),
         gene(Body, "Ширококостное", None, &[(BoneThick, 90.0), (HandSize, 66.0), (FootSize, 64.0), (NeckWidth, 64.0), (Shoulders, 60.0), (Hips, 56.0)]),
         gene(Body, "Хрупкое", None, &[(BoneThick, 20.0), (Shoulders, 22.0), (ChestWidth, 26.0), (Hips, 40.0), (NeckWidth, 32.0), (HandSize, 34.0), (ShoulderSlope, 62.0)]),
-        // Нежная фигура с тонкой талией, у мужчин почти женственная (владелец, 29.12). Числа по худым взрослым мужчинам из ANSUR II.
-        gene(Body, "Изящное", None, &[(SexLook, 22.0), (Waist, 18.0), (Shoulders, 34.0), (ShoulderSlope, 63.0), (ChestWidth, 34.0), (BoneThick, 26.0), (NeckWidth, 28.0), (NeckLength, 62.0), (Hips, 54.0), (LegLength, 60.0)]),
+        // Изящество даёт длинное узкое туловище и худоба, а плечи почти не опущены, только мягче (владелец, 29.12). Взрослым.
+        gene(Body, "Изящное", None, &[(TorsoLength, 72.0), (Waist, 20.0), (ChestWidth, 33.0), (ChestDepth, 36.0), (Hips, 46.0), (Shoulders, 40.0), (ShoulderSlope, 53.0), (BoneThick, 26.0), (NeckWidth, 28.0), (NeckLength, 58.0), (SexLook, 28.0)]),
         gene(Part::Height, "Низкий", None, &[(Slider::Height, 27.0)]),
         gene(Part::Height, "Средний", None, &[]),
         gene(Part::Height, "Высокий", None, &[(Slider::Height, 75.0)]),

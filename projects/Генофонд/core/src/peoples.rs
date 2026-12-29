@@ -173,6 +173,7 @@ pub fn dress(p: &mut Person, random: &mut Random) {
         let mut dice = random.range(0.0, options.iter().map(|o| o.1).sum());
         chosen.push(options.iter().find(|o| { dice -= o.1; dice <= 0.0 }).unwrap_or(&options[0]).0);
     }
+    let slender = chosen.iter().any(|g| g.name == "Изящное");
     for gene in chosen {
         // Значения шаблона, остальное обычное: сброс до середины вернул бы хмурость и мешки.
         for (id, v) in &gene.values {
@@ -186,6 +187,12 @@ pub fn dress(p: &mut Person, random: &mut Random) {
         let together: f32 = BUILD.iter().zip(build).flat_map(|(b, own)| b.iter().filter(|(x, _)| *x == s).map(move |(_, k)| k * own)).sum();
         let shift = (together + random.bell(0.0, own_spread(s))).clamp(-20.0, 20.0);
         p.set(s, (p.get(s) + shift).round());
+    }
+    if slender {
+        // Изящный человек ещё и худой, без тяжёлых мышц: иначе то же телосложение читается просто узким.
+        for (s, less) in [(Slider::FatGain, 20.0), (Slider::MuscleGain, 16.0)] {
+            p.set(s, p.get(s) - less);
+        }
     }
     for (s, usual, keep) in BONES {
         let middle = usual[(p.sex == Sex::Female) as usize];
