@@ -109,7 +109,11 @@ impl Ruler {
         let (upper, lower, reach) = ((elbow - arm).normalize(), (hand - elbow).normalize(), (hand - arm).normalize());
         let rule = |size, parts: Vec<Vec<(usize, Vec3)>>| {
             let terms: Vec<(usize, Vec3)> = parts.concat();
-            let effect = |morph: &Morph| morph.iter().map(|(i, d)| terms.iter().filter(|t| t.0 == *i as usize).map(|t| t.1.dot(*d)).sum::<f32>()).sum::<f32>();
+            let mut points: Vec<usize> = terms.iter().map(|t| t.0).collect();
+            points.sort_unstable();
+            points.dedup();
+            // Точки в регулировке идут по порядку номеров.
+            let effect = |morph: &Morph| points.iter().filter_map(|i| morph.binary_search_by_key(i, |m| m.0 as usize).ok().map(|k| terms.iter().filter(|t| t.0 == *i).map(|t| t.1.dot(morph[k].1)).sum::<f32>())).sum::<f32>();
             // Старение идёт отдельно, поверх готового лица, и держится своими пределами. Жир и мышцы кладёт вес и сила, а не ползунок.
             let apart = |s: &Slider| AGING.contains(s) || matches!(s.info().group, Group::Fat | Group::Muscles) && terms.iter().all(|t| rest[t.0].y < 6.0);
             let by_slider = Slider::ALL.iter().zip(sliders).map(|(s, [low, high])| if apart(s) { [0.0; 2] } else { [effect(low), effect(high)] }).collect();
@@ -144,6 +148,7 @@ impl Ruler {
             rule(Size::CheekOverFull, vec![near(CHEEK, x), near(CHEEK_SIDE, -x)]),
             rule(Size::NeckDrop, vec![bone("head", y), bone("upperarm_l", -y)]),
             rule(Size::ShoulderFall, vec![bone("neck_01", y), bone("upperarm_l", -y - Vec3::X * FALL)]),
+            rule(Size::ShoulderRise, vec![bone("neck_01", -y), bone("upperarm_l", y + Vec3::X * FALL)]),
             rule(Size::ShoulderWidth, vec![bone("upperarm_l", x)]),
             rule(Size::ShouldersOverChest, vec![bone("upperarm_l", x), near(CHEST, -x)]),
             rule(Size::ShouldersOverHips, vec![bone("upperarm_l", x), near(HIP, -x)]),

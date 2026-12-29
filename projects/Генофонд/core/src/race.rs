@@ -44,6 +44,8 @@ pub enum Size {
     NeckDrop,
     /// Насколько плечо ниже, чем положено при такой ширине плеч: покатость на узких плечах круче.
     ShoulderFall,
+    /// То же с обратным знаком. У покатых плеч предел теснее, чем у прямых: он снят с фото, которое прислал владелец.
+    ShoulderRise,
     ShoulderWidth,
     /// Соседние ширины друг против друга: плечи и клетка, плечи и таз, таз и талия, клетка и талия.
     ShouldersOverChest,
@@ -82,6 +84,7 @@ impl Size {
             Size::MouthOverNose => Some(Floor::At(-2.0)),
             Size::CheekOverJaw => Some(Floor::Below(24.0)),
             Size::CheekOverFull => Some(Floor::Below(9.0)),
+            Size::ShoulderRise => Some(Floor::Below(9.5)),
             _ => None,
         }
     }
@@ -115,7 +118,7 @@ pub const HUMAN: Race = Race {
         // Соседние кости связаны: у людей с самой широкой клеткой самых узких плеч не бывает. Шея и скат плеч вместе мягче живых, 14,4 и 12,6:
         // самые длинные шеи над самыми покатыми плечами владельцу показались неестественными. Край ската снят с его фото: 35 градусов, круче не бывает
         // ни при каком сочетании.
-        (Size::NeckDrop, 9.0), (Size::ShoulderFall, 5.8), (Size::ShoulderWidth, 14.6), (Size::ShouldersOverChest, 17.0), (Size::ShouldersOverHips, 21.0),
+        (Size::NeckDrop, 9.0), (Size::ShoulderFall, 5.8), (Size::ShoulderRise, 3.2), (Size::ShoulderWidth, 14.6), (Size::ShouldersOverChest, 17.0), (Size::ShouldersOverHips, 21.0),
         (Size::HipsOverChest, 18.8), (Size::HipsOverWaist, 17.6), (Size::ChestOverWaist, 18.8), (Size::ChestDepth, 13.7), (Size::ArmLength, 21.3),
         (Size::ForearmOverArm, 12.3), (Size::HandOverForearm, 10.4), (Size::LegsOverTrunk, 52.0),
         (Size::ChestWidth, 13.0), (Size::HipWidth, 13.7), (Size::ArmsOverLegs, 13.5), (Size::NeckWidth, 4.5),

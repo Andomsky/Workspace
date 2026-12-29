@@ -419,12 +419,12 @@ impl Torso {
         smooth(points);
         waist.bare = body.bare;
         // Под туникой живот держит ремень, поэтому качается он там не так, как без одежды.
-        let strapped: HashMap<usize, Soft> = waist.soft.drain(..).collect();
-        let own: HashMap<usize, Soft> = body.soft.into_iter().collect();
+        let table = |all: Vec<(usize, Soft)>| { let mut table = vec![None; points.len()]; all.into_iter().for_each(|(i, soft)| table[i] = Some(soft)); table };
+        let (strapped, own) = (table(std::mem::take(&mut waist.soft)), table(body.soft));
         waist.soft = self.spots.iter().filter_map(|s| {
-            let belted = strapped.get(&s.index).copied();
+            let belted = strapped[s.index];
             let under = belted.unwrap_or_default();
-            let soft = if s.layer.over() { belted? } else { Soft { loose_dressed: under.loose_dressed, held_dressed: under.held, ..*own.get(&s.index)? } };
+            let soft = if s.layer.over() { belted? } else { Soft { loose_dressed: under.loose_dressed, held_dressed: under.held, ..own[s.index]? } };
             Some((s.index, soft))
         }).collect();
         for s in &self.spots {
@@ -809,9 +809,21 @@ impl Torso {
     pub fn tuck(&self, points: &[Vec3], waist: &mut Waist, size: f32) {
         let flat = |q: Vec3| Vec3::new(q.x.atan2(q.z - AXIS), q.y, q.x.hypot(q.z - AXIS));
         let cloth: Vec<[Vec3; 3]> = self.bodice.iter().map(|t| t.map(|i| flat(points[i as usize]))).filter(|t| (t[0].x - t[1].x).abs().max((t[0].x - t[2].x).abs()) < 1.5).collect();
+        // Треугольники разложены по клеткам: направление через 0,2 радиана, высота через 0,2. Перебирать всю тунику на каждую точку кожи
+        // занимало треть времени всего пересчёта.
+        const CELL: f32 = 0.2;
+        let low = cloth.iter().flatten().fold(f32::MAX, |low, q| low.min(q.y));
+        let cell = |q: Vec3| (((q.x + 3.2) / CELL) as usize, ((q.y - low) / CELL) as usize);
+        let rows = cloth.iter().flatten().map(|q| cell(*q).1 + 1).max().unwrap_or(0);
+        let mut cells: Vec<Vec<u16>> = vec![vec![]; 33 * rows];
+        for (k, t) in cloth.iter().enumerate() {
+            let (from, to) = (cell(t[0].min(t[1]).min(t[2])), cell(t[0].max(t[1]).max(t[2])));
+            (from.0..=to.0).for_each(|a| (from.1..=to.1).for_each(|b| cells[a * rows + b].push(k as u16)));
+        }
         // Насколько далеко от оси ткань в этом направлении и на этой высоте. Под свисающим животом она встречается дважды, снизу и
         // спереди, нужна передняя.
-        let over = |q: Vec3| cloth.iter().filter_map(|t| {
+        let around = |q: Vec3| { let (a, b) = cell(q); if q.y < low || b >= rows { &[][..] } else { &cells[a * rows + b][..] } };
+        let over = |q: Vec3| around(q).iter().map(|k| &cloth[*k as usize]).filter_map(|t| {
             let side = |a: Vec3, b: Vec3| (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
             let (u, v, w) = (side(t[1], t[2]), side(t[2], t[0]), side(t[0], t[1]));
             let all = u + v + w;

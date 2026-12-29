@@ -98,6 +98,43 @@ mod tests {
         }
     }
 
+    /// Слова владельца, 29.12: «хочу, чтоб максимально наклонённые вниз плечи выглядели не ниже, чем на приложенном фото». На фото 36 градусов.
+    #[test]
+    fn shoulders_never_slope_more_than_in_the_photo() {
+        use Slider::*;
+        let model = model();
+        let range = model.part("skin");
+        let faces: Vec<[usize; 3]> = model.triangles[range.start as usize..range.end as usize].chunks_exact(3).map(|t| [0, 1, 2].map(|k| t[k] as usize))
+            .filter(|t| t.iter().all(|&i| model.rest[i].x > 0.2 && (4.5..6.5).contains(&model.rest[i].y))).collect();
+        let sets: [(&[(Slider, f32)], f32); 5] = [
+            (&[], 33.0),
+            (&[(ShoulderSlope, 100.0)], 36.0),
+            (&[(ShoulderSlope, 100.0), (NeckLength, 100.0), (Shoulders, 0.0)], 36.0),
+            (&[(ShoulderSlope, 100.0), (LegLength, 0.0), (SexLook, 0.0), (TrainShoulders, 0.0)], 36.0),
+            // Бычья шея поднимает трапеции, и линия от этого круче, но плечи не ниже.
+            (&[(ShoulderSlope, 100.0), (NeckLength, 100.0), (Shoulders, 0.0), (NeckWidth, 100.0), (TrainNeck, 100.0), (TrainBack, 100.0)], 38.5),
+        ];
+        for (sex, age) in [(Sex::Male, 28.0), (Sex::Female, 28.0), (Sex::Male, 70.0), (Sex::Female, 70.0)] {
+            for (set, most) in &sets {
+                let mut p = Person { sex, age, weight: 42.0, ..Default::default() };
+                p.set(Slider::Stoop, 0.0);
+                set.iter().for_each(|(s, v)| p.set(*s, *v));
+                let shape = Shape::new(&model, &p);
+                let bones = pose::bones(&model, &shape, Motion { stoop: pose::stoop(&p), ..Default::default() });
+                let skin: Vec<[glam::Vec3; 3]> = faces.iter().map(|t| t.map(|i| shape.stand(&model, &bones, i))).collect();
+                let half = skin.iter().flatten().map(|q| q.x).fold(0.0, f32::max);
+                // Самая высокая точка кожи на этом удалении от середины, и прямая через них от корня шеи до сустава.
+                let top = |x: f32| skin.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).filter(|(a, b)| (a.x > x) != (b.x > x))
+                    .map(|(a, b)| a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)).fold(f32::MIN, f32::max);
+                let line: Vec<(f32, f32)> = (0..12).map(|k| (0.36 + 0.04 * k as f32) * half).map(|x| (x, top(x))).collect();
+                let middle = line.iter().fold((0.0, 0.0), |m, q| (m.0 + q.0 / 12.0, m.1 + q.1 / 12.0));
+                let (cross, wide) = line.iter().fold((0.0, 0.0), |m, q| (m.0 + (q.0 - middle.0) * (q.1 - middle.1), m.1 + (q.0 - middle.0).powi(2)));
+                let slope = (-cross / wide).atan().to_degrees();
+                assert!((15.0..*most).contains(&slope), "{sex:?} {age} лет, {:?}: скат {slope:.1}°", set.iter().map(|(s, v)| (s.info().id, *v)).collect::<Vec<_>>());
+            }
+        }
+    }
+
     /// Слова владельца, 30.12: «взгляд был всё ещё направлен прямо… голова приподнята», «шея идеально прямо сгорблена», «есть статные старики».
     /// Голова горбатого смотрит вперёд, а шея идёт дугой: низ её наклонён сильнее, чем верх. У статного она почти как у молодого.
     #[test]

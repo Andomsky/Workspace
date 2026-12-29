@@ -35,18 +35,23 @@ pub fn nearest(line: &[f64], firm: &[f64], rules: &[Rule]) -> Vec<f64> {
     let room = |r: &Rule, x: &[f64], k: f64| { let v = r.of(x); [(r.most - v) * k, (v - r.least) * k] };
     let mut slack: Vec<[f64; 2]> = rules.iter().zip(&size).map(|(r, k)| room(r, &x, *k).map(|s| s.max(0.1))).collect();
     let mut force = vec![[1e-3f64; 2]; rules.len()];
+    // Место под расчёты одно на все шаги: память, взятая заново на каждое правило, занимала больше времени, чем сам счёт.
+    let (mut miss, mut moves) = (vec![[0.0f64; 2]; rules.len()], vec![[[0.0f64; 2]; 2]; rules.len()]);
+    let (mut matrix, mut step) = (vec![[0.0f64; 3]; n], vec![0.0f64; n]);
     for _ in 0..40 {
         let tight: f64 = slack.iter().zip(&force).map(|(s, f)| s[0] * f[0] + s[1] * f[1]).sum::<f64>() / (2.0 * rules.len() as f64);
-        let miss: Vec<[f64; 2]> = rules.iter().zip(&size).zip(&slack).map(|((r, k), s)| { let v = room(r, &x, *k); [s[0] - v[0], s[1] - v[1]] }).collect();
+        for (j, miss) in miss.iter_mut().enumerate() {
+            let v = room(&rules[j], &x, size[j]);
+            *miss = [slack[j][0] - v[0], slack[j][1] - v[1]];
+        }
         if tight < 1e-10 && miss.iter().flatten().all(|m| m.abs() < 1e-5) {
             break;
         }
         let goal = 0.15 * tight;
         // Система на сдвиг точек: диагональ и две соседние с ней.
-        let (mut matrix, mut right) = (vec![[0.0f64; 3]; n], vec![0.0f64; n]);
         for i in 0..n {
-            matrix[i][0] = firm[i];
-            right[i] = firm[i] * (line[i] - x[i]);
+            matrix[i] = [firm[i], 0.0, 0.0];
+            step[i] = firm[i] * (line[i] - x[i]);
         }
         for (j, r) in rules.iter().enumerate() {
             let k = size[j];
@@ -56,24 +61,24 @@ pub fn nearest(line: &[f64], firm: &[f64], rules: &[Rule]) -> Vec<f64> {
             let total = k * (push(1) - push(0));
             for a in 0..3 {
                 if r.terms[a] == 0.0 { continue; }
-                right[r.first + a] += r.terms[a] * total;
+                step[r.first + a] += r.terms[a] * total;
                 for b in 0..=a {
                     matrix[r.first + a][a - b] += r.terms[a] * r.terms[b] * (stiff[0] + stiff[1]) * k * k;
                 }
             }
         }
-        let step = solve(&mut matrix, right);
+        solve(&mut matrix, &mut step);
         let mut far = 1.0f64;
-        let moves: Vec<[[f64; 2]; 2]> = rules.iter().enumerate().map(|(j, r)| {
+        for (j, r) in rules.iter().enumerate() {
             let v = r.of(&step) * size[j];
-            [-v, v].iter().enumerate().map(|(e, dv)| {
+            for (e, dv) in [-v, v].into_iter().enumerate() {
                 let ds = dv - miss[j][e];
                 let df = (goal - force[j][e] * slack[j][e] - force[j][e] * ds) / slack[j][e];
                 if ds < 0.0 { far = far.min(-0.98 * slack[j][e] / ds); }
                 if df < 0.0 { far = far.min(-0.98 * force[j][e] / df); }
-                [ds, df]
-            }).collect::<Vec<_>>().try_into().unwrap()
-        }).collect();
+                moves[j][e] = [ds, df];
+            }
+        }
         x.iter_mut().zip(&step).for_each(|(x, d)| *x += far * d);
         for (j, sides) in moves.iter().enumerate() {
             for e in 0..2 {
@@ -85,8 +90,8 @@ pub fn nearest(line: &[f64], firm: &[f64], rules: &[Rule]) -> Vec<f64> {
     x
 }
 
-/// Симметричная система с двумя соседними диагоналями: `matrix[i] = [aᵢᵢ, aᵢ,ᵢ₋₁, aᵢ,ᵢ₋₂]`.
-fn solve(matrix: &mut [[f64; 3]], mut right: Vec<f64>) -> Vec<f64> {
+/// Симметричная система с двумя соседними диагоналями: `matrix[i] = [aᵢᵢ, aᵢ,ᵢ₋₁, aᵢ,ᵢ₋₂]`. Решение встаёт на место правой части.
+fn solve(matrix: &mut [[f64; 3]], right: &mut [f64]) {
     let n = matrix.len();
     for i in 0..n {
         let two = if i > 1 { matrix[i][2] / matrix[i - 2][0] } else { 0.0 };
@@ -103,7 +108,6 @@ fn solve(matrix: &mut [[f64; 3]], mut right: Vec<f64>) -> Vec<f64> {
         if i + 1 < n { right[i] -= matrix[i + 1][1] * right[i + 1]; }
         if i + 2 < n { right[i] -= matrix[i + 2][2] * right[i + 2]; }
     }
-    right
 }
 
 #[cfg(test)]
