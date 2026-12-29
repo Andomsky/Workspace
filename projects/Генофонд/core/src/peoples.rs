@@ -179,6 +179,10 @@ pub fn dress(p: &mut Person, random: &mut Random) {
 
 /// Оставляет самые яркие черты лица, остальные приглушает.
 fn calm(p: &mut Person) {
+    // Совсем плоские и низкие брови поднимают внутренний край, и лицо выходит жалобным.
+    for (s, least) in [(Slider::BrowCurve, 34.0), (Slider::BrowHeight, 32.0)] {
+        p.set(s, p.get(s).max(least));
+    }
     let mut far: Vec<(Slider, f32)> = Slider::ALL.into_iter()
         .filter(|s| matches!(s.info().group, Group::Face | Group::Eyes | Group::Nose | Group::Mouth) && s.info().role != Role::Color)
         .filter(|s| !matches!(s, Slider::Eyelid | Slider::Epicanthus | Slider::Lashes | Slider::Squint | Slider::SquintKind | Slider::SquintEye))
