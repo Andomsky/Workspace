@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Разговор о Генофонде</title>
+<meta name="claude:search" content="Краткая запись разговора о редакторе персонажей для игры: реплики по темам, принятые решения, отброшенные варианты, картинки и план дальнейших дел. Читается сверху вниз, картинки увеличиваются нажатием. Другие названия: конспект чата, протокол обсуждения, стенограмма.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c2329);--ink:light-dark(#1c2329,#ecf0f2);--soft:light-dark(#5a6973,#a3b1ba);--line:light-dark(#d5dde1,#3a4650);--field:light-dark(#eaf0f2,#29343c);--accent:light-dark(#b93d20,#f47d5c);--second:light-dark(#22647a,#83c0d2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 "Golos Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-weight:800;line-height:1.1;letter-spacing:-.012em;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5.4vw,52px)}
+h2{font-size:clamp(24px,3vw,31px)}
+h3{font:600 16px/1.6 "Golos Text",system-ui,sans-serif;margin:0}
+p{margin:0}p+p,p+ul,p+ol,ol+p{margin-top:.6em}
+ul,ol{margin:0;padding-inline-start:1.25em}li+li{margin-top:.45em}
+a{color:var(--second);text-underline-offset:3px}
+code{font:.9em ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+header{background:#29343c;color:#ecf0f2}
+header img{display:block;width:100%;height:clamp(200px,30vw,400px);object-fit:cover}
+header>div,main,nav>div{max-width:64rem;margin-inline:auto;padding-inline:max(16px,4vw)}
+header>div{padding-block:clamp(24px,4vw,44px)}
+header p{max-width:66ch;margin-top:14px;color:#d3dce1}header a{color:#9fd3e2}
+nav{background:var(--bg);border-bottom:1px solid var(--line);z-index:2}
+.scroll{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.scroll a{flex:none;padding:11px 10px;color:var(--ink);text-decoration:none;font-size:15px;min-height:44px}
+.scroll a:first-child{margin-inline-start:-10px}
+.scroll a:hover{color:var(--accent)}
+@media(min-width:900px){nav{position:sticky;top:0}}
+main{padding-bottom:80px}
+section{padding-top:clamp(36px,6vw,64px)}
+section>h2{margin-bottom:22px}
+section>h2 small{display:block;margin-top:8px;font:400 15px/1.4 "Golos Text",system-ui,sans-serif;letter-spacing:0;color:var(--soft)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:28px 36px;padding-top:36px}
+.facts h2{font-size:21px;margin-bottom:8px}
+.row{display:grid;grid-template-columns:8.25rem minmax(0,1fr);gap:0 20px;padding-block:11px}
+.row>div{max-width:70ch}
+.owner h3{color:var(--accent)}.claude h3{color:var(--second)}
+.agreed,.plan{background:var(--field);margin-block:10px;padding:16px 20px;margin-inline:-20px}
+.dropped,.changed{color:var(--soft)}
+.dropped ul,.changed ul{list-style:none;padding:0}
+.dropped li,.changed li{padding-inline-start:1.5em;position:relative}
+.dropped li+li,.changed li+li{margin-top:.2em}
+.dropped li::before{content:"×";position:absolute;inset-inline-start:0;font-weight:600;color:var(--accent)}
+.changed li::before{content:"↻";position:absolute;inset-inline-start:0;color:var(--second)}
+s{text-decoration-thickness:1px;text-decoration-color:var(--accent)}
+.changed s{text-decoration:none}
+.dropped span::before,.changed span::before{content:"— "}
+figure{margin:14px 0 4px;display:flex;flex-wrap:wrap;gap:8px;scroll-margin-top:80px}
+figcaption{flex:1 0 100%;font-size:14px;line-height:1.45;color:var(--soft)}
+button{font:inherit;color:inherit;cursor:pointer}
+figure button{border:0;padding:0;background:none;display:block;border-radius:3px;overflow:hidden}
+figure img{display:block;height:clamp(150px,24vw,210px);width:auto;max-width:100%;object-fit:cover}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+dialog{border:0;padding:0;background:#11161a;color:#ecf0f2;max-width:96vw;max-height:96vh;border-radius:4px}
+dialog::backdrop{background:#0a0e11d9}
+dialog img{display:block;max-width:96vw;max-height:calc(96vh - 64px);margin:auto}
+dialog form{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:8px 8px 8px 16px;font-size:15px;line-height:1.35}
+dialog button{min-height:44px;padding:0 18px;border:0;border-radius:3px;background:#f47d5c;color:#260f08;font-weight:600}
+@media(max-width:600px){body{font-size:16px}.row{grid-template-columns:minmax(0,1fr)}.agreed,.plan{margin-inline:-16px;padding-inline:16px}}
+</style>
+</head>
+<body>
+<header>
+<img src="img/faces.webp" width="2000" height="436" alt="Двадцать непохожих людей из редактора">
+<div><h1>@@title@@</h1>@@intro@@</div>
+</header>
+<nav aria-label="Разделы"><div class="scroll">@@nav@@</div></nav>
+<main>
+@@sections@@
+</main>
+<dialog id="zoom"><img alt=""><form method="dialog"><span></span><button>Закрыть</button></form></dialog>
+<script>
+{
+  const zoom = document.getElementById("zoom");
+  const open = button => {
+    zoom.querySelector("img").src = button.dataset.src;
+    zoom.querySelector("span").textContent = button.closest("figure").querySelector("figcaption").textContent;
+    zoom.showModal();
+  };
+  document.addEventListener("click", e => {
+    const button = e.target.closest("figure button"), link = e.target.closest("a[data-show]");
+    if (button) open(button);
+    else if (link) {
+      e.preventDefault();
+      open(document.getElementById(link.dataset.show).querySelector("button"));
+    } else if (e.target === zoom) zoom.close();
+  });
+}
+</script>
+</body>
+</html>
