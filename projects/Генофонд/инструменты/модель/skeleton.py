@@ -387,7 +387,7 @@ def waist_up(points, neutral, share):
 # девятнадцати людей из двадцати: редкие крайности смотрелись слишком сильными (его же слова). Имена те же, что в core/src/sliders.rs.
 SLIDERS = {
     "shoulders": ([(shoulders, -0.095)], [(shoulders, 0.075)]), "shoulder_slope": ([(slope, -0.16)], [(slope, 0.095)]),
-    "hips": ([(pelvis, -0.125)], [(pelvis, 0.13)]), "leg_length": ([(legs, -0.080)], [(legs, 0.095)]), "neck_length": ([(neck, -0.17)], [(neck, 0.18)]),
+    "hips": ([(pelvis, -0.125)], [(pelvis, 0.13)]), "leg_length": ([(legs, -0.076)], [(legs, 0.088)]), "neck_length": ([(neck, -0.17)], [(neck, 0.18)]),
     "chest_width": ([(cage, -0.13)], [(cage, 0.15)]), "chest_depth": ([(deep, -0.15)], [(deep, 0.19)]), "torso_vshape": ([(arch, 0.13)], [(arch, -0.14)]),
     "sternum": ([(sternum, -0.28)], [(sternum, 0.25)]), "torso_length": ([(loin, -0.55)], [(loin, 0.65)]),
     "arm_length": ([(upperarm, -0.09), (forearm, -0.08)], [(upperarm, 0.09), (forearm, 0.085)]), "forearm": ([(forearm, -0.115)], [(forearm, 0.135)]),

@@ -163,8 +163,8 @@ impl Ruler {
             rule(Size::ChestWidth, vec![near(CHEST, x)]),
             rule(Size::HipWidth, vec![near(HIP, x)]),
             rule(Size::NeckWidth, vec![near(NECK, x)]),
-            // Рука до запястья: с маленькой кистью она иначе получалась длиннее живых.
-            rule(Size::ArmsOverLegs, vec![bone("hand_l", reach), bone("upperarm_l", -reach), bone("thigh_l", -0.37 * y), bone("foot_l", 0.37 * y)]),
+            // Рука до запястья против ноги: у обычного человека рука это 0,655 ноги. Живые отходят от этого на 9–10%.
+            rule(Size::ArmsOverLegs, vec![bone("hand_l", reach), bone("upperarm_l", -reach), bone("thigh_l", -0.655 * y), bone("foot_l", 0.655 * y)]),
         ] };
         ruler.ends = Slider::ALL.into_iter().map(|s| [0, 1].map(|side| ruler.reach(Race::of("human"), s, side))).collect();
         ruler

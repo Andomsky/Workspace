@@ -250,7 +250,7 @@ mod tests {
                     }
                     for (i, (now, was)) in parts(&p).iter().zip(own).enumerate() {
                         let (share, (least, most)) = (now / was, living[k][i]);
-                        assert!((least - 0.02..most + 0.02).contains(&share), "{sex:?}: {} в {share:.3} раза от обычного, у живых {least}…{most}, {set}", names[i]);
+                        assert!((least - 0.005..most + 0.005).contains(&share), "{sex:?}: {} в {share:.3} раза от обычного, у живых {least}…{most}, {set}", names[i]);
                     }
                 }
             }
