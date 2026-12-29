@@ -91,7 +91,7 @@ impl Form {
         let out = sum(&|k| FORWARD[k]) * (1.0 + 0.34 * v(LipsOut)) * (1.0 - 0.38 * aging.bone);
         let plump = |height: f32, usual: f32| (height / usual).powf(0.45);
         let lean = p.signed(AsymSag) * 0.5;
-        let corner = -0.35 + if v(MouthCorners) < 0.0 { 4.0 } else { 3.2 } * v(MouthCorners);
+        let corner = 0.05 + if v(MouthCorners) < 0.0 { 4.0 } else { 3.2 } * v(MouthCorners);
         let droop = 2.4 * aging.droop;
         Form {
             upper: upper * mm,
@@ -170,7 +170,8 @@ impl Lips {
             match ring {
                 0 => own + place(c, LINE) - points[c.points[LINE]],
                 LINE..=EDGE => place(c, ring),
-                _ => own + (place(c, EDGE) - points[c.points[EDGE]]) * SKIN[ring - EDGE - 1],
+                // За углом рта кожа собрана в щель: приподнимаем её, иначе рот продолжался бы тёмной чёрточкой к щеке.
+                _ => own + (place(c, EDGE) - points[c.points[EDGE]]) * SKIN[ring - EDGE - 1] + Vec3::Z * half * 0.055 * ((c.s.abs() - 0.80) / 0.20).clamp(0.0, 1.0),
             }
         })).collect();
         for (c, new) in self.columns.iter().zip(new) {

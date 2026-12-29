@@ -303,7 +303,7 @@ impl Model {
             sleeves: crate::touch::sleeves(&bones, &bone, &weight, corners("skin").to_vec()),
             flanks: Flanks::new(&rest, &bones, &bone, &weight, [&["shirt", "skirt", "trousers"][..], &["skin", "shorts", "top", "suit"]].map(|worn| worn.iter().flat_map(|part| corners(part)).copied().collect())),
             torso: Torso::new(&rest, |i| fat_places[i][4], &layers),
-            legs: { let once = |corners: &[u16]| { let mut out: Vec<usize> = corners.iter().map(|i| *i as usize).collect(); out.sort_unstable(); out.dedup(); out }; Legs::new(&rest, &once(skin), &once(corners("trousers"))) },
+            legs: { let once = |corners: &[u16]| { let mut out: Vec<usize> = corners.iter().map(|i| *i as usize).collect(); out.sort_unstable(); out.dedup(); out }; Legs::new(&rest, &once(skin), &once(corners("trousers")), &once(corners("shorts"))) },
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
             skin: Skin::new(&rest, skin),
@@ -315,6 +315,11 @@ impl Model {
                 Taut::new(corners("trousers"), 14, 3, |i| 0.2 * ((rest[i].y + 1.3) / 0.6).min((1.62 - rest[i].y) / 0.15).clamp(0.0, 1.0)),
                 // Тунику уже натянул `Torso::span`, здесь только разглаживаем её сетку. Поднимать впадины нельзя: над
                 // ремнём ткань раздувалась бы уступом. Рукава не трогаем.
+                // На груди толстая ткань натянута от вершины к вершине и вниз: острых кончиков и заломов сбоку под ней не видно.
+                Taut::new(corners("shirt"), 9, 4, |i| {
+                    let p = rest[i];
+                    edge[i].min(0.2 * (-((p.x.abs() - 0.78) / 0.62).powi(2) - ((p.y - 3.62) / 0.46).powi(2)).exp() * ((p.z - 0.35) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))
+                }),
                 Taut::new(corners("shirt"), 0, 10, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
             ].into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),

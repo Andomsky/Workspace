@@ -74,9 +74,9 @@ def feet(points, neutral, share):
 
 # Линия от шеи к плечу, как видно спереди: сантиметров от середины и высота над полом в позе А, рост 177 и 164. В стойке
 # ключица опускается, и плечевая точка встаёт на свои 0,817 роста. Наклон 22 градуса: из длины плеча (15,1 и 13,5 см) и
-# ширины между плечевыми точками в ANSUR II. В MakeHuman у мужчин было 36, шея выглядела перекачанной, а плечи опущенными.
+# ширины между плечевыми точками в ANSUR II. Голова в игре на 4,5% крупнее, подбородок ниже, поэтому женские плечи опущены ещё на сантиметр. В MakeHuman у мужчин было 36, шея выглядела перекачанной, а плечи опущенными.
 SHOULDER = {"male": [(7.2, 152.0), (8.4, 150.9), (10, 150.0), (12, 149.2), (14, 148.5), (16, 147.8), (18, 147.1), (20.4, 145.9)],
-            "female": [(6.2, 140.8), (7.4, 139.6), (9, 138.6), (11, 137.9), (13, 137.2), (15, 136.6), (17, 135.6), (18.1, 134.9)]}
+            "female": [(6.2, 140.6), (7.4, 139.2), (9, 138.0), (11, 137.1), (13, 136.3), (15, 135.6), (17, 134.6), (18.1, 133.9)]}
 NECK = {"male": [(0.862, 6.7), (0.872, 6.1), (0.885, 5.85)], "female": [(0.864, 5.6), (0.874, 5.05), (0.886, 4.8)]}      # полуширина шеи по высотам, см
 
 
@@ -182,7 +182,7 @@ def hand(points, neutral, share):
         wrist, sign = limbs.joint(points, f"hand_{side}"), 1 if side == "l" else -1
         elbow = limbs.joint(points, f"lowerarm_{side}")
         beyond = (points - wrist) @ (wrist - elbow) / np.linalg.norm(wrist - elbow)
-        out += (points - wrist) * share * ((np.sign(neutral[:, 0]) == sign) * ramp(-0.35, 0.15, beyond) * arm_share(neutral))[:, None]
+        out += (points - wrist) * share * ((np.sign(neutral[:, 0]) == sign) * ramp(-0.05, 0.45, beyond) * arm_share(neutral))[:, None]
     return out
 
 
@@ -215,7 +215,10 @@ def _wide(points, neutral, share, level, reach=1.0):
 
 CAGE = lambda y: np.interp(y, [2.0, 2.7, 3.2, 4.5, 5.2, 5.5], [0, 0.85, 1, 1, 0.35, 0])
 ARCH = lambda y: np.interp(y, [2.0, 2.55, 3.0, 3.7, 4.3], [0, 1, 0.9, 0.25, 0])
-PELVIS = lambda y: np.interp(y, [-3.2, -1.5, -0.2, 0.6, 1.4, 1.9, 2.5, 3.0], [0, 0.22, 0.58, 0.68, 0.92, 1, 0.35, 0])
+# Самое широкое у таза это гребни и вертелы. За ним идут и бёдра, и талия: по обмерам на лишний сантиметр таза при том же росте и
+# весе талия шире на 0,54 см у мужчин и на 0,36 у женщин, обхват бедра больше на 0,6, а клетка прежняя.
+_PELVIS = PchipInterpolator([-3.2, -1.5, -0.2, 0.6, 1.2, 1.7, 2.1, 2.6, 3.1, 3.7], [0, 0.30, 0.74, 0.92, 1, 0.84, 0.58, 0.40, 0.20, 0])
+PELVIS = lambda y: _PELVIS(np.clip(y, -3.2, 3.7))
 
 
 def cage(points, neutral, share):
@@ -247,12 +250,20 @@ def pelvis(points, neutral, share):
 
 
 def loin(points, neutral, share):
-    """Поясница длиннее: рёбра дальше от таза. Доля от расстояния между ними, оно всего 5–6 см."""
+    """Поясница длиннее: рёбра дальше от таза. Доля от расстояния между ними, оно всего 5–6 см. У короткой поясницы и талия
+    мельче: тот же прогиб на меньшей высоте выглядел бы ступенькой, поэтому силуэт у таких людей прямее."""
     y = neutral[:, 1]
     gap = points[SKIN][np.abs(neutral[SKIN, 1] - 2.60) < 0.1][:, 1].mean() - points[SKIN][np.abs(neutral[SKIN, 1] - 1.95) < 0.1][:, 1].mean()
     out = np.zeros_like(points)
     out[:, 1] = gap * share * np.maximum(ramp(1.75, 2.85, y) * (1 - arm_share(neutral)), arm_share(neutral))
-    return same_height(points, neutral, out, 2.9)
+    out = same_height(points, neutral, out, 2.9)
+    if share < 0:
+        body = SKIN[ARM[SKIN] < 0.02]
+        level = np.arange(1.3, 3.45, 0.1)
+        wide = np.array([np.sort(np.abs(points[body][np.abs(neutral[body, 1] - a) < 0.12, 0]))[-4:].mean() for a in level])
+        dent = np.maximum(np.interp(level, level[[0, -1]], wide[[0, -1]]) - wide, 0) / wide
+        out[:, 0] -= points[:, 0] * 0.7 * share * np.interp(y, level, dent, left=0, right=0) * (1 - arm_share(neutral))
+    return out
 
 
 def neck(points, neutral, share):
@@ -330,12 +341,12 @@ def waist_up(points, neutral, share):
 # взят с запасом в полтора раза: владелец просил черты слегка утрированные, иначе ступени ползунка не различить на глаз.
 # Имена те же, что в core/src/sliders.rs.
 SLIDERS = {
-    "shoulders": ([(shoulders, -0.17)], [(shoulders, 0.17)]), "shoulder_slope": ([(slope, -0.26)], [(slope, 0.46)]),
-    "hips": ([(pelvis, -0.20)], [(pelvis, 0.23)]), "leg_length": ([(legs, -0.125)], [(legs, 0.125)]), "neck_length": ([(neck, -0.42)], [(neck, 0.45)]),
+    "shoulders": ([(shoulders, -0.125)], [(shoulders, 0.13)]), "shoulder_slope": ([(slope, -0.24)], [(slope, 0.36)]),
+    "hips": ([(pelvis, -0.145)], [(pelvis, 0.165)]), "leg_length": ([(legs, -0.125)], [(legs, 0.125)]), "neck_length": ([(neck, -0.30)], [(neck, 0.36)]),
     "chest_width": ([(cage, -0.17)], [(cage, 0.18)]), "chest_depth": ([(deep, -0.21)], [(deep, 0.23)]), "torso_vshape": ([(arch, 0.16)], [(arch, -0.18)]),
     "sternum": ([(sternum, -0.34)], [(sternum, 0.30)]), "torso_length": ([(loin, -0.55)], [(loin, 0.65)]),
     "arm_length": ([(upperarm, -0.12), (forearm, -0.10)], [(upperarm, 0.12), (forearm, 0.10)]), "forearm": ([(forearm, -0.14)], [(forearm, 0.15)]),
-    "hand_size": ([(hand, -0.16)], [(hand, 0.17)]), "foot_size": ([(feet, -0.15)], [(feet, 0.16)]), "bone_thick": ([(thick, -0.20)], [(thick, 0.25)]),
+    "hand_size": ([(hand, -0.16)], [(hand, 0.17)]), "foot_size": ([(feet, -0.15)], [(feet, 0.16)]), "bone_thick": ([(thick, -0.115)], [(thick, 0.135)]),
     "leg_stance": ([(knees, -0.38)], [(knees, 0.32)]), "waist": ([(waist, -0.17)], [(waist, 0.18)]), "waist_height": ([(waist_up, 0.06)], [(waist_up, -0.06)]),
 }
 

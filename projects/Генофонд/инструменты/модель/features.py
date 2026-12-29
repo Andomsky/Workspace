@@ -451,7 +451,7 @@ def _chin_aside(h, mm):
 # Главные черты слегка утрированы: владелец просил, чтобы лица было легко различать, а пять ступеней ползунка видно на глаз. Даже
 # так край ползунка не дальше трёх обычных отклонений у живых людей (limits.py).
 BOLD = {"face_length": 1.40, "forehead_height": 1.60, "jaw_width": 1.35, "cheekbones": 1.35, "chin_shape": 1.25, "chin_forward": 1.40, "nose_length": 1.30, "nose_bridge": 1.20,
-        "nose_tip": 1.15, "mouth_width": 1.30, "eye_spacing": 1.25, "eye_height": 1.30, "eyelid": 1.15, "mouth_height": 1.25, "nose_forward": 1.35, "nose_height": 1.25}
+        "nose_tip": 1.15, "mouth_width": 1.30, "eye_spacing": 1.25, "eye_size": 1.30, "eye_height": 1.30, "eyelid": 1.15, "mouth_height": 1.25, "nose_forward": 1.35, "nose_height": 1.25}
 _cache = {}
 
 

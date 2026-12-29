@@ -52,6 +52,11 @@ pub const KINDS: [Kind; 14] = [
     kind("Рукодельник", [6.0, 26.0], -4.0, [38.0, 30.0, 28.0, 32.0, 54.0, 28.0, 32.0, 28.0]),
 ];
 
+/// Какая часть перекоса типа достаётся случайному человеку: мужчины, женщины. Решение владельца 29.12: нагрузка у случайных
+/// людей ровная по всему телу. С полным перекосом выходили накачанные плечи у женщин и толстые руки при узких плечах. В редакторе
+/// тип по-прежнему действует целиком.
+const EVEN: [f32; 2] = [0.34, 0.26];
+
 /// Даёт случайному человеку тип нагрузки, чуть свой у каждого. Возвращает прибавку к общей силе.
 pub fn settle(p: &mut Person, random: &mut Random) -> f32 {
     let sex = (p.sex == Sex::Female) as usize;
@@ -61,7 +66,7 @@ pub fn settle(p: &mut Person, random: &mut Random) -> f32 {
         at < 0.0
     }).unwrap_or(&KINDS[0]);
     for (slider, value) in PLACES.into_iter().zip(kind.places) {
-        p.set(slider, random.bell(value, 5.0).clamp(4.0, 97.0).round());
+        p.set(slider, random.bell(50.0 + (value - 50.0) * EVEN[sex], 3.0).clamp(30.0, 70.0).round());
     }
     kind.strong
 }
@@ -84,8 +89,21 @@ mod tests {
     fn random_people_get_different_loads() {
         let mut random = Random::new(4);
         let people: Vec<Person> = (0..400).map(|_| random.person()).collect();
-        let backs = people.iter().filter(|p| p.get(Slider::TrainBack) > 70.0).count();
-        let legs = people.iter().filter(|p| p.get(Slider::TrainLegs) > 75.0).count();
+        let backs = people.iter().filter(|p| p.get(Slider::TrainBack) > 57.0).count();
+        let legs = people.iter().filter(|p| p.get(Slider::TrainLegs) > 57.0).count();
         assert!((60..300).contains(&backs) && (40..220).contains(&legs), "спина у {backs}, ноги у {legs}");
+    }
+
+    /// Ни у кого из случайных людей одно место не накачано в отрыве от остальных.
+    #[test]
+    fn random_people_are_loaded_evenly() {
+        let mut random = Random::new(9);
+        for _ in 0..600 {
+            let p = random.person();
+            let of = PLACES.map(|s| p.get(s));
+            let (low, high) = (of.iter().copied().fold(f32::MAX, f32::min), of.iter().copied().fold(f32::MIN, f32::max));
+            assert!(high - low < 38.0, "разница между местами {:.0}", high - low);
+            assert!(p.sex == Sex::Male || p.get(Slider::TrainShoulders) < 64.0, "плечи женщины накачаны на {:.0}", p.get(Slider::TrainShoulders));
+        }
     }
 }

@@ -364,9 +364,47 @@ def bodies():
         shapes[f"base-{sex}-{age}"] = delta + sockets(mh.BASE + delta) - neutral - socket
         # Жир прячет кости локтя, запястья и колена, у худых они торчат сильнее.
         shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
+        if age in ("young", "old"):
+            for form in ("fat", "muscle", "thin"):
+                shapes[f"{form}-{sex}-{age}"] *= living(here, sex, form, wrists)[:, None]
+            if sex == "female":                          # тяжёлая грудь ниже: её вершина около середины плеча
+                turn, y = trunk.chart(here)
+                shapes[f"fat-{sex}-{age}"][:, 1] -= 0.24 * np.exp(-(turn / 46) ** 2 - ((y - 3.80) / 0.62) ** 2) * (1 - ramp(0.02, 0.40, trunk._arms))
+            # Последним выравниваем силуэт бёдер: у обычного человека и у каждой формы, значит, и у всех между ними.
+            usual = hips_even(mh.BASE + delta, here, sex)
+            shapes[f"base-{sex}-{age}"] += usual
+            for form in ("fat", "muscle", "thin"):
+                shapes[f"{form}-{sex}-{age}"] += hips_even(mh.BASE + delta + usual + shapes[f"{form}-{sex}-{age}"], here, sex)
         if age in ("baby", "child"):                      # у взрослых худоба сама открывает кость: см. muscles.py
             shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
     return here, socket, shapes, corners
+
+
+def hips_even(points, here, sex):
+    """От талии до колена без ступенек: сначала гладим пах, потом ведём наружную линию одной дугой. Одежда идёт за кожей."""
+    skin = np.zeros(len(points), bool)
+    skin[trunk.BODY[trunk.BODY < 13380]] = True
+    move = trunk.groin(points, here)
+    move = move + trunk.hip_line(points + move, here, sex)
+    return np.where(skin[:, None], move, trunk.spread(here, move, skin))
+
+
+def living(here, sex, form, wrists):
+    """Какая доля прибавки остаётся: MakeHuman полнит и качает не там, где живые люди (ANSUR II, 6068 человек).
+
+    Верх спины у полных женщин уходил назад на 9 см, а поясница на 4: выходил горб. У живых жир там лежит ровно. Запястье от
+    40 лишних килограммов толще всего на полтора сантиметра, а не на шесть, от силы не толстеет вовсе."""
+    turn, y = trunk.chart(here)
+    tip = {"fat": 0.28 if sex == "female" else 0.40, "muscle": 0.22, "thin": 0.70}[form]
+    out = 1 - (1 - tip) * np.clip(wrists, 0, 1)
+    if form == "fat":
+        back = ramp(92, 138, turn) * (1 - ramp(0.10, 0.60, trunk._arms))
+        keep = np.interp(y, [1.6, 2.2, 2.6, 3.0, 4.2, 4.8, 5.3, 5.7], [1, 0.78, 0.55, 0.50, 0.52, 0.58, 0.80, 1] if sex == "female" else [1, 0.95, 0.84, 0.82, 0.80, 0.82, 0.92, 1])
+        out *= 1 - (1 - keep) * back
+        if sex == "female":
+            # Талия полнеет быстрее бёдер: 11,6 см в ширину против 8,5 на те же 44 кг. Без этого под ней выходил резкий уступ.
+            out *= 1 + 0.55 * np.exp(-((turn - 86) / 34) ** 2) * ramp(1.55, 2.15, y) * (1 - ramp(2.9, 3.6, y)) * (1 - ramp(0.02, 0.40, trunk._arms))
+    return out
 
 
 def faces(here, socket, shapes, corners):
@@ -378,9 +416,9 @@ def faces(here, socket, shapes, corners):
         for age in ("young", "old"):
             own = {kind: shapes[f"{kind}-{sex}-{age}"] for kind in TYPES[:2]}
             own["european"] = -sum(own.values())
-            fits = {kind: face.fit(here + socket + shapes[f"base-{sex}-{age}"] + move, marks, sex, kind, age == "old") for kind, move in own.items()}
+            fits = {kind: face.fit(here + socket + shapes[f"base-{sex}-{age}"] + move, marks, sex, kind, closed_eyes(), age == "old") for kind, move in own.items()}
             middle = sum(fits.values()) / 3
-            shapes[f"base-{sex}-{age}"] = shapes[f"base-{sex}-{age}"] + middle + face.relaxed(closed_eyes())
+            shapes[f"base-{sex}-{age}"] = shapes[f"base-{sex}-{age}"] + middle
             for kind in TYPES[:2]:
                 shapes[f"{kind}-{sex}-{age}"] = shapes[f"{kind}-{sex}-{age}"] + fits[kind] - middle
     # Основа взрослого сдвинулась, а наклон глаз у человека один на всю жизнь: подгоняем под него детей и стариков.

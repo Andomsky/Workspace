@@ -73,15 +73,16 @@ pub struct Race {
 /// Дальше стольких отклонений размер не уходит: внутри укладываются 99,7% людей.
 pub const LIMIT: f32 = 3.0;
 
-/// Отклонения взяты по памяти из норм Фаркаша и округлены, см. KNOWLEDGE.md.
+/// Ширины, высоты, нос, глаза, рот и ухо: средний разброс внутри 26 народов у Фаркаша и соавторов (2005), свод черепа по ANSUR II.
+/// Остальное округлено, таких обмеров нет. Подробно в KNOWLEDGE.md.
 pub const HUMAN: Race = Race {
     id: "human",
     name: "Люди",
     spread: &[
-        (Size::FaceHeight, 5.3), (Size::HeadWidth, 4.5), (Size::CheekWidth, 5.0), (Size::JawWidth, 6.0), (Size::ChinForward, 3.3),
-        (Size::NoseHeight, 3.2), (Size::NoseWidth, 2.4), (Size::NoseForward, 1.9), (Size::TipUp, 1.5), (Size::EyeLength, 1.3), (Size::EyeSpacing, 2.6),
-        (Size::MouthWidth, 3.3), (Size::EarLength, 3.8), (Size::EarUp, 1.7),
-        (Size::Crown, 4.5), (Size::CrownWidth, 4.0), (Size::ForeheadForward, 3.2), (Size::BrowForward, 1.5), (Size::ChinHeight, 3.4),
+        (Size::FaceHeight, 6.4), (Size::HeadWidth, 4.5), (Size::CheekWidth, 5.6), (Size::JawWidth, 5.6), (Size::ChinForward, 3.3),
+        (Size::NoseHeight, 3.9), (Size::NoseWidth, 2.6), (Size::NoseForward, 1.9), (Size::TipUp, 1.5), (Size::EyeLength, 2.2), (Size::EyeSpacing, 2.9),
+        (Size::MouthWidth, 3.9), (Size::EarLength, 3.8), (Size::EarUp, 1.7),
+        (Size::Crown, 5.0), (Size::CrownWidth, 5.0), (Size::ForeheadForward, 3.2), (Size::BrowForward, 1.5), (Size::ChinHeight, 3.4),
         (Size::CheekFull, 3.4), (Size::CheekForward, 2.0), (Size::MouthOverNose, 3.6), (Size::CheekOverJaw, 5.0), (Size::CheekOverFull, 4.0),
     ],
     without: &[Slider::EarPointed],

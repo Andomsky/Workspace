@@ -2,7 +2,7 @@
 
 Меряет лицо в миллиметрах на краях каждого ползунка и сравнивает с тем, что бывает
 у людей: среднее плюс-минус три стандартных отклонения (так укладываются 99,7% людей).
-Отклонения взяты по памяти из норм Фаркаша (Farkas, 1994) и округлены.
+Отклонения: средний разброс внутри 26 народов (Farkas и др., 2005), остальное округлено. Те же числа в core/src/race.rs.
 
 Запуск: python3 limits.py
 """
@@ -19,11 +19,11 @@ MARKS = {
 }
 # Ползунок -> (измерение, как мерить, отклонение у людей в мм).
 LIMITS = {
-    "face_length": ("высота лица", lambda m: m("n", "gn", 1), 5.3), "jaw_width": ("ширина челюсти", lambda m: m.widest(6.38, 6.80), 6.0),
-    "forehead_height": ("темя над переносицей", lambda m: m("v", "n", 1), 7.0), "cheekbones": ("ширина скул", lambda m: m.widest(6.95, 7.20), 5.0),
-    "chin_forward": ("выступ подбородка", lambda m: m("pg", "sn", 2), 4.0), "nose_length": ("высота носа", lambda m: m("n", "sn", 1), 3.2),
-    "nose_width": ("ширина носа", lambda m: m.wide("al"), 2.4), "eye_size": ("длина глазной щели", lambda m: m("ex", "en", 0), 1.3),
-    "eye_spacing": ("между глазами", lambda m: m.wide("en"), 2.6), "mouth_width": ("ширина рта", lambda m: m.wide("ch"), 3.3),
+    "face_length": ("высота лица", lambda m: m("n", "gn", 1), 6.4), "jaw_width": ("ширина челюсти", lambda m: m.widest(6.38, 6.80), 5.6),
+    "forehead_height": ("темя над переносицей", lambda m: m("v", "n", 1), 7.0), "cheekbones": ("ширина скул", lambda m: m.widest(6.95, 7.20), 5.6),
+    "chin_forward": ("выступ подбородка", lambda m: m("pg", "sn", 2), 4.0), "nose_length": ("высота носа", lambda m: m("n", "sn", 1), 3.9),
+    "nose_width": ("ширина носа", lambda m: m.wide("al"), 2.6), "eye_size": ("длина глазной щели", lambda m: m("ex", "en", 0), 2.2),
+    "eye_spacing": ("между глазами", lambda m: m.wide("en"), 2.9), "mouth_width": ("ширина рта", lambda m: m.wide("ch"), 3.9),
     "ear_size": ("длина уха", lambda m: m.ear(1), 3.8), "ear_height": ("сдвиг уха вверх", lambda m: m.ear_place(1), 1.7),
     "ear_position": ("сдвиг уха вперёд", lambda m: m.ear_place(2), 1.4), "nose_forward": ("вылет носа", lambda m: m("prn", "fix", 2), 1.9),
     "head_width": ("ширина лба", lambda m: m.wide("ft"), 4.5), "eye_height": ("высота глаз", lambda m: m.lids(), 1.8),

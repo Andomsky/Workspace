@@ -74,6 +74,15 @@ const BUILD: [&[(Slider, f32)]; 5] = {
     ]
 };
 
+/// Кости тела у случайных людей: обычное значение у мужчин и женщин и какая часть отклонения остаётся. Шаблоны телосложения
+/// яркие, и вместе с личным отклонением разброс выходил вдвое-втрое шире, чем у живых людей одного роста и веса (ANSUR II):
+/// плечи у ушей, плечи шире дверей, запястья толще предплечий.
+const BONES: [(Slider, [f32; 2], f32); 10] = {
+    use Slider::*;
+    [(Shoulders, [45.0, 44.0], 0.52), (ShoulderSlope, [50.0, 55.0], 0.75), (NeckLength, [50.0, 54.0], 0.70), (NeckWidth, [50.0, 48.0], 0.90), (BoneThick, [50.0, 46.0], 0.80),
+     (ChestWidth, [50.0, 48.0], 0.65), (ChestDepth, [50.0, 50.0], 0.80), (Hips, [50.0, 50.0], 0.70), (LegLength, [50.0, 50.0], 0.75), (TorsoVshape, [52.0, 52.0], 0.80)]
+};
+
 /// Личное отклонение: обычный разброс вокруг шаблона. Кости меняются мало, веки, брови и губы
 /// свободнее: разнообразия от них много, а лицо не портится.
 fn own_spread(s: Slider) -> f32 {
@@ -177,6 +186,10 @@ pub fn dress(p: &mut Person, random: &mut Random) {
         let together: f32 = BUILD.iter().zip(build).flat_map(|(b, own)| b.iter().filter(|(x, _)| *x == s).map(move |(_, k)| k * own)).sum();
         let shift = (together + random.bell(0.0, own_spread(s))).clamp(-20.0, 20.0);
         p.set(s, (p.get(s) + shift).round());
+    }
+    for (s, usual, keep) in BONES {
+        let middle = usual[(p.sex == Sex::Female) as usize];
+        p.set(s, (middle + (p.get(s) - 50.0) * keep).round());
     }
     calm(p);
 }

@@ -197,8 +197,8 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
     let sun = Mat4::orthographic_rh(-radius, radius, -radius, radius, 0.1, 60.0)
         * Mat4::look_at_rh(centre + from * 30.0, centre, Vec3::Y);
 
-    let lips = skin * Vec3::new(0.85, 0.42, 0.46) + Vec3::new(0.035, 0.0, 0.008);
-    let brows = (0.013 + 0.040 * part(Slider::BrowThickness)) * (0.90 + 0.18 * male) * (1.0 - 0.30 * child);
+    let lips = skin * Vec3::new(0.76, 0.33, 0.33) + Vec3::new(0.030, 0.0, 0.004);
+    let brows = (0.013 + 0.042 * part(Slider::BrowThickness)) * (0.88 + 0.20 * male) * (1.0 - 0.30 * child);
     // При 0 брови прямые, при 100 крутая дуга. У мужчин и у монголоидов дуга положе.
     let [_, asian, _] = p.base(Part::Brows);
     let rise = three(p.get(Slider::BrowCurve), [0.004, (0.044 - 0.016 * male) * (1.0 - 0.40 * asian), 0.092]);
@@ -210,7 +210,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         sun: with(from, camera.yaw),
         eye: with(camera.eye(), time),
         skin: with(skin, (0.15 + 0.95 * part(Slider::Blush)) * (1.0 + 0.25 * child)),
-        lips: with(lips, (0.34 + 0.66 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
+        lips: with(lips, (0.46 + 0.54 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
         hair: with(hair, eyes.closed),
         iris: with(iris_color(p), shape.head_scale),
         shirt: with(shirt, (outfit == Outfit::Dressed) as u8 as f32),
@@ -218,7 +218,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         boots: with(boots, ((shape.belly - 0.4) / 1.0).clamp(0.0, 1.0)),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), (outfit == Outfit::Linen && p.sex == Sex::Female) as u8 as f32),
         // У монголоидов бровь у носа лежит ниже, и при том же наклоне взгляд выходил сердитым.
-        brow: [brows, rise, 0.07 * p.signed(Slider::BrowAngle) - 0.012 * asian, 0.578 + 0.07 * p.signed(Slider::BrowLength)],
+        brow: [brows, rise, 0.07 * p.signed(Slider::BrowAngle) - 0.012 * asian + 0.016 * male, 0.578 + 0.07 * p.signed(Slider::BrowLength)],
         brow_more: [
             three(p.get(Slider::BrowSpacing), [0.012, 0.106 - 0.018 * male, 0.165]),
             (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),
@@ -237,7 +237,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, part(Slider::MolePlace), if albinism::kind(p) < 2 { albinism::amount(p) } else { 0.0 }]],
         // Косоглазие: куда ещё повёрнуты правый и левый глаз.
         squint: { let [right, left] = squint::angles(p); [right[0].sin(), right[1].sin(), left[0].sin(), left[1].sin()] },
-        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), 0.0]] },
+        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), -0.020 * male * (1.0 - child)]] },
         patch_reach: shape.patches.reach.to_array(),
         patch_centres: shape.patches.centres.map(|c| c.to_array()),
         patch_cloud: shape.patches.cloud.to_array(),

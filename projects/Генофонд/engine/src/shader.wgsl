@@ -42,11 +42,11 @@ struct Scene {
 @group(1) @binding(5) var root_map: texture_2d<f32>;
 @group(1) @binding(6) var anatomy_map: texture_2d<f32>;
 
-const SUN_COLOR = vec3f(1.30, 1.20, 1.06);
-const FILL_COLOR = vec3f(0.26, 0.30, 0.36);
+const SUN_COLOR = vec3f(1.62, 1.42, 1.17);
+const FILL_COLOR = vec3f(0.12, 0.145, 0.19);
 /// Слабый свет с дальней стороны сбоку: он отделяет тело от фона.
 const BEHIND = vec3f(-0.66, 0.34, -0.67);
-const BEHIND_COLOR = vec3f(0.30, 0.33, 0.38);
+const BEHIND_COLOR = vec3f(0.36, 0.41, 0.48);
 /// Седой волос и доля волос, которая седеет. Те же числа в engine/src/look.rs.
 const GRAY = vec3f(0.60, 0.59, 0.58);
 const GRAYED = 0.95;
@@ -368,7 +368,7 @@ fn lit(s: Surface, normal: vec3f, world: vec3f) -> vec3f {
     let key = max((vec3f(d) + s.wrap) / (1.0 + s.wrap), vec3f(0.0)) * mix(vec3f(shade), vec3f(1.0), s.wrap * 0.35);
     let facing = max(dot(n, v), 0.0);
     let front = max(dot(n, normalize(v + vec3f(0.0, 0.25, 0.0))), 0.0);
-    let sky = mix(vec3f(0.205, 0.185, 0.175), vec3f(0.40, 0.425, 0.46), n.y * (1.0 - s.soft) * 0.5 + 0.5);
+    let sky = mix(vec3f(0.115, 0.095, 0.088), vec3f(0.26, 0.29, 0.335), n.y * (1.0 - s.soft) * 0.5 + 0.5);
     // У живой ткани и тень тёплая: красный свет рассеивается под поверхностью дальше синего.
     let warm = 1.0 + (s.wrap - dot(s.wrap, vec3f(1.0 / 3.0))) * 1.3;
     let body = s.color * (key * SUN_COLOR * 0.95 * mix(0.45, 1.0, s.ao) + (sky + front * FILL_COLOR + max(dot(n, with_viewer(BEHIND)), 0.0) * BEHIND_COLOR) * s.ao * warm);
@@ -518,14 +518,14 @@ fn brow(p: vec3f) -> f32 {
     let rise = scene.brow.y;
     let before = max(0.60 - t, 0.0) / 0.60;
     let past = max(t - 0.60, 0.0) / 0.40;
-    let line = 7.555 - 0.35 * rise + rise * (1.0 - before * before) - (0.014 + 0.72 * rise) * pow(past, 1.8) + scene.brow.z * (t - 0.45);
-    let half = scene.brow.x * (0.66 + 0.34 * smoothstep(0.0, 0.25, t)) * (1.0 - 0.88 * smoothstep(0.32, 1.0, t));
+    let line = 7.555 + scene.freckles[1].w - 0.35 * rise + rise * (1.0 - before * before) - (0.014 + 0.72 * rise) * pow(past, 1.8) + scene.brow.z * (t - 0.45);
+    let half = scene.brow.x * (0.66 + 0.34 * smoothstep(0.0, 0.25, t)) * (1.0 - 0.82 * smoothstep(0.45, 1.0, t));
     // Волоски у носа растут вверх, дальше ложатся к виску. У носа бровь тоньше и мягче, но не рвётся на отдельные чёрточки.
     let lie = mix(35.0, 95.0, smoothstep(0.0, 0.35, t));
     let strokes = noise(vec2f(x * 110.0 - (p.y - line) * lie, (p.y - line) * 24.0));
     let ends = smoothstep(-0.05, 0.10, u + 0.05 * (strokes - 0.5)) * (1.0 - smoothstep(0.80, 0.98, u));
     let d = abs(p.y - line);
-    return ends * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes), half * (0.80 + 0.40 * strokes) + 0.005, d));
+    return ends * mix(0.55, 1.0, smoothstep(0.0, 0.22, t)) * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes), half * (0.80 + 0.40 * strokes) + 0.005, d));
 }
 
 /// Насколько точка внутри зон роста: волосы, щетина на голове и на лице, борода, усы. Больше 0 внутри,
@@ -683,6 +683,24 @@ fn lip_relief(p: vec2f) -> f32 {
     let wide = smoothstep(0.22, 0.60, noise(vec2f(fan * 58.0 + 11.0, away * 6.0)));
     let thin = smoothstep(0.20, 0.66, noise(vec2f(fan * 122.0, away * 11.0 + 5.0)));
     return wide * 0.60 + thin * 0.40;
+}
+
+/// Лепка лица цветом, как у художников по игровым моделям: ямка у крыла носа, ноздри, складка под нижней губой, уголки рта,
+/// желобок над губой, глазницы. В сетке эти места есть, но они мельче её граней. Возвращает, насколько там темнее.
+fn painted(p: vec3f, reach: f32) -> f32 {
+    if (p.z < 0.85) { return 0.0; }
+    let q = vec2f(abs(p.x), p.y);
+    // Бороздка огибает крыло носа сверху и сзади.
+    let round = length((q - vec2f(0.098, 6.985)) / vec2f(0.082, 0.085));
+    let wing = exp(-pow((round - 1.0) / 0.27, 2.0)) * smoothstep(0.085, 0.125, q.x) * smoothstep(6.90, 6.96, q.y) * (1.0 - smoothstep(7.05, 7.10, q.y));
+    let nostril = spot(q, vec2f(0.068, 6.925), vec2f(0.034, 0.020)) * smoothstep(1.36, 1.42, p.z);
+    let under_nose = spot(q, vec2f(0.0, 6.885), vec2f(0.085, 0.030));
+    let under_lip = spot(q, vec2f(0.0, 6.560), vec2f(0.130, 0.030));
+    let corner = spot(q, vec2f(0.264, 6.768), vec2f(0.030, 0.022));
+    let philtrum = spot(q, vec2f(0.0, 6.862), vec2f(0.017, 0.030));
+    let fold = exp(-pow((q.x - mix(0.275, 0.175, smoothstep(6.74, 7.00, q.y))) / 0.022, 2.0)) * smoothstep(6.74, 6.86, q.y) * (1.0 - smoothstep(6.92, 7.04, q.y));
+    let socket = spot(q, vec2f(0.150, 7.455), vec2f(0.060, 0.050)) + 0.55 * spot(q, vec2f(0.285, 7.300), vec2f(0.140, 0.022));
+    return min(0.40 * wing + 0.90 * nostril + 0.18 * under_nose + 0.42 * under_lip + 0.26 * corner + 0.20 * philtrum + 0.16 * fold + 0.40 * socket, 1.0) * smoothstep(0.98, 1.10, reach);
 }
 
 /// Пигментные пятна: проступают по одному, растут и темнеют с годами.
@@ -943,7 +961,10 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     // Без пигмента кожа молочно-белая, чуть розовая: одинаковая у людей любого тона.
     let pale = bleached(p);
     let whitened = vec3f(0.84, 0.66, 0.58);
-    var color = mix(scene.skin.rgb, whitened, pale);
+    // На ярком свету светлая кожа выгорала бы в бледно-розовый пластик: берём её темнее и гуще.
+    let fair = smoothstep(0.08, 0.50, dot(scene.skin.rgb, vec3f(0.3, 0.6, 0.1)));
+    let depth = mix(vec3f(0.94, 0.92, 0.90), vec3f(0.80, 0.735, 0.68), fair);
+    var color = mix(scene.skin.rgb * depth, whitened * 0.92, pale);
     var mirror = 0.024;                                                       // кожа отражает около 2,5% света
     var rough = 0.60 + 0.10 * scene.age.y;                                    // с годами суше
     var normal = normalize(in.normal);
@@ -966,10 +987,12 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         rough -= 0.10 * min(oily, 1.0);
         // Соседние пиксели кожи чуть разного тона, иначе она выглядит литой.
         let tone_ = hash(floor(head_uv * SKIN_PIXELS) + 0.5);
-        color *= 1.0 + 0.045 * (tone_ - 0.5) + 0.05 * (noise3(p * 6.0) - 0.5);
+        color *= 1.0 + 0.10 * (tone_ - 0.5) + 0.10 * (noise3(p * 6.0) - 0.5);
+        // Кровь под кожей лежит неровно: где-то розовее, где-то желтее.
+        color *= mix(vec3f(0.98, 1.03, 1.02), vec3f(1.04, 0.93, 0.92), noise3(p * 13.0 + vec3f(5.0)));
         let warm = scene.skin.w * (spot(side, vec2f(0.40, 7.00), vec2f(0.20, 0.16)) * 0.75 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.12, 0.10)) * 0.65
-                 + in.masks.z * 0.55 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.25);
-        color *= mix(vec3f(1.0), vec3f(1.10, 0.66, 0.62), clamp(warm, 0.0, 0.9));
+                 + in.masks.z * 0.65 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.35 + spot(side, vec2f(0.29, 7.31), vec2f(0.15, 0.04)) * 0.30);
+        color *= mix(vec3f(1.0), vec3f(1.06, 0.60, 0.54), clamp(warm * 1.15, 0.0, 0.9));
         color *= mix(vec3f(1.0), vec3f(0.88, 0.76, 0.76), in.masks.y * 0.55);
         color *= 1.0 - 0.10 * spot(side, vec2f(0.20, 7.28), vec2f(0.10, 0.05));
         // Доля пути от линии рта (0) до края красной каймы (1). Край чуть неровный: кожа переходит
@@ -979,6 +1002,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let ragged = 0.10 * (noise(vec2f(p.x * 90.0, p.y * 60.0)) - 0.5);
         let lips = 1.0 - smoothstep(0.93, 1.07, reach + ragged);
         color *= 1.0 + 0.05 * exp(-pow((reach - 1.22) / 0.12, 2.0)) * f32(above);
+        color *= mix(vec3f(1.0), vec3f(0.42, 0.27, 0.23), painted(p, reach));
         if (lips > 0.0) {
             let away = from_mouth_line(p.xy);
             // Издалека бороздки мельче пикселя: гасим их, чтобы не рябило.
@@ -989,7 +1013,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
             let across = (lip_relief(p.xy + vec2f(e, 0.0)) - lip_relief(p.xy - vec2f(e, 0.0))) * near;
             normal = normalize(normal - vec3f(across * 0.72 * dry * lips, 0.0, 0.0));
             // Дно бороздок темнее и краснее, середина губы светлее краёв, цвет чуть пятнистый.
-            var tint = mix(scene.lips.rgb, vec3f(0.70, 0.36, 0.32), pale) * mix(vec3f(0.66, 0.50, 0.50), vec3f(1.10, 1.06, 1.06), relief);
+            var tint = mix(scene.lips.rgb * mix(0.94, 0.82, fair), vec3f(0.62, 0.32, 0.28), pale) * mix(vec3f(0.66, 0.50, 0.50), vec3f(1.10, 1.06, 1.06), relief);
             tint *= (0.90 + 0.20 * noise(p.xy * 24.0)) * (0.92 + 0.16 * exp(-pow(p.x / 0.10, 2.0)));
             tint *= mix(vec3f(1.0), vec3f(0.76, 0.60, 0.60), exp(-reach / 0.30));          // внутри темнее и краснее
             tint *= select(vec3f(1.06), vec3f(0.96, 0.88, 0.88), above);                                 // верхняя губа смотрит вниз и темнее
@@ -1002,11 +1026,11 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
             mirror = mix(mirror, 0.036 * relief * open, lips);
             rough = mix(rough, mix(0.95, 0.38 * dry, open), lips);
         }
-        color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, head_uv, true) * (1.0 - lips) * (1.0 - pale) * 0.62);
+        color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, head_uv, true) * (1.0 - lips) * (1.0 - pale) * (1.0 - spot(side, vec2f(0.180, 6.95), vec2f(0.075, 0.095))) * 0.62);
         let lines = wrinkles(p, uv);
         normal = normalize(normal + lines.xyz);
         color *= mix(vec3f(1.0), vec3f(0.40, 0.29, 0.26), lines.w);
-        color *= mix(vec3f(1.0), vec3f(0.70, 0.54, 0.44), age_spots(p) * (1.0 - lips) * 0.75);
+        color *= mix(vec3f(1.0), vec3f(0.70, 0.54, 0.44), age_spots(p) * (1.0 - lips) * 0.58);
         let dots = 0.55 + 0.45 * smoothstep(0.35, 0.65, noise3(p * 118.0));
         let zones = rooted(p);
         let torn = 0.05 * (dots - 0.8);
@@ -1085,11 +1109,11 @@ fn fs_eye(raw: Pixel) -> @location(0) vec4f {
     // У каждой клетки радужки свой оттенок: лучики. Край темнее, низ светлее, верх в тени века.
     let ray = floor(atan2(at.y, at.x) * 3.2) + floor(r / 2.6) * 31.0;
     let rays = 0.80 + 0.26 * hash(vec2f(ray, 5.0)) + 0.16 * hash(cell - gaze + vec2f(17.0, 5.0));
-    var iris = scene.iris.rgb * rays * mix(1.50, 0.92, smoothstep(3.0, 6.4, r)) * (1.0 - 0.06 * at.y);
+    var iris = scene.iris.rgb * rays * mix(0.92, 0.60, smoothstep(3.0, 6.4, r)) * (1.0 - 0.06 * at.y);
     iris *= 1.0 - 0.58 * smoothstep(6.6, 7.9, r);
     iris = mix(vec3f(0.012, 0.010, 0.012), iris, smoothstep(3.1, 3.7, r));
     // Белок не белый: он влажный, в тени век, к уголкам розовеет.
-    let white = vec3f(0.70, 0.665, 0.635) * (0.96 + 0.06 * hash(cell)) * mix(vec3f(1.0), vec3f(0.94, 0.70, 0.66), smoothstep(9.0, 15.5, abs(cell.x) * mm));
+    let white = vec3f(0.52, 0.475, 0.44) * (0.96 + 0.06 * hash(cell)) * mix(vec3f(1.0), vec3f(0.94, 0.70, 0.66), smoothstep(9.0, 15.5, abs(cell.x) * mm));
     let color = mix(iris, white, smoothstep(8.2, 9.2, r));
     // Верхнее веко бросает тень на глаз, нижнее и уголки притеняют его слабее.
     let lid = (1.0 - 0.72 * smoothstep(7.365, 7.445, in.rest.y)) * (1.0 - 0.22 * smoothstep(7.350, 7.325, in.rest.y)) * (1.0 - 0.32 * smoothstep(0.07, 0.15, abs(abs(in.rest.x) - 0.289)));
@@ -1307,8 +1331,6 @@ fn fs_linen(raw: Pixel) -> @location(0) vec4f {
         let gathers = smoothstep(0.35, 1.45, y);
         in.normal += vec3f(cos(hip), 0.0, -sin(hip)) * fold(hip * 1.7, y, 0.30, 0.17 * gathers);
         in.normal += vec3f(-sin(leg) * sign(in.rest.x), 0.0, cos(leg)) * fold(leg * 1.1, y, 0.85, 0.15 * smoothstep(0.7, -0.7, y));
-        // От паха к бедру ткань тянется наискосок.
-        in.normal.y += fold(y + 0.55 * abs(in.rest.x), abs(in.rest.x), 0.42, 0.10 * exp(-pow((y - 0.15) / 0.40, 2.0)) * smoothstep(0.3, 0.8, in.rest.z));
     } else {
         // Рубаха без рукавов: складки сходят от груди вниз.
         let turn = atan2(in.rest.x, in.rest.z - 0.30);

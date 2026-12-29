@@ -206,6 +206,7 @@ impl Shape {
         for i in 0..points.len() {
             points[i] += normals[i] * offset[i] * scale * thickness;
         }
+        model.legs.level(&mut points);
         normals = self::normals(&points, &model.triangles);
         let sole = shoes.iter().map(|i| points[*i as usize].y).fold(f32::MAX, f32::min);
         points.iter_mut().for_each(|p| p.y -= sole);
@@ -229,7 +230,7 @@ impl Shape {
             // Под штанами кожи не видно никогда, а в шаге нога у паха сгибается круче ткани: поджимаем кожу глубже.
             for &i in skin {
                 let (i, at) = (i as usize, model.rest[i as usize]);
-                let deep = 0.25 * ((at.y + 1.4) / 0.4).min((1.7 - at.y) / 0.3).min((2.2 - at.x.abs()) / 0.2).clamp(0.0, 1.0);
+                let deep = 0.25 * ((at.y + 1.4) / 0.4).min((waist.belt - 0.05 - at.y) / 0.3).min((2.2 - at.x.abs()) / 0.2).clamp(0.0, 1.0);
                 closing[i] = closed[i] - points[i] - closed_normals[i] * deep * scale;
             }
         }
