@@ -98,6 +98,8 @@ pub struct Torso {
     even: Wrap,
     /// Какие точки кожи лежат около каждого направления и высоты и с каким весом.
     near: Vec<Vec<(u32, f32)>>,
+    /// Точки кожи от паха до пояса и их соседи по сетке, номера в `spots`.
+    web: Vec<(u32, Vec<u32>)>,
     sacks: Sacks,
 }
 
@@ -227,7 +229,18 @@ impl Torso {
                 (sum > 0.0).then(|| found.into_iter().map(|(i, w)| (i, w / sum)).collect())
             }).unwrap_or_default()
         }).collect();
-        Torso { spots, neutral, even: (0..3).fold(neutral, |wrap, _| blurred(&wrap)), near, sacks: Sacks::new() }
+        let place: HashMap<u16, u32> = spots.iter().enumerate().filter(|(_, s)| s.layer == Layer::Skin).map(|(k, s)| (s.index as u16, k as u32)).collect();
+        let mut web: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+        for t in layers.iter().filter(|l| l.0 == Layer::Skin).flat_map(|l| l.1.chunks_exact(3)) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0]), (t[1], t[0]), (t[2], t[1]), (t[0], t[2])] {
+                if let (Some(a), Some(b)) = (place.get(&a), place.get(&b)) {
+                    if (GROIN - 0.7..BELT).contains(&spots[*a as usize].y) && !web.entry(*a).or_default().contains(b) {
+                        web.entry(*a).or_default().push(*b);
+                    }
+                }
+            }
+        }
+        Torso { spots, neutral, web: web.into_iter().collect(), even: (0..3).fold(neutral, |wrap, _| blurred(&wrap)), near, sacks: Sacks::new() }
     }
 
     /// Среднее по коже около каждого направления и высоты.
@@ -532,6 +545,7 @@ impl Torso {
         } else {
             self.flatten(points, &below, &fold, size, grown.max(round));
             self.press(points, &sacks, &fold, round * size);
+            self.ease(points, &fold, &full);
         }
         self.drape(points, &sacks, &build);
         self.span(points, belted, ramp(0.10, 0.45, on(&wider, 6.0, 3.8) / size));
@@ -597,6 +611,22 @@ impl Torso {
             let gap = if s.layer == Layer::Skin { 0.10 } else { 0.03 };
             let change = (room - gap - out).clamp(-0.6, 0.0) * strength * (1.0 - ramp(6.0, 9.0, s.bin)) * s.share;
             points[s.index] = inward(q, change / out.max(0.2));
+        }
+    }
+
+    /// Ряды сетки идут ровно, а складка под животом косая: к бокам она поднимается. На границе живота и бедра кожа
+    /// ложилась бы ступеньками и зубцами, поэтому вдоль складки её разглаживаем: выходит мягкая ложбинка.
+    fn ease(&self, points: &mut [Vec3], fold: &Ring, full: &Ring) {
+        let near: Vec<(usize, f32, &[u32])> = self.web.iter().filter_map(|(k, near)| {
+            let s = &self.spots[*k as usize];
+            let free = (1.0 - ramp(0.15, 0.50, (s.y - at(fold, s.bin)).abs())) * at(full, s.bin) * s.share;
+            (free > 0.01).then_some((s.index, 0.6 * free, near.as_slice()))
+        }).collect();
+        for _ in 0..8 {
+            let shift: Vec<Vec3> = near.iter().map(|(i, free, near)| {
+                (near.iter().map(|k| points[self.spots[*k as usize].index]).sum::<Vec3>() / near.len() as f32 - points[*i]) * *free
+            }).collect();
+            near.iter().zip(shift).for_each(|((i, ..), d)| points[*i] += d);
         }
     }
 
@@ -1146,6 +1176,34 @@ mod tests {
             }
         }
         assert!(seen > 8, "людей без ремня всего {seen}");
+    }
+
+    /// Складка под животом косая, а ряды сетки ровные. Кожа вдоль неё должна гнуться мягко, а не зубцами.
+    #[test]
+    fn skin_under_the_belly_has_no_teeth() {
+        let model = Model::load();
+        let skin = &model.triangles[model.part("skin").start as usize..model.part("skin").end as usize];
+        for (sex, age, weight, belly) in [(Sex::Male, 35.0, 80.0, 96.0), (Sex::Male, 45.0, 75.0, 50.0), (Sex::Male, 40.0, 88.0, 90.0), (Sex::Male, 72.0, 84.0, 90.0), (Sex::Female, 35.0, 80.0, 96.0), (Sex::Female, 70.0, 88.0, 85.0)] {
+            let shape = Shape::new(&model, &person(sex, age, weight, belly));
+            let mut sides: HashMap<(u16, u16), Vec3> = HashMap::new();
+            let mut sharp = 0;
+            for t in skin.chunks_exact(3) {
+                let middle = t.iter().map(|i| model.rest[*i as usize]).sum::<Vec3>() / 3.0;
+                let bin = middle.x.abs().atan2(middle.z - AXIS).to_degrees() / 10.0;
+                if !(0.3..1.9).contains(&middle.y) || bin > 11.0 || middle.x.abs() > 2.0 {
+                    continue;
+                }
+                let [a, b, c] = [0, 1, 2].map(|k| shape.points[t[k] as usize]);
+                let normal = (b - a).cross(c - a).normalize_or_zero();
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    if let Some(other) = sides.insert((a.min(b), a.max(b)), normal) {
+                        sharp += (other.dot(normal) < 0.34) as usize;
+                    }
+                }
+            }
+            // Без сглаживания таких изломов было от 50 до 90 у полных.
+            assert!(sharp < 25, "{sex:?} {age} лет, вес {weight}: резких изломов кожи под животом {sharp}");
+        }
     }
 
     /// Низ большого живота, каким он виден спереди: круглая дуга от бедра до бедра. Не угол, не волна

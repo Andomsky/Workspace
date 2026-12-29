@@ -520,10 +520,10 @@ fn brow(p: vec3f) -> f32 {
     let past = max(t - 0.60, 0.0) / 0.40;
     let line = 7.555 - 0.35 * rise + rise * (1.0 - before * before) - (0.014 + 0.72 * rise) * pow(past, 1.8) + scene.brow.z * (t - 0.45);
     let half = scene.brow.x * (0.66 + 0.34 * smoothstep(0.0, 0.25, t)) * (1.0 - 0.88 * smoothstep(0.32, 1.0, t));
-    // Волоски у носа растут вверх и реже, дальше ложатся к виску.
-    let lie = mix(18.0, 95.0, smoothstep(0.0, 0.35, t));
+    // Волоски у носа растут вверх, дальше ложатся к виску. У носа бровь тоньше и мягче, но не рвётся на отдельные чёрточки.
+    let lie = mix(35.0, 95.0, smoothstep(0.0, 0.35, t));
     let strokes = noise(vec2f(x * 110.0 - (p.y - line) * lie, (p.y - line) * 24.0));
-    let ends = smoothstep(-0.06, 0.17, u + 0.15 * (strokes - 0.5)) * (1.0 - smoothstep(0.80, 0.98, u));
+    let ends = smoothstep(-0.05, 0.10, u + 0.05 * (strokes - 0.5)) * (1.0 - smoothstep(0.80, 0.98, u));
     let d = abs(p.y - line);
     return ends * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes), half * (0.80 + 0.40 * strokes) + 0.005, d));
 }
