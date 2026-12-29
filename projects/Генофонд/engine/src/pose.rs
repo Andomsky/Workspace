@@ -153,7 +153,7 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
                 let [elbow, wrist, tip] = ["lowerarm", "hand", "middle_03"].map(|b| joint(model.bone_index(&format!("{b}{side}"))));
                 let swing = [-0.34 * motion.stride * phase(left) - 0.45 * squat, 0.26 * motion.stoop + motion.stride * (0.16 + 0.04 * phase(left)) + 0.55 * squat];
                 let arm = Arm::hang(&wall, Vec3::new(shoulder.x * left, shoulder.y, shoulder.z), [elbow.0.distance(start), wrist.0.distance(elbow.0), tip.1.distance(wrist.0)],
-                    shape.carry, swing, if motion.undressed { 0.12 } else { 0.155 });
+                    shape.carry, swing, if motion.undressed { 0.12 } else { 0.135 + 0.02 * motion.stride.max(squat) });
                 arms[(left < 0.0) as usize] = arm;
                 hung[(left < 0.0) as usize] = toward(arm.upper[0] + breath * 0.004, -1.0, arm.upper[1]);
                 let hangs = hung[(left < 0.0) as usize];
@@ -221,13 +221,13 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
                             bend
                         }
                     } else {
-                        // У модели большой палец уже лежит как в покое: немного отведён, развёрнут подушечкой к остальным и
-                        // чуть согнут. В опущенной руке он только подаётся к указательному, а сгиб остаётся в ту же сторону.
+                        // У модели большой палец развёрнут подушечкой к остальным и чуть согнут, но отставлен, как при хвате.
+                        // В опущенной руке он ложится к указательному, а сгиб остаётся в ту же сторону.
                         let (hand_start, hand_end) = joint(bone.parent.expect("палец растёт из кисти"));
                         if first {
                             let along = joint(model.bone_index(&format!("middle_01{}", &name[name.len() - 2..]))).0 - hand_start;
                             let back = palm(left);
-                            Quat::from_axis_angle(back * direction.cross(along).dot(back).signum(), 0.26)
+                            Quat::from_axis_angle(back * direction.cross(along).dot(back).signum(), 0.42)
                         } else {
                             Quat::from_axis_angle((hand_end - hand_start).cross(end - start).normalize_or(across), 0.08)
                         }
@@ -373,7 +373,7 @@ impl Arm {
         let rests = { let t = ((wide - 0.10) / 0.22).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
         // Мягкое плечо прижато к мягкому боку. Кисти нужно больше места: к бедру согнуты пальцы и смотрит большой палец.
         // Числа сняты с готовой кисти: внутрь от оси предплечья она занимает до трети его длины.
-        let room = |d: f32| fore * (thick + (0.205 + 0.07 * rests) * (2.0 * (d - fore) / hand).clamp(0.0, 1.0).sqrt());
+        let room = |d: f32| fore * (thick + (0.185 + 0.07 * rests) * (2.0 * (d - fore) / hand).clamp(0.0, 1.0).sqrt());
         let (inward, bend) = (INWARD + 0.36 * rests, BENT + 0.22 * rests + swing[1]);
         // Куда идёт предплечье от плеча, если оно повёрнуто внутрь на такой угол: наружу и вперёд.
         let (folds, aside) = (carry.cos() * bend.sin(), carry.sin());
