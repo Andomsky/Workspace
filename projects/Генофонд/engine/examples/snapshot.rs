@@ -40,11 +40,13 @@ struct Shot {
     /// Чем занят: "walk" шагает на месте, "hop" подпрыгивает. Снимаем через `time` секунд после начала.
     activity: String,
     time: f32,
+    /// Куда повёрнута голова, градусы: вбок и вверх.
+    look: [f32; 2],
 }
 
 impl Default for Shot {
     fn default() -> Self {
-        Shot { person: Person::default(), random: None, people: None, age: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, pan: 0.0, closed: 0.0, linen: false, stoop: 0.0, activity: String::new(), time: 0.0 }
+        Shot { person: Person::default(), random: None, people: None, age: None, view: "face".into(), yaw: 0.0, pitch: 0.0, zoom: 1.0, lift: 0.0, pan: 0.0, closed: 0.0, linen: false, stoop: 0.0, activity: String::new(), time: 0.0, look: [0.0; 2] }
     }
 }
 
@@ -81,7 +83,7 @@ fn main() {
         for step in 0..=(shot.time * 60.0) as u32 {
             renderer.live(activity.motion(step as f32 / 60.0), 1.0 / 60.0);
         }
-        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion { stoop: shot.stoop, ..activity.motion(shot.time) }, eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
+        let frame = Frame { size: (w * 2, h * 2), camera, motion: Motion { stoop: shot.stoop, head: shot.look.map(f32::to_radians), ..activity.motion(shot.time) }, eyes: Eyes { closed: shot.closed, ..Default::default() }, backdrop: Backdrop::default(),
             outfit: if shot.linen { Outfit::Linen } else { Outfit::Dressed } };
         let big = read(&device, &queue, renderer.draw(&frame));
         let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);
