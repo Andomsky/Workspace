@@ -11,6 +11,7 @@
 Голова в игре на 4,5% крупнее настоящей, чтобы лицо лучше читалось.
 """
 import numpy as np
+from scipy import sparse
 from scipy.interpolate import PchipInterpolator, RBFInterpolator
 from scipy.spatial import cKDTree
 
@@ -36,6 +37,10 @@ ABOVE = [0, 15, 28, 45]
 BELOW = [0, 0.16, 0.40, 0.62, 0.82, 0.91]
 OUTLINE = {"male": ([0.868, 0.925, 0.955, 1.0], [0.868, 0.820, 0.745, 0.610, 0.445, 0.345]),
            "female": ([0.855, 0.918, 0.952, 1.0], [0.855, 0.800, 0.712, 0.572, 0.394, 0.283])}
+# К девяноста годам нос и верхняя губа чуть длиннее, рот и крылья носа шире, а низ лица у челюсти полнее: там собираются брыли
+# (Виндхагер и др., 2019). Кость при этом не растёт, поэтому подбородок той же высоты.
+OLDER = dict(nose=1.8, lip=1.4, chin=-1.0, mouth=1.5, wings=1.4)
+JOWLS = [0, 0.01, 0.025, 0.035, 0.03, 0.02]
 RISE = {"male": 7.0, "female": 5.0}                      # на сколько миллиметров угол челюсти выше, чем у голов MakeHuman
 # Профиль в миллиметрах вперёд от вертикали через основание носа: надпереносье, кончик носа, верхняя и нижняя губа, складка
 # под губой, подбородок. Последнее: насколько кончик носа выше его основания.
@@ -76,27 +81,36 @@ class Marks:
         tris = np.vstack([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
         middle = neutral[tris].mean(1)
         edge = np.interp(middle[:, 2], [0.55, 0.65, 0.80, 0.95, 1.10, 1.25, 1.42], [6.55, 6.48, 6.55, 6.48, 6.40, 6.34, 6.30])
+        # Соседи каждой точки кожи: ими разглаживаем складку, в которую сетка сложена у угла челюсти.
+        a, b = np.vstack([q, q]).ravel(), np.vstack([np.roll(q, -1, 1), np.roll(q, 1, 1)]).ravel()
+        near = sparse.csr_matrix((np.ones(len(a)), (a, b)), (len(neutral), len(neutral)))
+        near.data[:] = 1
+        self.around = sparse.diags(1 / np.maximum(np.asarray(near.sum(1)).ravel(), 1)) @ near
+        self.corners = np.exp(-(np.linalg.norm(np.abs(neutral) * [1, 1, 0] + neutral * [0, 0, 1] - [0.55, 6.46, 0.64], axis=1) / 0.15) ** 2) * np.isin(np.arange(len(neutral)), BODY)
         self.face = tris[(middle[:, 2] > 0.55) & (middle[:, 1] > edge) & (middle[:, 1] < 7.9) & (middle[:, 0] > -0.05) & (ears[tris].max(1) < 0.3)]
         around = np.hypot(x - neutral[list(corners), 0].mean(), 1.3 * (y - neutral[list(corners), 1].mean()))
         self.lids = HEAD[(around < 0.19) & (z > 0.9) & (x > 0)]
 
 
-def contour(points, marks, sex, want, k):
+def contour(points, marks, sex, want, k, old=False):
     """Сдвиги, которые ведут бока лица по контуру живых людей и поднимают угол челюсти на его место."""
     x, y, z = marks.neutral.T
     out = np.zeros_like(points)
     corner = np.exp(-((z - 0.70) / 0.30) ** 2 - ((y - 6.50) / 0.17) ** 2) * ramp(0.25, 0.45, np.abs(x))
     out[:, 1] = RISE[sex] * k * corner
     above, below = OUTLINE[sex]
+    below = np.array(below) + (np.array(JOWLS) if old else 0)
     depth = points[marks.line, 1] - points[marks.low, 1]
     heights = points[marks.line, 1] + np.r_[-np.array(BELOW[::-1]) * depth, np.array(ABOVE[1:]) * k]
     goal = np.r_[below[::-1], above[1:]] * want["cheeks"] * k / 2
+    if old:                                              # старые головы MakeHuman книзу совсем другие: ведём их к цели дольше
+        corner = 0.6 * corner
     ids = np.unique(marks.face)
     # Шея под челюстью и ухо тянутся за краем лица, но через полтора сантиметра уже стоят на месте.
     near, who = cKDTree(np.abs(marks.neutral[ids]) * [1, 1, 0] + marks.neutral[ids] * [0, 0, 1]).query(np.abs(marks.neutral) * [1, 1, 0] + marks.neutral * [0, 0, 1], k=6)
     share = 1 / (near + 0.01) ** 2
     share = share / share.sum(1, keepdims=True) * (np.exp(-(near[:, 0] / 0.20) ** 2) * ramp(6.05, 6.25, y))[:, None]
-    for _ in range(3):
+    for _ in range(6 if old else 3):
         now = points + out
         have = outline(now, marks.face, heights)
         level = np.clip(now[ids, 1], heights[0] - 0.05, heights[-1] + 0.25)
@@ -129,9 +143,10 @@ def relaxed(blink):
     return 0.10 * blink
 
 
-def fit(points, marks, sex, people):
+def fit(points, marks, sex, people, old=False):
     """Сдвиги всех точек головы, которые ставят это лицо на средние размеры его народа и пола."""
-    want, (glabella, tip, upper, lower, fold, chin, rise) = FACES[sex, people], PROFILE[sex, people]
+    want = {name: size + (OLDER.get(name, 0) if old else 0) for name, size in FACES[sex, people].items()}
+    (glabella, tip, upper, lower, fold, chin, rise) = PROFILE[sex, people]
     mm, k, origin = MM[sex], BIG / MM[sex], points[marks.root]
     own = lambda v: points[v] - origin
     move = {}                                            # точка сетки -> куда её сдвинуть
@@ -191,7 +206,11 @@ def fit(points, marks, sex, people):
     out = np.zeros_like(points)
     near = np.flatnonzero((marks.neutral[:, 1] > 5.35) & (np.abs(marks.neutral[:, 0]) < 1.5))
     out[near] = field(points[near]) * ramp(5.40, 5.95, marks.neutral[near, 1])[:, None]
-    out[near] += contour(points + out, marks, sex, want, k)[near]
+    out[near] += contour(points + out, marks, sex, want, k, old)[near]
+    smooth = points + out
+    for _ in range(14 if sex == "female" else 7):
+        smooth = smooth + 0.6 * marks.corners[:, None] * (marks.around @ smooth - smooth)
+    out = smooth - points
     # Яблоко круглое: оно только переезжает вместе с глазом.
     for name, sign in (("helper-l-eye", 1), ("helper-r-eye", -1)):
         out[np.unique(mh.quads(name))] = eye * [sign, 1, 1]
@@ -231,6 +250,9 @@ LAYERS = {
 }
 # Молодое женское лицо полнее в щеках и у висков.
 YOUTH = dict([("buccal", 1.8), ("malar", 1.3), ("infraorbital", 0.8), ("temple", 0.9), ("masseter", 0.7), ("nasolabial", 0.8), ("jowl", 0.3), ("lower lid", 0.5), ("side forehead", 0.5)])
+# Женская шея у MakeHuman на 26 мм толще живой (314 мм в обхвате при обычном весе, ANSUR II), и под подбородком лежала складка.
+SLENDER = {"neck side": -4.8, "neck low": -4.4, "neck front": -2.6, "neck base": -1.0, "throat": -3.4, "under chin": -2.6, "under jaw": -2.6, "jaw and neck": -3.8, "behind jaw": -1.0,
+           "side nape": -4.4, "low nape": -3.4, "nape": -2.2, "neck and shoulder": -1.5}
 # На сколько единиц индекса массы тела тяжелее или легче обычного формы «полный» и «худой». Женщины полнеют лицом слабее.
 AMOUNT = {("fat", "male"): 23.0, ("fat", "female"): 18.5, ("thin", "male"): 6.0, ("thin", "female"): 5.2, ("muscle", "male"): 1.0, ("muscle", "female"): 0.65}
 CHILD = {"baby": 0.35, "child": 0.60}

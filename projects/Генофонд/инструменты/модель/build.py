@@ -373,16 +373,16 @@ def faces(here, socket, shapes, corners):
     """Лица: основа каждого народа по обмерам живых людей, полнота, худоба и сила своими слоями."""
     shapes = dict(shapes)
     marks = face.Marks(here, corners, mouth_rings()[1])
-    # Старикам тот же сдвиг, что и молодым: возраст меняет лицо поверх него.
+    # Старики подогнаны отдельно: у старых мужских голов MakeHuman подбородок длиннее людского на сантиметр и вдвое шире.
     for sex in SEXES:
-        own = {kind: shapes[f"{kind}-{sex}-young"] for kind in TYPES[:2]}
-        own["european"] = -sum(own.values())
-        fits = {kind: face.fit(here + socket + shapes[f"base-{sex}-young"] + move, marks, sex, kind) for kind, move in own.items()}
-        middle = sum(fits.values()) / 3
         for age in ("young", "old"):
-            shapes[f"base-{sex}-{age}"] += middle + face.relaxed(closed_eyes())
+            own = {kind: shapes[f"{kind}-{sex}-{age}"] for kind in TYPES[:2]}
+            own["european"] = -sum(own.values())
+            fits = {kind: face.fit(here + socket + shapes[f"base-{sex}-{age}"] + move, marks, sex, kind, age == "old") for kind, move in own.items()}
+            middle = sum(fits.values()) / 3
+            shapes[f"base-{sex}-{age}"] = shapes[f"base-{sex}-{age}"] + middle + face.relaxed(closed_eyes())
             for kind in TYPES[:2]:
-                shapes[f"{kind}-{sex}-{age}"] += fits[kind] - middle
+                shapes[f"{kind}-{sex}-{age}"] = shapes[f"{kind}-{sex}-{age}"] + fits[kind] - middle
     # Основа взрослого сдвинулась, а наклон глаз у человека один на всю жизнь: подгоняем под него детей и стариков.
     for sex in SEXES:
         whole = lambda age, kind: here + socket + shapes[f"base-{sex}-{age}"] + (shapes[f"{kind}-{sex}-{age}"] if kind != "caucasian" else -sum(shapes[f"{k}-{sex}-{age}"] for k in TYPES[:2]))
@@ -395,6 +395,8 @@ def faces(here, socket, shapes, corners):
     # Молодая женщина в MakeHuman суха лицом и выглядит на 35 лет. Щёки у неё полнее, с возрастом это проходит.
     flesh = face.Flesh(here)
     shapes["base-female-young"] += flesh.grow(face.YOUTH, 1.0)
+    for age in ("young", "old"):
+        shapes[f"base-female-{age}"] += flesh.grow(face.SLENDER, 1.0)
     for sex in SEXES:
         for age in AGES:
             for name, layer in face.LAYERS.items():
