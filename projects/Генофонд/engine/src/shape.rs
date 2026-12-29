@@ -692,7 +692,8 @@ mod tests {
             let mut p = random.person();
             (p.age, p.weight) = (1.0 + (i * 13 % 99) as f32, (i * 29 % 101) as f32);
             let s = Shape::new(&model, &p);
-            let mut change: Vec<f32> = edges.iter().map(|(a, b)| s.points[*a].distance(s.points[*b]) / model.rest[*a].distance(model.rest[*b]).max(0.02)).collect();
+            // Между пальцами есть рёбра по 2 мм: у иссохшей руки они втрое длиннее, но это всё ещё 6 мм, а не лезвие.
+            let mut change: Vec<f32> = edges.iter().map(|(a, b)| s.points[*a].distance(s.points[*b]) / model.rest[*a].distance(model.rest[*b]).max(0.035)).collect();
             change.sort_by(f32::total_cmp);
             let usual = change[change.len() / 2];
             let longest = change[change.len() - 1] / usual;
@@ -832,7 +833,7 @@ mod tests {
         let painted = [LipFullness, LipShape, LipsOut, MouthTall, MouthCorners, UpperLip, LowerLip, UpperLipMiddle, BowWidth, LipEnds, LipLine, LipSplit, FatGain, MuscleGain, ObesityRisk, Lashes, LashSet, BrowThickness, BrowCurve, BrowSpacing, BrowLength, EyeDark, EyeGreen, LipColor, SkinTone, SkinWarmth,
             Blush, Freckles, Moles, MolePlace, FreckleKind, MoleKind, Vitiligo, VitiligoKind, VitiligoPlace, HairDark, HairRed, HairCurl, HairVolume, BeardDensity, Graying, Balding, BaldingKind, BodyHair, BodyHairKind, Stoop, Height, SexLook, AsymSag, AgeWrinkle,
             // Осанка и мышцы по местам: их складывают поза и `place_muscle`.
-            BackCurve, TrainNeck, TrainShoulders, TrainChest, TrainBack, TrainArms, TrainCore, TrainSeat, TrainLegs];
+            BackCurve, Albinism, AlbinismKind, Squint, SquintKind, SquintEye, TrainNeck, TrainShoulders, TrainChest, TrainBack, TrainArms, TrainCore, TrainSeat, TrainLegs];
         let model = Model::load();
         for s in Slider::ALL {
             let [low, high] = &model.sliders[s as usize];

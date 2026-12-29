@@ -151,6 +151,9 @@ sliders! {
     EyeBags "eye_bags" Eyes Detail false 50 "Мешки под глазами" "нет" "заметные";
     EyeDark "eye_dark" Eyes Color true 62 "Пигмент глаз" "светлые" "карие";
     EyeGreen "eye_green" Eyes Color true 30 "Оттенок светлых глаз" "голубой" "зелёный";
+    Squint "squint" Eyes Detail false 0 "Косоглазие" "нет" "сильное";
+    SquintKind "squint_kind" Eyes Detail false 12 "Куда косит" "" "";
+    SquintEye "squint_eye" Eyes Detail false 25 "Какой глаз косит" "" "";
 
     // Брови
     BrowThickness "brow_thickness" Brows Main true 50 "Толщина бровей" "тонкие" "густые";
@@ -225,6 +228,8 @@ sliders! {
     Vitiligo "vitiligo" Skin Detail false 0 "Витилиго" "нет" "вся кожа";
     VitiligoKind "vitiligo_kind" Skin Detail false 10 "Вид витилиго" "" "";
     VitiligoPlace "vitiligo_place" Skin Detail false 50 "Место пятен витилиго" "" "";
+    Albinism "albinism" Skin Detail false 0 "Альбинизм" "нет" "полный";
+    AlbinismKind "albinism_kind" Skin Detail false 17 "Вид альбинизма" "" "";
 
     // Волосы
     HairDark "hair_dark" Hair Color true 70 "Тёмный пигмент" "светлые" "чёрные";

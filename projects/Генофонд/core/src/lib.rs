@@ -2,6 +2,7 @@
 //! Здесь нет графики и окон, поэтому ядро можно подключить к любой игре.
 
 pub mod aging;
+pub mod albinism;
 pub mod balding;
 pub mod barber;
 pub mod code;
@@ -21,6 +22,7 @@ pub mod posture;
 pub mod race;
 pub mod random;
 pub mod sliders;
+pub mod squint;
 pub mod training;
 pub mod units;
 

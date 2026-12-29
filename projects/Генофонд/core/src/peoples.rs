@@ -169,7 +169,7 @@ pub fn dress(p: &mut Person, random: &mut Random) {
             p.set_base(gene.part, base);
         }
     }
-    for s in Slider::ALL.into_iter().filter(|s| s.info().role != Role::Color && !matches!(s, Slider::LashSet | Slider::Freckles | Slider::Moles | Slider::MolePlace | Slider::FreckleKind | Slider::MoleKind | Slider::Vitiligo | Slider::VitiligoKind | Slider::VitiligoPlace | Slider::ObesityRisk)) {
+    for s in Slider::ALL.into_iter().filter(|s| s.info().role != Role::Color && !matches!(s, Slider::LashSet | Slider::Freckles | Slider::Moles | Slider::MolePlace | Slider::FreckleKind | Slider::MoleKind | Slider::Vitiligo | Slider::VitiligoKind | Slider::VitiligoPlace | Slider::Albinism | Slider::AlbinismKind | Slider::Squint | Slider::SquintKind | Slider::SquintEye | Slider::ObesityRisk)) {
         let together: f32 = BUILD.iter().zip(build).flat_map(|(b, own)| b.iter().filter(|(x, _)| *x == s).map(move |(_, k)| k * own)).sum();
         let shift = (together + random.bell(0.0, own_spread(s))).clamp(-20.0, 20.0);
         p.set(s, (p.get(s) + shift).round());
@@ -181,7 +181,7 @@ pub fn dress(p: &mut Person, random: &mut Random) {
 fn calm(p: &mut Person) {
     let mut far: Vec<(Slider, f32)> = Slider::ALL.into_iter()
         .filter(|s| matches!(s.info().group, Group::Face | Group::Eyes | Group::Nose | Group::Mouth) && s.info().role != Role::Color)
-        .filter(|s| !matches!(s, Slider::Eyelid | Slider::Epicanthus | Slider::Lashes))
+        .filter(|s| !matches!(s, Slider::Eyelid | Slider::Epicanthus | Slider::Lashes | Slider::Squint | Slider::SquintKind | Slider::SquintEye))
         .map(|s| (s, p.get(s) - usual(s, p.sex))).filter(|(_, d)| d.abs() > STRIKING).collect();
     far.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
     for (s, d) in far.into_iter().skip(MAX_STRIKING) {
@@ -212,7 +212,7 @@ mod tests {
         for _ in 0..500 {
             let p = random.person();
             let far = Slider::ALL.into_iter().filter(|s| matches!(s.info().group, Group::Face | Group::Eyes | Group::Nose | Group::Mouth) && s.info().role != Role::Color)
-                .filter(|s| !matches!(s, Slider::Eyelid | Slider::Epicanthus | Slider::Lashes)).filter(|s| (p.get(*s) - usual(*s, p.sex)).abs() > STRIKING + 0.5).count();
+                .filter(|s| !matches!(s, Slider::Eyelid | Slider::Epicanthus | Slider::Lashes | Slider::Squint | Slider::SquintKind | Slider::SquintEye)).filter(|s| (p.get(*s) - usual(*s, p.sex)).abs() > STRIKING + 0.5).count();
             assert!(far <= MAX_STRIKING, "ярких черт {far}");
         }
     }

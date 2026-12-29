@@ -1,0 +1,62 @@
+//! Альбинизм: кожа, волосы и глаза почти или совсем без меланина. Числа и источники: KNOWLEDGE.md, «Альбинизм и
+//! косоглазие».
+//!
+//! Это рецессивный признак: ребёнок родится альбиносом, только если получит такой ген от обоих родителей, а сами они
+//! могут быть обычными. Правило понадобится на этапе семей, здесь только сами люди.
+
+use crate::marks;
+use crate::person::Person;
+use crate::random::Random;
+use crate::sliders::Slider;
+
+/// Белый: меланина нет совсем (OCA1). Золотистый: чуть есть, волосы соломенные (OCA2, самый частый в Африке).
+/// Рыжий: кожа красновато-бронзовая, волосы медные (OCA3).
+pub const KINDS: [&str; 3] = ["Белый", "Золотистый", "Рыжий"];
+
+/// Как часто встречается у каждого народа: в Африке один на 4000, у остальных один на 15–18 тысяч. Для игры взято вчетверо
+/// чаще, иначе в городе на 5000 жителей не нашлось бы ни одного.
+const CHANCE: [f32; 3] = [1.0 / 1000.0, 1.0 / 4000.0, 1.0 / 4000.0];
+/// Виды у каждого народа: белый в Африке почти не встречается, рыжий только там.
+const USUAL: [[f32; 3]; 3] = [[0.02, 0.68, 0.30], [0.65, 0.35, 0.0], [0.60, 0.40, 0.0]];
+/// Из-за устройства глаза у альбиносов часто косоглазие.
+pub const SQUINT: f32 = 0.45;
+
+pub fn kind(p: &Person) -> usize {
+    marks::kind(p.get(Slider::AlbinismKind), KINDS.len())
+}
+
+/// Насколько человек альбинос: 0 нет, 1 полностью.
+pub fn amount(p: &Person) -> f32 {
+    p.get(Slider::Albinism) / 100.0
+}
+
+/// Решает, альбинос ли стартовый житель.
+pub fn settle(p: &mut Person, random: &mut Random) {
+    let chance: f32 = CHANCE.iter().zip(p.ancestry).map(|(c, a)| c * a).sum();
+    let sick = random.range(0.0, 1.0) < chance;
+    p.set(Slider::Albinism, if sick { random.range(85.0, 100.0).round() } else { 0.0 });
+    let weights: [f32; 3] = std::array::from_fn(|k| USUAL.iter().zip(p.ancestry).map(|(u, a)| u[k] * a).sum());
+    let mut dice = random.range(0.0, weights.iter().sum());
+    let k = weights.iter().position(|w| { dice -= w; dice <= 0.0 }).unwrap_or(1);
+    p.set(Slider::AlbinismKind, marks::value(k, KINDS.len()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn albinos_are_rare_and_look_their_own_way_in_every_people() {
+        let mut random = Random::new(9);
+        for (people, usual) in [(0, 1), (2, 0)] {
+            let ancestry = std::array::from_fn(|i| (i == people) as u8 as f32);
+            let mut all: Vec<Person> = (0..300_000).map(|_| { let mut p = Person { ancestry, ..Default::default() }; settle(&mut p, &mut random); p }).collect();
+            let total = all.len() as f32;
+            all.retain(|p| amount(p) > 0.0);
+            let share = all.len() as f32 / total;
+            assert!((0.6..1.5).contains(&(share / CHANCE[people])), "народ {people}: {share}");
+            let counts: [usize; 3] = std::array::from_fn(|k| all.iter().filter(|p| kind(p) == k).count());
+            assert!((0..3).all(|k| counts[k] <= counts[usual]), "народ {people}: {counts:?}");
+        }
+    }
+}

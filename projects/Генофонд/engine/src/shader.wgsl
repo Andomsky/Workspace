@@ -21,11 +21,12 @@ struct Scene {
     sky_top: vec4f,    // w: во сколько раз радужка крупнее для своего глаза, у детей больше 1
     sky_bottom: vec4f, // w: насколько густы брови, у малышей меньше
     flesh: vec4f,      // костлявость старых рук, соски у взрослых мужчин, детский комбинезон, есть ли волосы на теле
-    pelt: array<vec4f, 2>, // волосы на теле: грудь, дорожка, живот, спина; руки, ноги, свой рисунок
+    pelt: array<vec4f, 2>, // волосы на теле: грудь, дорожка, живот, спина; руки, ноги, свой рисунок, белые брови альбиноса
+    squint: vec4f,     // косоглазие: на сколько ещё повёрнут правый глаз и левый
     freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело, доля седины, щетина на лице
     // Витилиго (engine/src/marks.rs): предел, сторона, размах неровностей, сколько очагов; очаги; рисунок края.
     patch_reach: vec4f,
-    patch_centres: array<vec4f, 12>,
+    patch_centres: array<vec4f, 20>,
     patch_cloud: vec4f,
     moles: array<vec4f, 64>, // родинки: место на нейтральном теле, радиус
 };
@@ -478,15 +479,15 @@ fn cloud(p: vec3f, seed: u32) -> f32 {
 fn bleached(p: vec3f) -> f32 {
     let reach = scene.patch_reach;
     if (reach.x < -9.0) { return 0.0; }
-    let q = select(p, vec3f(abs(p.x), p.yz), reach.y == 0.0);
     var away = 1e9;
     for (var i = 0u; i < u32(reach.w); i++) {
-        away = min(away, distance(q, scene.patch_centres[i].xyz) * scene.patch_centres[i].w);
+        away = min(away, distance(p, scene.patch_centres[i].xyz) * scene.patch_centres[i].w);
     }
     let seed = u32(scene.patch_cloud.z);
-    let wave = 1.3 * (cloud(q * scene.patch_cloud.x, seed) - 0.5) + 0.8 * (cloud(q * scene.patch_cloud.y, seed + 1u) - 0.5)
-             + 0.7 * (cloud(p * scene.patch_cloud.x, seed + 2u) - 0.5);
-    let other = select(1.2 * smoothstep(0.04, -0.08, p.x * reach.y), 0.0, reach.y == 0.0);
+    let torn = 0.30 + 1.70 * cloud(p * 0.55, seed + 2u);
+    let wave = 1.4 * (cloud(p * scene.patch_cloud.x, seed) - 0.5)
+             + torn * (0.8 * (cloud(p * scene.patch_cloud.y, seed + 1u) - 0.5) + 0.6 * (cloud(p * scene.patch_cloud.y * 2.3, seed + 3u) - 0.5));
+    let other = select(1.2 * smoothstep(0.04, -0.08, p.x * reach.y + 0.10 * wave), 0.0, reach.y == 0.0);
     let order = away * (1.0 + 0.45 * wave) + reach.z * wave + other + 0.030 * (noise3(p * 47.0) - 0.5);
     return max(step(order, reach.x), 0.35 * step(order, reach.x + 0.018));
 }
@@ -1016,7 +1017,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         scalp = max(scalp, max(fuzz * 0.7, min(beard, 1.0) * thick));             // под гущей волос кожа не светится
         let b = brow(p);
         // В пятне витилиго волоски тоже белые.
-        color = mix(color, mix(scene.hair.rgb * 0.62, vec3f(0.78, 0.74, 0.70), step(0.9, pale)), b * 0.94 * scene.sky_bottom.w);
+        color = mix(color, mix(scene.hair.rgb * mix(0.62, 0.95, scene.pelt[1].w), vec3f(0.78, 0.74, 0.70), step(0.9, pale)), b * 0.94 * scene.sky_bottom.w);
         mirror *= 1.0 - b;
     }
     // Шея общая: от челюсти к плечам рисунок лица плавно сменяется рисунком тела, и границы не видно.
@@ -1059,7 +1060,8 @@ fn fs_eye(raw: Pixel) -> @location(0) vec4f {
     let in = snapped(raw, to_texel(q + 0.5));
     let mm = 100.0 / EYE_PIXELS;
     let cell = mix(floor(q + 0.5), q, smoothstep(0.45, 0.9, wide));
-    let gaze = floor(normalize(scene.gaze.xyz).xy * 15.5 / mm + 0.5);         // радиус глаза 15,5 мм
+    let turned_by = select(scene.squint.xy, scene.squint.zw, raw.rest.x > 0.0);
+    let gaze = floor((normalize(scene.gaze.xyz).xy + turned_by) * 15.5 / mm + 0.5);         // радиус глаза 15,5 мм
     let at = (cell - gaze) * mm / (scene.sky_top.w * IRIS);
     let r = length(at);
     // У каждой клетки радужки свой оттенок: лучики. Край темнее, низ светлее, верх в тени века.
@@ -1094,7 +1096,7 @@ fn fs_lash(in: Pixel) -> @location(0) vec4f {
     // Уменьшаясь, тонкие линии бледнеют сильнее, чем в жизни: возвращаем им плотность.
     let ink = pow(textureSampleLevel(lash_art, wrinkle_sampler, sharp / LASH, i32(scene.gaze.w), far).r, 1.0 / (1.0 + 0.45 * far));
     // Цвет от волос, но темнее: у светловолосых ресницы коричневые, а не чёрные.
-    let color = mix(scene.hair.rgb * 0.28, vec3f(0.018, 0.013, 0.012), 0.58);
+    let color = mix(mix(scene.hair.rgb * 0.28, vec3f(0.018, 0.013, 0.012), 0.58), scene.hair.rgb * 0.85, scene.pelt[1].w);
     let s = Surface(color, vec3f(0.2), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
     return vec4f(screen(lit(s, in.normal, in.world)), ink);
 }

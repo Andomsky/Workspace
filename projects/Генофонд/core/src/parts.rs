@@ -31,6 +31,10 @@ pub enum Part {
     Marks,
     /// Витилиго: болезнь кожи, поэтому отдельно от веснушек и родинок.
     Vitiligo,
+    /// Альбинизм: почти нет меланина в коже, волосах и глазах.
+    Albinism,
+    /// Косоглазие.
+    Squint,
     Aging,
     /// Куда уходит жир: живот, бока, бёдра, ягодицы, руки и голени, лицо.
     FatPlace,
@@ -47,9 +51,9 @@ pub enum Part {
 
 impl Part {
     /// Всё, что наследуется.
-    pub const ALL: [Part; 24] = [
+    pub const ALL: [Part; 26] = [
         Part::Face, Part::Eyes, Part::Brows, Part::Nose, Part::Mouth, Part::Ears, Part::Body, Part::Height, Part::Posture,
-        Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Balding, Part::BodyHair, Part::Marks, Part::Vitiligo, Part::Aging,
+        Part::SkinTone, Part::EyeColor, Part::HairColor, Part::HairKind, Part::Beard, Part::Graying, Part::Balding, Part::BodyHair, Part::Marks, Part::Vitiligo, Part::Albinism, Part::Squint, Part::Aging,
         Part::FatPlace, Part::Breast, Part::Metabolism, Part::Obesity,
     ];
     /// Части, у которых форма зависит от основы народа.
@@ -76,6 +80,8 @@ impl Part {
             Part::BodyHair => "Волосы на теле",
             Part::Marks => "Веснушки и родинки",
             Part::Vitiligo => "Витилиго",
+            Part::Albinism => "Альбинизм",
+            Part::Squint => "Косоглазие",
             Part::Aging => "Старение",
             Part::FatPlace => "Куда уходит жир",
             Part::Breast => "Грудь",
@@ -102,7 +108,9 @@ impl Part {
             BodyHair | BodyHairKind => Part::BodyHair,
             Freckles | Moles | FreckleKind | MoleKind => Part::Marks,
             Vitiligo | VitiligoKind => Part::Vitiligo,
-            MolePlace | VitiligoPlace => Part::Asymmetry,
+            Albinism | AlbinismKind => Part::Albinism,
+            Squint | SquintKind => Part::Squint,
+            MolePlace | VitiligoPlace | SquintEye => Part::Asymmetry,
             SkinAging | AgeSag | AgeDroop | AgeWrinkle => Part::Aging,
             Breast => Part::Breast,
             FatGain | MuscleGain => Part::Metabolism,
@@ -126,13 +134,13 @@ impl Part {
     pub fn group(self) -> Group {
         match self {
             Part::Face => Group::Face,
-            Part::Eyes | Part::EyeColor => Group::Eyes,
+            Part::Eyes | Part::EyeColor | Part::Squint => Group::Eyes,
             Part::Brows => Group::Brows,
             Part::Nose => Group::Nose,
             Part::Mouth => Group::Mouth,
             Part::Ears => Group::Ears,
             Part::Body | Part::Height | Part::Posture => Group::Body,
-            Part::SkinTone | Part::Marks | Part::Vitiligo | Part::Aging => Group::Skin,
+            Part::SkinTone | Part::Marks | Part::Vitiligo | Part::Albinism | Part::Aging => Group::Skin,
             Part::HairColor | Part::HairKind | Part::Beard | Part::Graying | Part::Balding | Part::BodyHair => Group::Hair,
             Part::FatPlace | Part::Breast | Part::Metabolism | Part::Obesity => Group::Fat,
             Part::Training => Group::Muscles,

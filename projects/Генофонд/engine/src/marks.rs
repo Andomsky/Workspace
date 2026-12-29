@@ -9,7 +9,7 @@ use glam::{Vec3, Vec4, Vec4Swizzles};
 const FACE: usize = 3000;
 const BODY: usize = 7000;
 const ALL: usize = 4096;
-pub const CENTRES: usize = 12;
+pub const CENTRES: usize = 20;
 
 pub struct Marks {
     face: Vec<Vec3>,
@@ -34,12 +34,12 @@ impl Patches {
     /// Чем меньше, тем раньше пятно сюда доберётся. То же считает шейдер (`bleached`).
     fn order(&self, p: Vec3) -> f32 {
         let side = self.reach.y;
-        let q = if side == 0.0 { Vec3::new(p.x.abs(), p.y, p.z) } else { p };
-        let away = self.centres.iter().take(self.reach.w as usize).map(|c| q.distance(c.xyz()) * c.w).fold(f32::MAX, f32::min);
-        // Половины тела похожи, но не одинаковы: к общему рисунку добавлен свой у каждой стороны.
+        let away = self.centres.iter().take(self.reach.w as usize).map(|c| p.distance(c.xyz()) * c.w).fold(f32::MAX, f32::min);
+        // Край у каждого пятна свой: где-то ровный, где-то рваный. Зеркально он не повторяется никогда.
         let seed = self.cloud.z as u32;
-        let wave = 1.3 * (cloud(q * self.cloud.x, seed) - 0.5) + 0.8 * (cloud(q * self.cloud.y, seed + 1) - 0.5) + 0.7 * (cloud(p * self.cloud.x, seed + 2) - 0.5);
-        let other = if side == 0.0 { 0.0 } else { 1.2 * smooth(0.04, -0.08, p.x * side) };
+        let torn = 0.30 + 1.70 * cloud(p * 0.55, seed + 2);
+        let wave = 1.4 * (cloud(p * self.cloud.x, seed) - 0.5) + torn * (0.8 * (cloud(p * self.cloud.y, seed + 1) - 0.5) + 0.6 * (cloud(p * self.cloud.y * 2.3, seed + 3) - 0.5));
+        let other = if side == 0.0 { 0.0 } else { 1.2 * smooth(0.04, -0.08, p.x * side + 0.10 * wave) };
         away * (1.0 + 0.45 * wave) + self.reach.z * wave + other
     }
 }
@@ -188,11 +188,26 @@ impl Marks {
         let any = |random: &mut Random| self.all[(random.next() % ALL as u64) as usize];
         // Обычные места: веки, рот, шея, подмышки, локти, кисти, пояс, колени, ступни.
         let common = [[0.30, 7.38, 1.20], [0.0, 6.72, 1.45], [0.42, 5.95, 0.72], [1.75, 3.95, 0.20], [2.95, 3.05, 0.35], [4.55, 1.10, 2.20], [0.9, 1.60, 1.10], [1.39, -3.25, 0.95], [1.80, -7.95, 1.20], [0.55, 7.75, 1.05]];
+        // Пятна любят одни и те же места слева и справа, но зеркальными не бывают: одно больше, другое сползло, а третьего
+        // на той стороне нет вовсе. Лицо маленькое: чтобы оно не побелело раньше всего тела, расстояния на нём крупнее.
+        let both = |places: &[[f32; 3]], sizes: std::ops::Range<f32>, face: f32, random: &mut Random| -> Vec<Vec4> {
+            let mut out = vec![];
+            for c in places {
+                let (near, middle, usual) = (c[1] > 6.2, c[0] < 0.15, random.range(sizes.start, sizes.end));
+                for side in [1.0, -1.0] {
+                    if middle && side < 0.0 || !middle && random.range(0.0, 1.0) < 0.16 {
+                        continue;
+                    }
+                    let slip = if near { 0.09 } else { 0.34 };
+                    let at = Vec3::new(c[0] * side, c[1], c[2]) + Vec3::new(random.range(-slip, slip), random.range(-slip, slip), random.range(-slip, slip) * 0.5);
+                    out.push(at.extend(usual * random.range(0.62, 1.60) * if near { face } else { 1.0 }));
+                }
+            }
+            out
+        };
         let mut centres: Vec<Vec4> = match kind {
-            // Лицо маленькое: чтобы оно не побелело раньше всего тела, расстояния на нём считаем крупнее.
-            0 => common.iter().map(|c| Vec3::from(*c).extend(random.range(0.8, 2.4) * if c[1] > 6.2 { 2.4 } else { 1.0 })).collect(),
-            1 => [[0.30, 7.38, 1.22], [0.0, 6.70, 1.45], [0.10, 7.00, 1.50], [4.70, 0.95, 2.45], [4.35, 1.25, 1.95], [1.80, -7.95, 1.50], [1.77, -7.5, 0.2]].iter()
-                .map(|c| Vec3::from(*c).extend(random.range(0.8, 1.3) * if c[1] > 6.2 { 2.6 } else { 1.0 })).collect(),
+            0 => both(&common, 0.8..2.2, 2.4, &mut random),
+            1 => both(&[[0.30, 7.38, 1.22], [0.0, 6.70, 1.45], [0.10, 7.00, 1.50], [4.70, 0.95, 2.45], [4.35, 1.25, 1.95], [1.80, -7.95, 1.50], [1.77, -7.5, 0.2]], 0.8..1.3, 2.6, &mut random),
             2 => {
                 // Одна сторона, один участок: лицо и шея, плечо и рука, живот и бедро.
                 let ways: [&[[f32; 3]]; 3] = [
@@ -208,10 +223,10 @@ impl Marks {
                 let first = if random.range(0.0, 1.0) < 0.6 { self.face[(random.next() % FACE as u64) as usize] } else { any(&mut random) };
                 vec![first.extend(1.0), any(&mut random).extend(2.2)]
             }
-            _ => (0..CENTRES).map(|_| { let q = any(&mut random); Vec3::new(q.x.abs(), q.y, q.z).extend(0.12) }).collect(),
+            _ => (0..CENTRES).map(|_| any(&mut random).extend(0.12)).collect(),
         };
         if kind == 0 {
-            centres.extend((0..2).map(|_| { let q = any(&mut random); Vec3::new(q.x.abs(), q.y, q.z).extend(random.range(1.0, 1.6)) }));
+            centres.extend((0..2).map(|_| any(&mut random).extend(random.range(1.0, 1.6))));
         }
         let mut patches = Patches {
             centres: std::array::from_fn(|k| centres.get(k).copied().unwrap_or(Vec4::ZERO)),
@@ -269,12 +284,30 @@ mod tests {
                 assert!((white - share).abs() < 1.0, "вид {kind}: белой кожи {white:.0}% вместо {share}%");
             }
         }
-        // Симметричное лежит зеркально, одностороннее сначала занимает одну сторону.
+        // Обычное поровну на обеих сторонах, одностороннее сначала занимает одну.
         let sides = |kind: usize| {
             let patches = model.marks.vitiligo(&person(&[(Slider::Vitiligo, 12.0), (Slider::VitiligoKind, marks::value(kind, 5)), (Slider::VitiligoPlace, 12.0)]));
             let white: Vec<&Vec3> = model.marks.all.iter().filter(|q| patches.order(**q) <= patches.reach.x).collect();
             white.iter().filter(|q| q.x > 0.0).count() as f32 / white.len() as f32
         };
-        assert!((0.3..0.7).contains(&sides(0)) && !(0.05..0.95).contains(&sides(2)), "{} и {}", sides(0), sides(2));
+        assert!((0.25..0.75).contains(&sides(0)) && !(0.05..0.95).contains(&sides(2)), "{} и {}", sides(0), sides(2));
+    }
+
+    #[test]
+    fn vitiligo_is_never_a_mirror_image() {
+        let model = Model::load();
+        let (mut same, mut all) = (0, 0);
+        for kind in [0, 1, 4] {
+            for place in 0..6 {
+                let patches = model.marks.vitiligo(&person(&[(Slider::Vitiligo, 20.0), (Slider::VitiligoKind, marks::value(kind, 5)), (Slider::VitiligoPlace, place as f32 * 9.0)]));
+                for q in model.marks.all.iter().filter(|q| q.x.abs() > 0.15 && patches.order(**q) <= patches.reach.x) {
+                    all += 1;
+                    same += (patches.order(*q * Vec3::new(-1.0, 1.0, 1.0)) <= patches.reach.x) as usize;
+                }
+            }
+        }
+        let share = same as f32 / all as f32;
+        // Те же места на обеих сторонах просматриваются, но сами пятна разные: случайно совпало бы 0,2.
+        assert!((0.22..0.72).contains(&share), "зеркально белой кожи {share:.2}");
     }
 }

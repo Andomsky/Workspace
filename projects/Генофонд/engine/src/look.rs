@@ -6,7 +6,7 @@ use crate::marks::CENTRES;
 use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
-use genofond_core::{Aging, Part, Pelt, Person, Sex, Slider, growth, marks};
+use genofond_core::{Aging, Part, Pelt, Person, Sex, Slider, albinism, growth, marks, squint};
 use glam::{Mat4, Vec3};
 
 /// То же, что struct Scene в shader.wgsl.
@@ -33,6 +33,7 @@ pub struct Scene {
     sky_bottom: [f32; 4],
     flesh: [f32; 4],
     pelt: [[f32; 4]; 2],
+    squint: [f32; 4],
     freckles: [[f32; 4]; 2],
     patch_reach: [f32; 4],
     patch_centres: [[f32; 4]; CENTRES],
@@ -100,7 +101,13 @@ pub fn skin_color(p: &Person) -> Vec3 {
     let tone = along(&[(0.0, [58, 36, 27]), (17.0, [88, 56, 40]), (35.0, [128, 84, 59]), (50.0, [166, 114, 82]),
                        (65.0, [203, 151, 116]), (80.0, [226, 179, 146]), (100.0, [240, 206, 183])], p.get(Slider::SkinTone));
     let warm = p.signed(Slider::SkinWarmth);
-    tone * Vec3::ONE.lerp(if warm > 0.0 { Vec3::new(1.0, 1.02, 0.76) } else { Vec3::new(1.05, 0.93, 1.02) }, warm.abs())
+    let own = tone * Vec3::ONE.lerp(if warm > 0.0 { Vec3::new(1.0, 1.02, 0.76) } else { Vec3::new(1.05, 0.93, 1.02) }, warm.abs());
+    without_melanin(p, own, [[243, 208, 194], [234, 194, 160], [172, 104, 72]])
+}
+
+/// Цвет альбиноса. По виду: белый, золотистый, рыжий.
+fn without_melanin(p: &Person, own: Vec3, usual: [[u8; 3]; 3]) -> Vec3 {
+    own.lerp(linear(usual[albinism::kind(p)]), albinism::amount(p))
 }
 
 /// Сколько седины: 0..1.
@@ -121,6 +128,7 @@ pub fn hair_color(p: &Person) -> Vec3 {
     let red = along(&[(0.0, [226, 142, 78]), (25.0, [196, 92, 38]), (50.0, [134, 54, 26]), (75.0, [74, 31, 20]), (100.0, [27, 18, 17])], dark);
     // Рыжий пигмент уходит первым: рыжие седеют через песочный, а не через розовый.
     let color = cold.lerp(red, smooth(0.05, 0.95, p.get(Slider::HairRed) / 100.0) * (1.0 - 0.8 * gray));
+    let color = without_melanin(p, color, [[236, 228, 212], [222, 190, 128], [170, 82, 36]]);
     color.lerp(GRAY, gray * GRAYED)
 }
 
@@ -154,7 +162,8 @@ pub fn iris_color(p: &Person) -> Vec3 {
     let x = p.get(Slider::EyeDark) / 100.0;
     let next = points.iter().position(|q| q.0 >= x).unwrap_or(4).max(1);
     let (a, b) = (points[next - 1], points[next]);
-    a.1.lerp(b.1, (x - a.0) / (b.0 - a.0))
+    // Без меланина радужка бледная, серо-голубая с сиреневым: сквозь неё просвечивают сосуды.
+    without_melanin(p, a.1.lerp(b.1, (x - a.0) / (b.0 - a.0)), [[158, 164, 190], [136, 146, 146], [128, 92, 56]])
 }
 
 /// Движение глаз: взгляд и веки.
@@ -220,7 +229,9 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         sky_bottom: with(linear(backdrop.bottom), smooth(0.0, 7.0, p.age) * 0.72 + 0.28),
         // Костлявость старых рук, соски (только у взрослых мужчин), комбинезон.
         flesh: [aging.shrink, (outfit == Outfit::Linen && p.sex == Sex::Male && p.age >= ADULT) as u8 as f32, (outfit == Outfit::Suit) as u8 as f32, (pelt != Pelt::default()) as u8 as f32],
-        pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, part(Slider::MolePlace), 0.0]],
+        pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, part(Slider::MolePlace), if albinism::kind(p) < 2 { albinism::amount(p) } else { 0.0 }]],
+        // Косоглазие: куда ещё повёрнуты правый и левый глаз.
+        squint: { let [right, left] = squint::angles(p); [right[0].sin(), right[1].sin(), left[0].sin(), left[1].sin()] },
         freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), 0.0]] },
         patch_reach: shape.patches.reach.to_array(),
         patch_centres: shape.patches.centres.map(|c| c.to_array()),

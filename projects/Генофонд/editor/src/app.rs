@@ -8,7 +8,7 @@ use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
 use genofond_core::barber::{self, BEARDS, ChildHair, HAIRSTYLES, MOUSTACHES, Shelf, Whiskers};
 use genofond_core::person::{ADULT, DYES, MAX_AGE, MAX_MOLES, MAX_UNSHAVEN, Mole};
 use genofond_core::random::Random;
-use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, balding, genes, growth, lashes, marks, metabolism, pelt, place, units};
+use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, albinism, balding, genes, growth, lashes, marks, metabolism, pelt, place, squint, units};
 use genofond_engine::{Activity, Framing, LONGEST_BELT, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -795,7 +795,8 @@ impl App {
         let info = s.info();
         if let Some(kinds) = kinds(s, &self.saved.person) {
             // У вида нет «больше» и «меньше», поэтому вместо ползунка кнопки. Вид отметин без самих отметин не нужен.
-            let needs = match s { Slider::BodyHairKind => Some(Slider::BodyHair), Slider::FreckleKind => Some(Slider::Freckles), Slider::MoleKind => Some(Slider::Moles), Slider::VitiligoKind => Some(Slider::Vitiligo), _ => None };
+            let needs = match s { Slider::BodyHairKind => Some(Slider::BodyHair), Slider::FreckleKind => Some(Slider::Freckles), Slider::MoleKind => Some(Slider::Moles), Slider::VitiligoKind => Some(Slider::Vitiligo),
+                Slider::AlbinismKind => Some(Slider::Albinism), Slider::SquintKind | Slider::SquintEye => Some(Slider::Squint), _ => None };
             if needs.is_some_and(|of| self.saved.person.get(of) < 0.5) {
                 return;
             }
@@ -871,6 +872,9 @@ fn kinds(s: Slider, p: &Person) -> Option<&'static [&'static str]> {
         Slider::FreckleKind => Some(&marks::FRECKLE_KINDS),
         Slider::MoleKind => Some(&marks::MOLE_KINDS),
         Slider::VitiligoKind => Some(&marks::VITILIGO_KINDS),
+        Slider::AlbinismKind => Some(&albinism::KINDS),
+        Slider::SquintKind => Some(&squint::KINDS),
+        Slider::SquintEye => Some(&squint::EYES),
         Slider::BodyHairKind => Some(&pelt::KINDS),
         _ => None,
     }

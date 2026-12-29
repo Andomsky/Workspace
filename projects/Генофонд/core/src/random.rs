@@ -3,7 +3,7 @@
 
 use crate::marks;
 use crate::metabolism;
-use crate::{barber, pelt, peoples, training};
+use crate::{albinism, barber, pelt, peoples, squint, training};
 use crate::person::{DYES, Mole, Person, Sex};
 use crate::place::SPOTS;
 use crate::sliders::Slider;
@@ -59,6 +59,8 @@ impl Random {
         peoples::dress(&mut p, self);
         self.colors(&mut p);
         marks::settle(&mut p, self);
+        albinism::settle(&mut p, self);
+        squint::settle(&mut p, self);
         pelt::settle(&mut p, self);
         // Родовые родинки на своих местах: у каждого четвёртого одна или две.
         if self.range(0.0, 1.0) < 0.25 {
