@@ -28,6 +28,8 @@ pub const PLACES: [(Place, Slider); 7] = [
 /// Во сколько раз крайний ползунок меняет долю места: e в этой степени. Подобрано так, чтобы
 /// отношение талии к бёдрам у случайных людей разнилось как в настоящих обмерах.
 const PULL: f32 = 0.50;
+/// Насколько далеко от середины могут уйти все семь ползунков вместе: до первого числа складываются свободно, до второго не доходят.
+const SKEWED: [f32; 2] = [1.45, 1.80];
 
 /// Насколько виден тип при такой полноте. У худых прятать нечего, сильнее всего тип заметен при
 /// явной полноте, а у огромных жир заполняет всё, и разница гаснет.
@@ -53,6 +55,7 @@ fn leaning(p: &Person, place: Place, slider: Slider) -> f32 {
         Thighs | Buttocks | Chest if p.age < ADULT => 0.0,
         // Жир столбами на ногах и руках бывает почти только у женщин.
         Limbs if !female => own.min(0.4 * own),
+        Limbs => own.min(0.75 * own),
         // У женщин размер груди это отдельная форма, от жира на груди он зависит мало.
         Chest if female => 0.25 * own,
         _ => own,
@@ -71,7 +74,10 @@ fn leaning(p: &Person, place: Place, slider: Slider) -> f32 {
 /// На сколько больше или меньше жира в каждом месте, чем у обычного человека того же веса.
 /// `volume`: какая доля жира лежит в месте обычно. Общее количество не меняется, поэтому и вес тоже.
 pub fn shift(p: &Person, volume: [f32; 7]) -> [f32; 7] {
-    let pull = PLACES.map(|(place, slider)| leaning(p, place, slider).exp());
+    // Семь крайностей сразу не складываются: общий перекос не больше, чем у самых ярких из готовых типов.
+    let size = PLACES.iter().map(|(_, s)| p.signed(*s).powi(2)).sum::<f32>().sqrt();
+    let calm = if size > SKEWED[0] { (SKEWED[0] + (SKEWED[1] - SKEWED[0]) * ((size - SKEWED[0]) / (SKEWED[1] - SKEWED[0])).tanh()) / size } else { 1.0 };
+    let pull = PLACES.map(|(place, slider)| (leaning(p, place, slider) * calm).exp());
     let total: f32 = pull.iter().zip(volume).map(|(w, v)| w * v).sum::<f32>() / volume.iter().sum::<f32>();
     // У детей жир лежит почти одинаково, тип проявляется с взрослением.
     let grown = 0.30 + 0.70 * ramp(10.0, 19.0, p.age);

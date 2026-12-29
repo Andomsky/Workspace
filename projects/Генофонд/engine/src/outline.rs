@@ -149,12 +149,130 @@ impl Line {
     }
 }
 
+/// Линия живота и спины, если смотреть сбоку. Глубокая клетка над короткой поясницей обрывалась на трёх сантиметрах, и поперёк живота и
+/// спины ложилась ступенька-дуга (владелец, 29.12). Здесь линия гнётся не резче, чем у людей.
+pub struct Profile {
+    /// Спереди и сзади: рёбра сетки, которые видны в этой линии.
+    faces: [Vec<(u16, u16)>; 2],
+    /// Точки кожи у нижнего и у верхнего края линии, спереди и сзади.
+    ends: [[Vec<u16>; 2]; 2],
+}
+
+/// Низ и верх линии на нейтральном теле: лобок, низ грудных мышц у мужчин и место под грудью у женщин, сзади до середины лопаток.
+const BELLY: [f32; 3] = [0.90, 3.80, 3.25];
+const BACK: [f32; 2] = [1.35, 4.30];
+/// Самый крутой наклон и самый резкий изгиб: 27 градусов и радиус 12 см.
+const LEAN: f64 = 0.51;
+const CURL: f64 = 0.82;
+/// Ось туловища, как у `waist`.
+const AXIS: f32 = 0.30;
+
+impl Profile {
+    pub fn new(rest: &[Vec3], skin: &[u16], trunk: impl Fn(usize) -> bool) -> Profile {
+        let mut edges: Vec<(u16, u16)> = skin.chunks_exact(3).flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).map(|(a, b)| (a.min(b), a.max(b))).collect();
+        edges.sort_unstable();
+        edges.dedup();
+        let turn = |i: u16| rest[i as usize].x.abs().atan2(rest[i as usize].z - AXIS).to_degrees();
+        let mut ids: Vec<u16> = skin.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        // Только середина живота и валики вдоль позвоночника. Дальше к бокам начинается другая линия, и на вогнутой спине она выступала бы сильнее.
+        let ours = |i: u16, back: bool| trunk(i as usize) && if back { turn(i) > 150.0 } else { turn(i) < 32.0 };
+        let near = |back: bool, y: f32| ids.iter().copied().filter(|&i| ours(i, back) && (rest[i as usize].y - y).abs() < 0.10).collect::<Vec<u16>>();
+        Profile {
+            faces: [false, true].map(|back| edges.iter().copied().filter(|(a, b)| ours(*a, back) && ours(*b, back)).collect()),
+            ends: [[near(false, BELLY[0]), near(false, BELLY[1])], [near(true, BACK[0]), near(true, BACK[1])]],
+        }
+    }
+
+    /// Сдвиги вперёд и назад на каждой высоте. `bust`: насколько выражена грудь, под ней линия кончается ниже.
+    pub fn fair(&self, points: &[Vec3], size: f32, bust: f32) -> [Bent; 2] {
+        std::array::from_fn(|k| {
+            let sign = if k == 0 { 1.0 } else { -1.0 };
+            let level = |ids: &[u16]| ids.iter().map(|i| points[*i as usize].y).sum::<f32>() / ids.len().max(1) as f32;
+            let (low, mut high) = (level(&self.ends[k][0]), level(&self.ends[k][1]));
+            if k == 0 { high += (low - high) * bust * (BELLY[1] - BELLY[2]) / (BELLY[1] - BELLY[0]); }
+            let gap = (high - low) / (ROWS - 1) as f32;
+            let mut far = vec![f32::MIN; ROWS];
+            for &(a, b) in &self.faces[k] {
+                let (a, b) = (points[a as usize], points[b as usize]);
+                let (a, b) = if a.y < b.y { (a, b) } else { (b, a) };
+                for i in (((a.y - low) / gap).ceil().max(0.0) as usize)..ROWS {
+                    let h = low + gap * i as f32;
+                    if h > b.y { break; }
+                    far[i] = far[i].max((a.z + (b.z - a.z) * (h - a.y) / (b.y - a.y).max(1e-5) - AXIS) * sign);
+                }
+            }
+            (1..ROWS).for_each(|i| if far[i] == f32::MIN { far[i] = far[i - 1] });
+            (0..ROWS - 1).rev().for_each(|i| if far[i] == f32::MIN { far[i] = far[i + 1] });
+            let before: Vec<f64> = far.iter().map(|z| *z as f64).collect();
+            // Таз и клетка стоят на костях, подаётся мягкое между ними.
+            let firm: Vec<f64> = (0..ROWS).map(|i| { let t = i as f32 / (ROWS - 1) as f32; 1.0 + 40.0 * (1.0 - ramp(0.0, 0.30, t) * (1.0 - ramp(0.80, 1.0, t))) as f64 }).collect();
+            let (step, size) = (gap as f64, size as f64);
+            let mut rules: Vec<Rule> = (0..ROWS - 1).map(|i| Rule::slope(i, step, -LEAN, LEAN)).collect();
+            rules.extend((0..ROWS - 2).map(|i| Rule::bend(i, step, -CURL / size, CURL / size)));
+            // Изгиб от одной высоты к другой не больше этого, а вместе с наклоном правила всегда выполнимы.
+            let calm = rules.iter().all(|r| { let v: f64 = r.terms.iter().enumerate().filter(|t| *t.1 != 0.0).map(|(i, a)| a * before[r.first + i]).sum(); v >= r.least && v <= r.most });
+            let after = if calm { before.clone() } else { nearest(&before, &firm, &rules) };
+            Bent { sign, low, gap, far, shift: after.iter().zip(&before).map(|(a, b)| (a - b) as f32).collect() }
+        })
+    }
+}
+
+/// Насколько подать вперёд или назад каждую высоту.
+pub struct Bent {
+    sign: f32,
+    low: f32,
+    gap: f32,
+    far: Vec<f32>,
+    shift: Vec<f32>,
+}
+
+impl Bent {
+    pub fn shift(&self, p: Vec3) -> f32 {
+        let row = (p.y - self.low) / self.gap;
+        // У самых краёв линия стоит на месте, за ними тем более.
+        let fade = ramp(0.0, 4.0, row) * (1.0 - ramp(ROWS as f32 - 5.0, ROWS as f32 - 1.0, row));
+        if fade <= 0.0 { return 0.0; }
+        let row = row.clamp(0.0, ROWS as f32 - 1.001);
+        let at = |of: &[f32]| of[row as usize] + (of[row as usize + 1] - of[row as usize]) * row.fract();
+        self.sign * at(&self.shift) * ramp(0.20, 0.80, (p.z - AXIS) * self.sign / at(&self.far).max(0.1)) * fade
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Model;
     use crate::shape::Shape;
     use genofond_core::{Person, Sex, Slider, random::Random};
+
+    /// Линия живота и спины сбоку: как бы ни стояли ползунки, у стройных она без ступенек. Владелец увидел дугу поперёк живота, 29.12.
+    #[test]
+    fn belly_and_back_have_no_step_whatever_the_sliders() {
+        let model = Model::load();
+        let mut random = Random::new(31);
+        for i in 0..80 {
+            let sex = if i % 2 == 0 { Sex::Male } else { Sex::Female };
+            let mut p = Person { sex, age: 28.0, weight: random.range(28.0, 52.0), muscle: random.range(30.0, 60.0), ..Default::default() };
+            let mut set = String::new();
+            for s in [Slider::ChestDepth, Slider::TorsoLength, Slider::Waist, Slider::WaistHeight, Slider::BackCurve, Slider::Sternum, Slider::TorsoVshape, Slider::LegLength, Slider::Belly, Slider::Sides] {
+                let v = if random.range(0.0, 1.0) < 0.5 { 0.0 } else { 100.0 };
+                p.set(s, v);
+                set += &format!("{}={v} ", s.info().id);
+            }
+            let shape = Shape::new(&model, &p);
+            let size = shape.points.iter().map(|q| q.y).fold(0.0, f32::max) / 17.2;
+            for (k, line) in model.torso.profile.fair(&shape.points, size, (sex == Sex::Female) as u8 as f32).iter().enumerate() {
+                // Излом за три сантиметра посередине линии, где нет ни грудных мышц, ни лобка. У №3 на снимке владельца было 39. Под поясом
+                // белья кожа чуть вдавлена, там её не видно, отсюда запас.
+                let rows = (0.3 * size / line.gap).round().max(1.0) as usize;
+                let lean = |r: usize| ((line.far[r + 1] - line.far[r]) / line.gap).atan().to_degrees();
+                let bend = (ROWS / 6..ROWS * 4 / 5 - rows).map(|r| (lean(r + rows) - lean(r)).abs()).fold(0.0, f32::max);
+                assert!(bend < 36.0, "{sex:?} {i}: {} ломается на {bend:.0}°, {set}", ["живот", "спина"][k]);
+            }
+        }
+    }
 
     /// Излом меряем за три сантиметра: до правки, на снимках владельца, он доходил до 38 градусов.
     /// Какие бы ползунки ни выкрутили, линия бока плавная, клетка и таз шире талии, а талия стоит между гребнем таза и нижним ребром.

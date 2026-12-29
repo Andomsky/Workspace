@@ -57,6 +57,12 @@ pub enum Size {
     ForearmOverArm,
     HandOverForearm,
     LegsOverTrunk,
+    /// Рёбра и таз сами по себе: плечи и низ рёбер двигают их вместе со своими ползунками.
+    ChestWidth,
+    HipWidth,
+    /// Руки против ног: у людей с длинными ногами и руки длиннее, на полсантиметра на каждый сантиметр.
+    ArmsOverLegs,
+    NeckWidth,
 }
 
 /// Предел отношения двух размеров. Он только снизу: широкий рот при узком носе бывает.
@@ -112,6 +118,7 @@ pub const HUMAN: Race = Race {
         (Size::NeckDrop, 9.0), (Size::ShoulderFall, 5.8), (Size::ShoulderWidth, 14.6), (Size::ShouldersOverChest, 17.0), (Size::ShouldersOverHips, 21.0),
         (Size::HipsOverChest, 18.8), (Size::HipsOverWaist, 17.6), (Size::ChestOverWaist, 18.8), (Size::ChestDepth, 13.7), (Size::ArmLength, 21.3),
         (Size::ForearmOverArm, 12.3), (Size::HandOverForearm, 10.4), (Size::LegsOverTrunk, 52.0),
+        (Size::ChestWidth, 13.0), (Size::HipWidth, 13.7), (Size::ArmsOverLegs, 17.4), (Size::NeckWidth, 4.5),
     ],
     without: &[Slider::EarPointed],
 };

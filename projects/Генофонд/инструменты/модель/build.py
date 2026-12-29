@@ -364,8 +364,11 @@ def bodies():
         european = mh.BASE + delta - sum(own.values())
         own = {kind: move + skeleton.skull(mh.BASE + delta + move, here, sex, kind, european) for kind, move in own.items()}
         middle = (sum(own.values()) + european - mh.BASE - delta) / 3
+        # Шея у народов при одном росте и весе одинаковая, разница 2–4 мм в обхвате (ANSUR II). У монголоидных женщин из MakeHuman она была
+        # на 4 см толще, у негроидных на 2 см тоньше.
+        same = np.interp(here[:, 1], [5.15, 5.55, 5.98, 6.38], [0, 1, 1, 0]) * (1 - ramp(0.95, 1.45, np.hypot(here[:, 0], here[:, 2] - 0.15))) * (1 - ramp(6.02, 6.22, here[:, 1]) * ramp(0.45, 0.80, here[:, 2]))
         for kind, move in own.items():
-            shapes[f"{kind}-{sex}-{age}"] = move - middle + skeleton.people(mh.BASE + delta, here, sex, kind)
+            shapes[f"{kind}-{sex}-{age}"] = (move - middle) * (1 - same[:, None] * [0.92, 0, 0.92]) + skeleton.people(mh.BASE + delta, here, sex, kind)
         delta = delta + middle
         shapes[f"base-{sex}-{age}"] = delta + sockets(mh.BASE + delta) - neutral - socket
         # Жир прячет кости локтя, запястья и колена, у худых они торчат сильнее.
@@ -982,7 +985,8 @@ def underwear(mesh, N, bodies, figure):
     # казались приставленными («от рук как будто что-то не так к груди», владелец, 29.12).
     strap = np.interp(y, [2.5, 3.6, 3.85, 4.02, 4.18, 4.36, 4.60, 4.85, 5.15, 5.45], [2.05, 1.85, 1.74, 1.61, 1.47, 1.34, 1.235, 1.185, 1.17, 1.19])
     # Вырез меряем вбок, а не вверх: у лямки край почти отвесный, и по высоте он выходил рваным.
-    inner = np.where(back, np.interp(y, [4.80, 5.00, 5.07, 5.20, 5.45, 5.75], [-1.0, 0, 0.42, 0.68, 0.80, 0.83]), np.interp(y, [4.40, 4.58, 4.66, 4.82, 5.10, 5.42, 5.75], [-1.0, 0, 0.30, 0.54, 0.72, 0.81, 0.83]))
+    behind, ahead = np.interp(y, [4.80, 5.00, 5.07, 5.20, 5.45, 5.75], [-1.0, 0, 0.42, 0.68, 0.80, 0.83]), np.interp(y, [4.40, 4.58, 4.66, 4.82, 5.10, 5.42, 5.75], [-1.0, 0, 0.30, 0.54, 0.72, 0.81, 0.83])
+    inner = ahead + (behind - ahead) * ramp(0.62, 0.08, N[:, 2])       # на верху плеча перед и зад сходятся плавно, без волны
     # Детский комбинезон: из одного куска, без рукавов и застёжек, до колен. Ворот выше, чем у рубахи.
     high = np.where(back, np.interp(side, [0.0, 0.6, 0.92, 1.0], [5.25, 5.30, 5.7, 7]), np.interp(side, [0.0, 0.5, 0.90, 1.0], [5.02, 5.10, 5.7, 7]))
     # Пояс белья на бёдрах, ниже ремня: пупок открыт.
@@ -1003,7 +1007,7 @@ def underwear(mesh, N, bodies, figure):
             ids = np.flatnonzero(tight > 0)
             rows = replaced(rows, ids, onto(spots[ids], *figure, N), tight[ids])
         # Комбинезон висит прямым мешком: на талии ткань дальше всего от тела, поэтому фигуру он не обрисовывает.
-        away = np.interp(spots[:, 1], [-2.95, -0.8, 0.9, 1.7, 2.7, 3.3, 3.9, 4.6], [0.15, 0.13, 0.12, 0.26, 0.28, 0.15, 0.08, 0.05]) if name == "suit" else 0.042
+        away = np.interp(spots[:, 1], [-2.95, -0.8, 0.9, 1.7, 2.7, 3.3, 3.9, 4.6], [0.15, 0.13, 0.12, 0.26, 0.28, 0.15, 0.08, 0.05]) if name == "suit" else np.interp(spots[:, 1], [4.2, 4.8], [0.042, 0.022])
         if name == "shorts":
             # Льняные брэ: на бёдрах собраны шнурком, а штанины свободные и висят. Друг в друга не заходят.
             hang = np.interp(spots[:, 1], [-2.05, -1.2, -0.4, 0.4, 1.0, 1.55], [0.20, 0.17, 0.12, 0.075, 0.055, 0.042])
@@ -1236,7 +1240,7 @@ def fat_places(points):
     arm_line = np.interp(y, [1.3, 2.0, 4.0, 5.2], [2.2, 2.0, 1.75, 1.9])
     # Кисти висят на высоте таза, но дальше бёдер: без последнего условия пояс и живот тянули бы пальцы.
     limbs = np.maximum.reduce([step(-0.15, 0.20, x - arm_line) * step(0.4, 0.9, y), step(-3.3, -4.2, y), step(2.2, 2.6, x)])
-    face = step(5.55, 6.05, y) * (1 - limbs)
+    face = step(5.80, 6.35, y) * (1 - limbs)              # шея полнеет вместе с телом, а не вслед за щеками
     rest = 1 - limbs - face
     back, legs = step(0.50, 0.05, z), step(0.6, -0.8, y)
     # Ягодицы ниже пояса: прибавка выше дала бы острый козырёк вместо округлости.

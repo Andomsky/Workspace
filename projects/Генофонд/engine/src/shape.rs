@@ -89,16 +89,17 @@ const SMALLER: f32 = 0.44;
 
 /// Сила ползунка груди. Взрослая женская форма подмешивается и подросткам, и мужчинам с мягкими чертами, а грудь в ней уже есть.
 /// Снимаем её целиком: до 18 лет и у мужчин груди нет ни в какой доле.
-fn bust(p: &Person) -> f32 {
-    let share: f32 = mix(p).iter().filter(|(sex, age, _)| *sex == 0 && *age >= 2).map(|m| m.2.max(0.0)).sum();
+fn bust(model: &Model, p: &Person) -> f32 {
+    let share: f32 = mix(model, p).iter().filter(|(sex, age, _)| *sex == 0 && *age >= 2).map(|m| m.2.max(0.0)).sum();
     let grown = if p.sex == Sex::Female { formed(p.age) } else { 0.0 };
     fat::breast(p) - share * (1.0 - grown) / SMALLER
 }
 
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
-fn mix(p: &Person) -> [(usize, usize, f32); 8] {
-    let look = p.signed(Slider::SexLook) * formed(p.age);
-    let male = if p.sex == Sex::Male { 1.0 + look * 0.4 } else { -0.1 - look.min(0.0) * -0.15 + look.max(0.0) * 0.45 };
+fn mix(model: &Model, p: &Person) -> [(usize, usize, f32); 8] {
+    let look = model.ruler.sex_look(p) * formed(p.age);
+    // Резче обычного мужского тело становится осторожно: разница полов, вытянутая дальше настоящей, давала бугор между шеей и плечом.
+    let male = if p.sex == Sex::Male { 1.0 + look * if look > 0.0 { 0.26 } else { 0.4 } } else { -0.1 - look.min(0.0) * -0.15 + look.max(0.0) * 0.45 };
     let next = AGES.iter().position(|a| a.1 >= p.age).unwrap_or(3).max(1);
     let t = ((p.age - AGES[next - 1].1) / (AGES[next].1 - AGES[next - 1].1)).clamp(0.0, 1.0);
     // Растут неровно: быстрее всего в первые годы, а к концу взросления всё медленнее. Девочки раньше.
@@ -157,7 +158,7 @@ fn grown(model: &Model, p: &Person) -> Body {
     };
     let (fat, strong) = figure(model, p);
     let fat = fat - Aging::of(p).shrink * (0.25 + 0.30 * fat.max(0.0));
-    for (sex, age, k) in mix(p) {
+    for (sex, age, k) in mix(model, p) {
         let who = format!("{}-{}", SEXES[sex], AGES[age].0);
         add(format!("base-{who}"), k);
         add(format!("fat-{who}"), k * fat.max(0.0));
@@ -170,14 +171,14 @@ fn grown(model: &Model, p: &Person) -> Body {
     place_muscle(model, p, strong, &mut points);
     // Мнётся жир: там, где его больше, кожа уступает глубже, а над костью и связками почти нет.
     let mut flesh = vec![Vec3::ZERO; points.len()];
-    for (sex, age, k) in mix(p).into_iter().filter(|m| m.2.abs() * fat.max(0.0) > 1e-4) {
+    for (sex, age, k) in mix(model, p).into_iter().filter(|m| m.2.abs() * fat.max(0.0) > 1e-4) {
         flesh.iter_mut().zip(&model.shapes[&format!("fat-{}-{}", SEXES[sex], AGES[age].0)]).for_each(|(f, d)| *f += *d * k * fat.max(0.0));
     }
     let padding = anatomy::padding(model, p, (-fat).max(0.0), &flesh);
     // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
     for (people, kind) in ["african", "asian"].into_iter().enumerate() {
         let shares = blend::shares(p, people);
-        for (sex, age, k) in mix(p) {
+        for (sex, age, k) in mix(model, p) {
             let name = format!("{kind}-{}-{}", SEXES[sex], AGES[age].0);
             model.blend.add(&mut points, &model.rest, &name, &model.shapes[&name], &shares, k);
         }
@@ -187,7 +188,7 @@ fn grown(model: &Model, p: &Person) -> Body {
     for s in Slider::ALL {
         // Живот, бёдра и другие места видны настолько, насколько человек полон.
         let v = match s {
-            Slider::Breast => bust(p),
+            Slider::Breast => bust(model, p),
             _ if s.info().group == Group::Fat => effect[s as usize] * fat::visible(p.weight) * 0.5,
             _ => effect[s as usize],
         };
@@ -295,7 +296,8 @@ impl Shape {
         shape.joints = joints::joints(model, p, ((mass_index - 25.0) / 10.0).clamp(0.0, 1.0));
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
         let size = scale * waist::size(p.age);
-        model.joint_skin.mend(model, &bones, &mut shape.points);
+        let slim = 1.0 - ((p.weight - 54.0) / 14.0).clamp(0.0, 1.0);
+        model.joint_skin.mend(model, &bones, slim, &mut shape.points);
         model.torso.hang(model, &bones, &mut shape.points, size, waist.belted, &shape.soft);
         model.skirt.soften(&mut shape.points, 8);
         shape.normals = self::normals(&shape.points, &model.triangles);
@@ -445,7 +447,7 @@ fn bony_hands(model: &Model, p: &Person, points: &mut [Vec3]) {
 fn place_fat(model: &Model, p: &Person, points: &mut [Vec3]) {
     let share = |sex: &str| model.fat_volume[sex];
     let shift = fat::shift(p, share(if p.sex == Sex::Male { "male" } else { "female" }));
-    let shapes = mix(p).map(|(sex, age, k)| (&model.shapes[&format!("fat-{}-{}", SEXES[sex], AGES[age].0)], k));
+    let shapes = mix(model, p).map(|(sex, age, k)| (&model.shapes[&format!("fat-{}-{}", SEXES[sex], AGES[age].0)], k));
     for (i, place) in model.fat_places.iter().enumerate() {
         let k: f32 = place.iter().zip(shift).map(|(w, d)| *w as f32 / 255.0 * d).sum();
         if k.abs() > 1e-3 {
@@ -465,7 +467,7 @@ fn place_muscle(model: &Model, p: &Person, strong: f32, points: &mut [Vec3]) {
     if shift.iter().all(|d| d.abs() < 1e-3) {
         return;
     }
-    let shapes: Vec<_> = mix(p).into_iter().filter(|m| m.1 >= 2 && m.2.abs() > 1e-4).map(|(sex, age, k)| (&model.shapes[&format!("muscle-{}-{}", SEXES[sex], AGES[age].0)], k)).collect();
+    let shapes: Vec<_> = mix(model, p).into_iter().filter(|m| m.1 >= 2 && m.2.abs() > 1e-4).map(|(sex, age, k)| (&model.shapes[&format!("muscle-{}-{}", SEXES[sex], AGES[age].0)], k)).collect();
     for (i, point) in points.iter_mut().enumerate() {
         // Совсем без мышц не бывает, и сверх предела они не растут.
         let k = (strong + trained(model, &shift, i)).clamp(-0.55, 1.35) - strong;
@@ -488,7 +490,7 @@ fn ball(model: &Model, eye: &str, points: &[Vec3]) -> (Vec3, f32) {
 fn thinned(model: &Model, p: &Person, normals: &[Vec3]) -> Vec<f32> {
     let thin = (-figure(model, p).0).max(0.0);
     let mut moved = vec![Vec3::ZERO; normals.len()];
-    for (sex, age, k) in mix(p) {
+    for (sex, age, k) in mix(model, p) {
         let shape = &model.shapes[&format!("thin-{}-{}", SEXES[sex], AGES[age].0)];
         model.skin.points.iter().for_each(|(i, _)| moved[*i as usize] += shape[*i as usize] * k * thin);
     }
@@ -522,7 +524,7 @@ pub fn weight_kg(model: &Model, p: &Person, height_cm: f32) -> f32 {
     let trained: f32 = training::shift(p).iter().zip(volume).map(|(d, v)| d * v).sum();
     let (row, tr) = ((p.weight / 25.0).clamp(0.0, 3.999), (p.muscle / 50.0 + trained).clamp(0.0, 1.999));
     let mut kg = 0.0;
-    for (sex, age, k) in mix(p) {
+    for (sex, age, k) in mix(model, p) {
         let (own, volumes) = &model.body[sex * 4 + age];
         let at = |i: usize, j: usize| volumes[i * 3 + j];
         let (i, j, a, b) = (row as usize, tr as usize, row.fract(), tr.fract());

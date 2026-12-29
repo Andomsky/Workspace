@@ -337,7 +337,8 @@ impl Model {
             }),
             cloth: [
                 Taut::new(corners("shorts"), 14, 3, |i| edge[i]),
-                Taut::new(corners("top"), 14, 3, |i| edge[i]),
+                // Лямка идёт по ямке между трапецией и плечом, а не натянута над ней: иначе она торчала погоном.
+                Taut::new(corners("top"), 14, 3, |i| edge[i] * (1.0 - 0.94 * ((rest[i].y - 4.25) / 0.40).clamp(0.0, 1.0))),
                 Taut::new(corners("suit"), 14, 0, |i| edge[i]),
                 // Верх штанов: в паху ткань натянута над складкой, иначе полная нога выглядывала бы сквозь неё.
                 Taut::new(corners("trousers"), 14, 3, |i| 0.2 * ((rest[i].y + 1.3) / 0.6).min((1.62 - rest[i].y) / 0.15).clamp(0.0, 1.0)),

@@ -12,7 +12,7 @@
 use crate::flesh::Soft;
 use crate::model::Model;
 use crate::nearest::{Rule, nearest};
-use crate::outline::{Outline, WAIST};
+use crate::outline::{Outline, Profile, WAIST};
 use crate::pose;
 use crate::sack::{POINTS, Sacks};
 use genofond_core::{Person, Sex, Slider, fat};
@@ -104,6 +104,7 @@ struct Spot {
 pub struct Torso {
     spots: Vec<Spot>,
     pub(crate) outline: Outline,
+    pub(crate) profile: Profile,
     /// Точки кожи около каждого направления и каждой высоты через `FLOOR`, с весами.
     floors: Vec<Vec<Vec<(u32, f32)>>>,
     /// Треугольники туники на груди, боках и животе.
@@ -303,7 +304,8 @@ impl Torso {
             };
             [0.07, 0.12, 0.25, 0.6].into_iter().map(weigh).find(|n| !n.is_empty()).unwrap_or_default()
         }).collect()).collect();
-        Torso { spots, floors, outline, bodice, neutral, web: web.into_iter().collect(), loose, even: (0..3).fold(neutral, |wrap, _| blurred(&wrap)), near, sacks: Sacks::new() }
+        let profile = Profile::new(rest, skin, |i| arms(i) < 26 && rest[i].x.abs() < 1.9);
+        Torso { spots, floors, profile, outline, bodice, neutral, web: web.into_iter().collect(), loose, even: (0..3).fold(neutral, |wrap, _| blurred(&wrap)), near, sacks: Sacks::new() }
     }
 
     /// Среднее по коже около каждого направления и высоты.
@@ -320,14 +322,16 @@ impl Torso {
 
     /// Ряды кожи не садятся друг на друга. Короткая поясница, длинные ноги и мужской склад сжимают кожу у талии каждый
     /// понемногу, а вместе складывали её поперёк. В каждом направлении высоты раздвигаются ровно до `TIGHT` обычного шага.
-    /// `amount`: насколько это делать. У свисающего живота ряды и правда заходят друг под друга.
-    fn apart(&self, points: &mut [Vec3], size: f32, amount: f32) {
-        if amount <= 0.0 { return; }
+    /// `amount`: насколько это делать. У свисающего живота ряды и правда заходят друг под друга. Возвращает, насколько рядам тесно: 0 обычно, 1 очень.
+    fn apart(&self, points: &mut [Vec3], size: f32, amount: f32) -> f32 {
+        if amount <= 0.0 { return 0.0; }
         let least = TIGHT * size;
         let mut crowded = false;
+        let mut closest = f32::MAX;
         let shift: [[f32; FLOORS]; BINS] = std::array::from_fn(|k| {
             let line: Vec<f64> = self.floors[k].iter().enumerate()
                 .map(|(r, near)| floor(r) as f64 + near.iter().map(|(i, w)| { let s = &self.spots[*i as usize]; ((points[s.index].y - s.y) * w) as f64 }).sum::<f64>()).collect();
+            closest = line.windows(2).map(|w| (w[1] - w[0]) as f32 / (FLOOR * size)).fold(closest, f32::min);
             if line.windows(2).all(|w| w[1] - w[0] >= (least * FLOOR) as f64) {
                 return [0.0; FLOORS];
             }
@@ -346,6 +350,7 @@ impl Torso {
                 points[s.index].y += (level(k) + (level(k + 1) - level(k)) * (s.bin - k as f32)) * s.share * amount;
             }
         }
+        ramp(0.62, 0.45, closest) * amount
     }
 
     /// Собирает живот и поясницу: тело и бельё как есть, а верхнюю одежду как она лежит с ремнём.
@@ -357,8 +362,19 @@ impl Torso {
             for s in &self.spots {
                 points[s.index].x += line.shift(points[s.index], s.y) * s.share;
             }
+            // Живот полных лепит `arrange`, у остальных линия спереди и сзади тоже без ступенек.
+            let slim = 1.0 - ramp(54.0, 66.0, p.weight);
+            if slim > 0.0 {
+                let bust = if p.sex == genofond_core::Sex::Female { ramp(16.0, 18.0, p.age) } else { 0.0 };
+                let lines = self.profile.fair(points, size(p.age), bust);
+                for s in &self.spots {
+                    points[s.index].z += (lines[0].shift(points[s.index]) + lines[1].shift(points[s.index])) * s.share * slim;
+                }
+            }
         };
-        self.apart(points, size(p.age), 1.0);
+        let tight = self.apart(points, size(p.age), 1.0);
+        // Где рядам тесно, мелкий рельеф рёбер и пресса сжимается в складку поперёк: разглаживаем его. Плавные линии идут последними.
+        self.iron(points, tight * ramp(3.0, 13.0, p.age));
         even(points);
         let mut dressed = points.to_vec();
         let mut waist = self.arrange(p, &mut dressed, scale, true);
@@ -368,7 +384,8 @@ impl Torso {
         }
         let body = self.arrange(p, points, scale, false);
         // Пояс белья подвинул высоты: проходим по рядам и по линии ещё раз.
-        self.apart(points, size(p.age), 1.0 - ramp(54.0, 66.0, p.weight));
+        let tight = self.apart(points, size(p.age), 1.0 - ramp(54.0, 66.0, p.weight));
+        self.iron(points, tight * ramp(3.0, 13.0, p.age));
         even(points);
         waist.bare = body.bare;
         // Под туникой живот держит ремень, поэтому качается он там не так, как без одежды.
@@ -1337,11 +1354,11 @@ mod tests {
     fn clothes_follow_the_body_and_never_shape_it() {
         let model = Model::load();
         let skin = || model.torso.spots.iter().filter(|s| s.layer == Layer::Skin);
-        // Стройного человека одевание не трогает вовсе.
+        // Стройного человека одевание не трогает вовсе. Два миллиметра это сама линия спины: у нейтрального тела поясница чуть круче живой.
         let mut points = model.rest.clone();
         model.torso.settle(&person(Sex::Male, 30.0, 30.0, 50.0), &mut points, 1.0);
         let moved = skin().map(|s| points[s.index].distance(model.rest[s.index])).fold(0.0, f32::max);
-        assert!(moved < 0.02, "ремень сдвинул кожу стройного на {:.1} мм", moved * 100.0);
+        assert!(moved < 0.03, "ремень сдвинул кожу стройного на {:.1} мм", moved * 100.0);
         // У полного нет перетяжки: там, где ремень, живот не уже, чем выше и ниже.
         for (age, weight, belly) in [(35.0, 80.0, 96.0), (70.0, 78.0, 96.0), (45.0, 66.0, 70.0)] {
             let p = person(Sex::Male, age, weight, belly);

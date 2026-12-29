@@ -25,6 +25,7 @@ mod ruler;
 mod sack;
 mod seam;
 pub mod shape;
+pub mod tape;
 pub mod tissue;
 pub mod touch;
 mod waist;

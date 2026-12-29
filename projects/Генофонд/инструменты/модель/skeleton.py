@@ -218,8 +218,14 @@ def _wide(points, neutral, share, level, reach=1.0):
     return out
 
 
-CAGE = lambda y: np.interp(y, [2.0, 2.7, 3.2, 4.5, 5.2, 5.5], [0, 0.85, 1, 1, 0.35, 0])
-ARCH = lambda y: np.interp(y, [2.0, 2.55, 3.0, 3.7, 4.3], [0, 1, 0.9, 0.25, 0])
+# За рёбрами понемногу идёт и живот: по обмерам на лишний сантиметр глубины клетки он глубже на 0,2–0,3, на сантиметр ширины талия шире на
+# 0,2–0,4. Раньше глубокая клетка обрывалась на трёх сантиметрах, и поперёк живота ложилась ступенька (владелец, 29.12).
+_CAGE = PchipInterpolator([0.9, 2.05, 2.8, 3.4, 4.5, 5.2, 5.5], [0, 0.30, 0.76, 1, 1, 0.35, 0])
+CAGE = lambda y: _CAGE(np.clip(y, 0.9, 5.5))
+_DEPTH = PchipInterpolator([0.9, 2.05, 2.9, 3.7, 4.5, 5.2, 5.5], [0, 0.26, 0.68, 1, 0.95, 0.35, 0])
+DEPTH = lambda y: _DEPTH(np.clip(y, 0.9, 5.5))
+_ARCH = PchipInterpolator([1.2, 2.05, 2.65, 3.1, 3.8, 4.4], [0, 0.35, 1, 0.9, 0.3, 0])
+ARCH = lambda y: _ARCH(np.clip(y, 1.2, 4.4))
 # Самое широкое у таза это гребни и вертелы. За ним идут и бёдра, и талия: по обмерам на лишний сантиметр таза при том же росте и
 # весе талия шире на 0,54 см у мужчин и на 0,36 у женщин, обхват бедра больше на 0,6, а клетка прежняя.
 _PELVIS = PchipInterpolator([-3.2, -1.5, -0.2, 0.6, 1.2, 1.7, 2.1, 2.6, 3.1, 3.7], [0, 0.30, 0.74, 0.92, 1, 0.84, 0.58, 0.40, 0.20, 0])
@@ -238,7 +244,7 @@ def deep(points, neutral, share):
     y, z = neutral[:, 1], points[:, 2]
     middle = np.interp(y, [2.0, 4.0, 5.4], [0.35, 0.25, 0.15])
     out = np.zeros_like(points)
-    out[:, 2] = (z - middle) * share * np.where(z > middle, 1.25, 0.65) * CAGE(y) * (1 - arm_share(neutral))
+    out[:, 2] = (z - middle) * share * np.where(z > middle, 1.25, 0.65) * DEPTH(y) * (1 - arm_share(neutral))
     return out
 
 
@@ -256,15 +262,19 @@ def pelvis(points, neutral, share):
     return out
 
 
+# Куда уходит лишний сантиметр поясницы при том же росте (ANSUR II, мужчины и женщины): гребень таза ниже на 0,60 и 0,81, нижнее ребро выше на
+# 0,40 и 0,19, сосок на 0,20 и 0,05, а подмышка, плечо и ярёмная ямка на месте. Раньше место отбирали у всей клетки, и грудь сплющивалась.
+_LOIN = PchipInterpolator([0.10, 1.00, 1.95, 2.60, 3.30, 4.10], [0, -0.34, -0.68, 0.32, 0.17, 0])
+LOIN = lambda y: _LOIN(np.clip(y, 0.10, 4.10))
+
+
 def loin(points, neutral, share):
     """Поясница длиннее: рёбра дальше от таза. Доля от расстояния между ними, оно всего 5–6 см. У короткой поясницы и талия
     мельче: тот же прогиб на меньшей высоте выглядел бы ступенькой, поэтому силуэт у таких людей прямее."""
     y = neutral[:, 1]
     gap = points[SKIN][np.abs(neutral[SKIN, 1] - 2.60) < 0.1][:, 1].mean() - points[SKIN][np.abs(neutral[SKIN, 1] - 1.95) < 0.1][:, 1].mean()
     out = np.zeros_like(points)
-    # Высоты сходятся понемногу от таза до середины клетки: на одной пояснице кожа живота складывалась гармошкой.
-    out[:, 1] = gap * share * np.maximum(ramp(1.35, 3.45, y) * (1 - arm_share(neutral)), arm_share(neutral))
-    out = same_height(points, neutral, out, 2.9)
+    out[:, 1] = gap * share * LOIN(y) * (1 - arm_share(neutral))
     if share < 0:
         body = SKIN[ARM[SKIN] < 0.02]
         level = np.arange(1.3, 3.45, 0.1)
