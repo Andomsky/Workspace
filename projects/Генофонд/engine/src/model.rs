@@ -130,6 +130,8 @@ pub struct Model {
     pub cloth: Vec<Taut>,
     /// Верх туники на груди и боках: там толстая ткань лежит одной ровной формой.
     pub bodice: Taut,
+    /// Подол сзади и с боков: он падает с ягодиц округло, без угла.
+    pub skirt: Taut,
     pub lips: Lips,
     /// Кости, за которые держатся волосы: голова и верх спины.
     pub hair_bones: [u8; 2],
@@ -309,6 +311,10 @@ impl Model {
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
             skin: Skin::new(&rest, skin),
+            skirt: Taut::new(corners("skirt"), 0, 0, |i| {
+                let (p, ramp) = (rest[i], |a: f32, b: f32, x: f32| ((x - a) / (b - a)).clamp(0.0, 1.0));
+                0.2 * ramp(1.55, 1.15, p.y) * ramp(-1.30, -0.70, p.y) * ramp(55.0, 85.0, p.x.abs().atan2(p.z - 0.30).to_degrees())
+            }),
             // Низ живота не трогаем: ткань поднялась бы, и под ней показалась бы кожа.
             bodice: Taut::new(corners("shirt"), 0, 0, |i| {
                 let (p, ramp) = (rest[i], |a: f32, b: f32, x: f32| ((x - a) / (b - a)).clamp(0.0, 1.0));

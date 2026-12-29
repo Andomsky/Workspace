@@ -251,6 +251,7 @@ impl Shape {
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
         let size = scale * waist::size(p.age);
         model.torso.hang(model, &bones, &mut shape.points, size, waist.belted, &shape.soft);
+        model.skirt.soften(&mut shape.points, 8);
         shape.normals = self::normals(&shape.points, &model.triangles);
         for cloth in &model.cloth {
             cloth.pull(&mut shape.points, &shape.normals);
