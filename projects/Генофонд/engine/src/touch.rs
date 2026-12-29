@@ -103,9 +103,12 @@ impl Touch {
     }
 }
 
-/// Кожа вокруг каждой кости: точки, которые почти целиком ходят за ней. Предплечье это две кости, они вместе.
+/// Кожа вокруг каждой кости: точки, которые почти целиком ходят за ней. Предплечье и плечо это по две кости, они вместе.
 pub fn sleeves(bones: &[Bone], bone: &[[u8; 4]], weight: &[[u8; 4]], mut skin: Vec<u16>) -> Vec<Vec<u16>> {
-    let whole: Vec<usize> = bones.iter().enumerate().map(|(i, b)| b.name.strip_prefix("forearm").and_then(|side| bones.iter().position(|b| b.name == format!("lowerarm{side}"))).unwrap_or(i)).collect();
+    let whole: Vec<usize> = bones.iter().enumerate().map(|(i, b)| {
+        let main = b.name.replace("forearm", "lowerarm").replace("deltoid", "upperarm");
+        bones.iter().position(|b| b.name == main).unwrap_or(i)
+    }).collect();
     skin.sort_unstable();
     skin.dedup();
     let mut out = vec![vec![]; bones.len()];
@@ -177,7 +180,7 @@ mod tests {
         for (i, bone) in model.bones.iter().enumerate() {
             let name = bone.name.as_str();
             let right = name.ends_with("_r") as usize;
-            let want = if ["clavicle", "upperarm", "lowerarm", "forearm", "hand"].iter().any(|n| name.starts_with(n)) || pose::is_finger(name) {
+            let want = if name.starts_with("clavicle") || pose::ARM.iter().any(|n| name.starts_with(n)) || pose::is_finger(name) {
                 Some(right)
             } else if ["thigh", "calf", "foot", "ball"].iter().any(|n| name.starts_with(n)) {
                 Some(2 + right)

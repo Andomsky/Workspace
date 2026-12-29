@@ -52,6 +52,8 @@ pub struct Shape {
     pub give: Vec<f32>,
     /// Насколько ходят его суставы.
     pub joints: Joints,
+    /// На сколько предплечье отклонено от плеча наружу, когда рука прямая.
+    pub carry: f32,
     /// Насколько мягкая каждая точка: живот и ткань над ним.
     pub soft: Vec<Soft>,
     /// Как этот живот качается и на какие бёдра ложится.
@@ -225,7 +227,7 @@ impl Shape {
             }
         }
 
-        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], joints: vec![], strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], joints: vec![], carry: joints::carry(p), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         // Подвижность уменьшает ожирение: индекс массы тела от 25 до 35.
@@ -554,11 +556,12 @@ mod tests {
     fn fingers_never_turn_into_blades() {
         let model = Model::load();
         let skin = model.part("skin");
-        // Рёбра сетки на кистях: в позе А кисти дальше всего от тела.
+        // Рёбра сетки на кистях. Предплечье сюда не входит: у полных оно и правда вдвое толще.
+        let hand = |i: usize| model.bone[i].iter().zip(model.weight[i]).filter(|(b, _)| { let name = &model.bones[**b as usize].name; name.starts_with("hand") || pose::is_finger(name) }).map(|(_, w)| w as u32).sum::<u32>() > 128;
         let edges: Vec<(usize, usize)> = model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3)
             .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
             .map(|(a, b)| (a as usize, b as usize))
-            .filter(|(a, b)| a < b && model.rest[*a].x.abs() > 4.0)
+            .filter(|(a, b)| a < b && hand(*a) && hand(*b))
             .collect();
         let mut random = Random::new(5);
         for i in 0..60 {
@@ -657,7 +660,7 @@ mod tests {
             assert!(tip.z - sternum > if weight > 80.0 { 0.45 } else { 0.15 }, "{age} лет, вес {weight}: выступает на {:.1} см", (tip.z - sternum) * 10.0);
 
             // Туника падает от груди вниз: под грудью она далеко от кожи. Если грудь лежит на животе, впадины нет.
-            let under = tip.y - 0.55 * shoulder.distance(elbow) * 0.5;
+            let under = tip.y - 0.042 * shape.height_cm * CM;
             let front = |part: &str| near(part, tip.x - 0.35..tip.x + 0.35, 2.3..4.6).into_iter().filter(|p| (p.y - under).abs() < 0.22).map(|p| p.z).fold(f32::MIN, f32::max);
             let gap = front("shirt") - front("skin");
             assert!(gap > 0.02 || age > 70.0 && weight > 80.0, "{age} лет, вес {weight}: ткань под грудью ближе кожи на {:.1} см", -gap * 10.0);

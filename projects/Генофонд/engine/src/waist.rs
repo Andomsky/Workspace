@@ -268,6 +268,9 @@ impl Torso {
     /// Раскладывает живот. `belt`: можно ли подпоясать, если ремня такой длины хватит.
     fn arrange(&self, p: &Person, points: &mut [Vec3], scale: f32, belt: bool) -> Waist {
         let size = size(p.age);
+        // Живот малыша уже есть в самой модели, пояса у комбинезона нет. Мешок клал живот поверх паховых складок взрослого,
+        // а они сходятся уголком: под мешковиной выходил клин. Взрослым всё это становится понемногу.
+        let grown = ramp(3.0, 13.0, p.age);
         let wider = self.wider(points);
         let higher = self.wrap(|s| points[s.index].y - s.y);
         let ring = |wrap: &Wrap, y: f32| -> Ring { std::array::from_fn(|k| on(wrap, k as f32, y)) };
@@ -398,7 +401,7 @@ impl Torso {
             }
         }
         // Живот и бока это одна кривая, на спине остаётся обычная форма. У стройных живота нет вовсе.
-        let fat = ramp(0.03, 0.10, sacks[..7].iter().map(|s| s.area).fold(0.0, f32::max)).max(round);
+        let fat = (ramp(0.03, 0.10, sacks[..7].iter().map(|s| s.area).fold(0.0, f32::max)) * grown).max(round);
         let full: Ring = std::array::from_fn(|k| fat * (1.0 - ramp(8.0, 13.0, k as f32)));
 
         // Без ремня верх штанов и белья лежит на животе ровно, на своей высоте, а низ живота внутри них.
@@ -448,7 +451,7 @@ impl Torso {
                 now + (1.0 - now) * (up - own) / (1.0 - own)
             };
             if !belted && !s.layer.tunic() {
-                let near = 1.0 - ramp(0.0, 0.8, (s.y - BRIM).abs());
+                let near = (1.0 - ramp(0.0, 0.8, (s.y - BRIM).abs())) * grown.max(round);
                 q.y += (s.y + at(if cloth { &band_level } else { &level }, s.bin) - BRIM - q.y) * near * s.share;
             }
             // Изгиб талии остаётся там, где он есть. Рельеф мышц под жиром не виден, а пупок виден.
@@ -456,8 +459,10 @@ impl Torso {
             let even = on(&self.even, s.bin, s.y);
             // На свисающем животе её уже нет: он закрыл талию спереди, она видна только на боках.
             let dent = (on(&self.even, bin, s.y) + on(&wider, bin, s.y) - chord(bin)).min(0.0) * (1.0 - apron * (1.0 - ramp(6.0, 10.0, bin)));
-            let navel = s.sin.abs() * s.radius < 0.22 && (1.75..2.30).contains(&s.y);
-            let relief = size * (s.radius - even).clamp(-0.15, 0.30) * if navel { 1.0 } else { 1.0 - (0.8 * ramp(0.04, 0.16, area)).max(0.95 * apron) };
+            // Ямка пупка сходит на нет понемногу: с резким краем над ней у толстых выходила ступенька и ловила свет.
+            let navel = 1.0 - ramp(0.09, 0.22, (s.sin * s.radius).hypot(0.9 * (s.y - NAVEL + 0.02)));
+            let muted = 1.0 - (0.8 * ramp(0.04, 0.16, area)).max(0.95 * apron);
+            let relief = size * (s.radius - even).clamp(-0.15, 0.30) * (muted + (1.0 - muted) * navel);
             let mut r = along(&sacks, bin, |s| s.at(place)).x + dent + relief;
             if !belted {
                 // Сбоку складки нет, поэтому живот начинается ровно там, где кончается бедро.
@@ -518,7 +523,7 @@ impl Torso {
         if belted {
             self.tighten(points, &build);
         } else {
-            self.flatten(points, &below, &fold, size);
+            self.flatten(points, &below, &fold, size, grown.max(round));
             self.press(points, &sacks, &fold, round * size);
         }
         self.drape(points, &sacks, &build);
@@ -589,13 +594,13 @@ impl Torso {
     }
 
     /// Под складкой в паху тело не толще бёдер: весь живот уже лежит в мешке над ней.
-    fn flatten(&self, points: &mut [Vec3], below: &Ring, fold: &Ring, size: f32) {
+    fn flatten(&self, points: &mut [Vec3], below: &Ring, fold: &Ring, size: f32, strength: f32) {
         for s in self.spots.iter().filter(|s| s.y > -1.2 && s.y <= at(fold, s.bin)) {
             let q = points[s.index];
             let out = q.x * s.sin + (q.z - AXIS) * s.cos;
             let loose = size * (s.radius - self.neutral(s.bin, s.y)).clamp(0.0, 0.5);
             let flat = self.neutral(s.bin, s.y) + loose + at(below, s.bin);
-            let change = (flat - out).min(0.0) * (1.0 - ramp(6.0, 9.0, s.bin)) * (1.0 - ramp(0.4, 1.2, -s.y)) * s.share;
+            let change = (flat - out).min(0.0) * (1.0 - ramp(6.0, 9.0, s.bin)) * (1.0 - ramp(0.4, 1.2, -s.y)) * strength * s.share;
             points[s.index] += Vec3::new(s.sin, 0.0, s.cos) * change;
         }
     }

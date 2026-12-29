@@ -30,6 +30,7 @@ from scipy.spatial import cKDTree
 import hair
 import makehuman as mh
 import wrinkles
+from limbs import bony, human as human_limbs, rings_kept, sockets
 from sliders import BUMPS, FACE_FAT, FACE_THIN, SKULL, SLIDERS, STYLE, sides
 
 OUT = Path(__file__).resolve().parents[2] / "данные" / "человек.bin"
@@ -294,9 +295,15 @@ def whole_shapes():
         cup = mh.target(f"breast/female-{age}-averagemuscle-averageweight-maxcup-averagefirmness")
         shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.28 * cup \
             + 0.6 * mh.target("breast/breast-point-decr")               # без острого кончика
+    # Длину и обхват рук нейтрального тела не трогаем: на него опираются выкройка, волосы на теле и текстуры кистей.
+    socket = sockets(here)
     for (sex, age), delta in full.items():
-        shapes[f"base-{sex}-{age}"] = delta - neutral
-    return mh.BASE + neutral, shapes
+        delta = delta + human_limbs(mh.BASE + delta, sex, age)
+        shapes[f"base-{sex}-{age}"] = delta + sockets(mh.BASE + delta) - neutral - socket
+        # Жир прячет кости локтя, запястья и колена, у худых они торчат сильнее.
+        shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
+        shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
+    return here + socket, shapes
 
 
 # --- Геометрия -------------------------------------------------------------------------
@@ -345,6 +352,20 @@ def reduce(tris, shapes, count, hold=None):
         target_index_count=int(count) * 3, target_error=1.0,
         options=meshoptimizer.SIMPLIFY_LOCK_BORDER)
     return used[out[:n].reshape(-1, 3)]
+
+
+def smooth_split(quads, shapes):
+    """Режет квадраты на треугольники по той диагонали, вдоль которой поверхность меньше ломается у всех форм сразу."""
+    def crease(a, b, c, d):
+        """Излом по диагонали a–c."""
+        n = [np.cross(p[b] - p[a], p[c] - p[a]) for p in shapes], [np.cross(p[c] - p[a], p[d] - p[a]) for p in shapes]
+        unit = [np.stack(x) / (np.linalg.norm(np.stack(x), axis=2, keepdims=True) + 1e-12) for x in n]
+        return 1 - (unit[0] * unit[1]).sum(2).mean(0)
+    a, b, c, d = np.asarray(quads).T
+    first = crease(a, b, c, d) <= crease(b, c, d, a)
+    one = np.where(first[:, None], np.stack([a, b, c], 1), np.stack([b, c, d], 1))
+    two = np.where(first[:, None], np.stack([a, c, d], 1), np.stack([b, d, a], 1))
+    return np.vstack([one, two])
 
 
 def flip_slivers(tris, points):
@@ -554,9 +575,20 @@ def build_mesh(neutral, shapes):
     pair = np.where(middle, np.arange(size, grid.shape[0]), grid.shape[0] + np.arange(len(middle)))
     flip, grid = np.concatenate([flip, pair]), sparse.vstack([grid, twin]).tocsr()
     grown = [grid @ b for b in bodies]
+    # На руках и ногах оставляем кольца MakeHuman целиком: по ним они гнутся ровно, и в них вылеплены локоть и колено.
+    # Упрощение рвало их на длинные клинья. Квадрат режем по той диагонали, на которой он глаже.
+    ringed = np.zeros(grid.shape[0], bool)
+    ringed[:size] = rings_kept()
+    held = needed(grown[0]) | ringed
     for name, ratio, extra in (("body", 0.30, 1100), ("hand.L", 0.34, 0), ("foot.L", 0.13, 0)):
         faces = body[(kind == name) & left]
-        half = reduce(trunk if name == "body" else triangles(faces), grown, 2 * len(faces) * ratio + extra, needed(grown[0]))
+        tris, whole = triangles(faces), np.zeros(len(faces), bool)
+        if name == "body":
+            whole = ringed[faces].all(1)
+            ours = {tuple(sorted(np.delete(f, k))) for f in faces[whole] for k in range(4)}
+            tris = np.array([t for t in trunk if tuple(sorted(t)) not in ours])
+        half = reduce(tris, grown, 2 * (~whole).sum() * ratio + extra, held)
+        half = np.vstack([half, smooth_split(faces[whole], bodies)]) if whole.any() else half
         parts += [half, flip[half][:, ::-1]]
     used, local = np.unique(np.vstack(parts), return_inverse=True)
     mesh.skin_place = {int(v): mesh.count + k for k, v in enumerate(used)}
@@ -1072,11 +1104,14 @@ def hairstyles(mesh, neutral, rest, bones):
         heads[covered].used, heads[covered].near = used, cKDTree(rest[used])
     roots = np.vstack([rest[np.unique(skin)], rest[skin].mean(1)])
     root_normals = np.vstack([normals[np.unique(skin)], hair.unit(normals[skin].sum(1))])
+    # Корни только на голове и шее: иначе от каждой правки сетки тела бороды ложились бы заново.
+    near = (roots[:, 1] > 5.2) & (np.abs(roots[:, 0]) < 1.4)
+    roots, root_normals = roots[near], root_normals[near]
     if "HAIR_BASE" in os.environ:                       # голова для быстрых проб причёсок без всей модели
         Path(os.environ["HAIR_BASE"]).write_bytes(pickle.dumps((heads, roots, root_normals)))
     order = [b[0] for b in bones]
     jobs = [(kind, key) for kind, set_ in hair.SETS.items() for key in set_()]
-    made = cached("hair", [Path(hair.__file__).read_bytes(), rest[faces].tobytes(), ear.tobytes()],
+    made = cached("hair", [Path(hair.__file__).read_bytes(), rest[faces].tobytes(), ear.tobytes(), roots.tobytes()],
                   lambda: sculpt(jobs, partial(hair.build_named, heads=heads, points=roots, normals=root_normals)))
     cuts, columns = packed_hair(jobs, made)
     b, out, i, w, look, f = eyelashes(neutral, rest, np.unique(skin))
@@ -1154,11 +1189,13 @@ def main():
     mesh = build_mesh(neutral, shapes)
     bones, table = mh.rig()
     # Кости предплечья перекручиваются: у локтя оно ещё не повёрнуто, у запястья повёрнуто вместе с кистью.
-    # Для этого у него вторая кость на том же месте, и вес понемногу переходит на неё.
-    for side in "lr":
-        _, _, head, tail = next(b for b in bones if b[0] == f"lowerarm_{side}")
-        bones.append((f"forearm_{side}", f"lowerarm_{side}", head, tail))
-    table = np.hstack([table, np.zeros((len(table), 2))])
+    # Для этого у него вторая кость на том же месте, и вес понемногу переходит на неё. Так же и плечо: дельта держится
+    # за лопатку и почти не поворачивается, а у локтя плечо уже повёрнуто вместе с костью.
+    for extra, whole, parent in (("forearm", "lowerarm", "lowerarm"), ("deltoid", "upperarm", "clavicle")):
+        for side in "lr":
+            _, _, head, tail = next(b for b in bones if b[0] == f"{whole}_{side}")
+            bones.append((f"{extra}_{side}", f"{parent}_{side}", head, tail))
+    table = np.hstack([table, np.zeros((len(table), 4))])
     for _, _, head, tail in bones:                      # суставы: такие же точки, но без граней
         for ids in (head, tail):
             row = sparse.csr_matrix((np.full(len(ids), 1 / len(ids)), (np.zeros(len(ids), int), ids)), (1, len(mh.BASE)))
@@ -1180,13 +1217,14 @@ def main():
         moved = skin[:, order.index(name)] * share
         skin[:, order.index(name)] -= moved
         skin[:, order.index(to)] += moved
-    for side in "lr":
-        whole, twisted = order.index(f"lowerarm_{side}"), order.index(f"forearm_{side}")
-        start, end = (neutral[list(ids)].mean(0) for ids in bones[whole][2:])
-        along = np.clip((rest - start) @ (end - start) / ((end - start) @ (end - start)), 0, 1)
-        moved = skin[:, whole] * ramp(0.10, 0.95, along)
-        skin[:, whole] -= moved
-        skin[:, twisted] += moved
+    for whole, extra, share in (("lowerarm", "forearm", lambda t: ramp(0.10, 0.95, t)), ("upperarm", "deltoid", lambda t: 1 - ramp(0.10, 0.65, t))):
+        for side in "lr":
+            whole_bone, other = order.index(f"{whole}_{side}"), order.index(f"{extra}_{side}")
+            start, end = (neutral[list(ids)].mean(0) for ids in bones[whole_bone][2:])
+            along = np.clip((rest - start) @ (end - start) / ((end - start) @ (end - start)), 0, 1)
+            moved = skin[:, whole_bone] * share(along)
+            skin[:, whole_bone] -= moved
+            skin[:, other] += moved
     top = np.argsort(-skin, 1)[:, :4]
     weight = np.take_along_axis(skin, top, 1)
     weight = np.rint(weight / weight.sum(1, keepdims=True) * 255)

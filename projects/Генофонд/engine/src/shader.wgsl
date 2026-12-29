@@ -31,7 +31,7 @@ struct Scene {
 };
 
 @group(0) @binding(0) var<uniform> scene: Scene;
-@group(0) @binding(1) var<uniform> bones: array<mat4x4f, 72>;
+@group(0) @binding(1) var<uniform> bones: array<mat4x4f, 76>;
 @group(1) @binding(0) var shadow_map: texture_depth_2d;
 @group(1) @binding(1) var shadow_sampler: sampler_comparison;
 @group(1) @binding(2) var wrinkle_map: texture_2d<f32>;
@@ -88,7 +88,7 @@ fn held(bone: u32, by_pelvis: f32) -> mat4x4f {
 
 /// Мягкое тело, то же самое считает `Yield` в flesh.rs. После костей в буфере лежат два бедра
 /// (наружу, вниз, вперёд, сустав; четвёртые числа это размеры), сетка высот бедра 8 на 8 и сдвиги живота.
-const FLESH = 56u;
+const FLESH = 60u;
 const SLIDE = 0.10;
 /// Под туникой ещё штаны, и чем ближе к колену, тем они свободнее: на столько она дальше от бедра.
 const OVER_TROUSERS = vec2f(0.12, 0.45);
@@ -164,7 +164,7 @@ fn turned(v: Vertex) -> vec3f {
 
 /// Касание, то же самое считает touch.rs. Валики рук и ног лежат в буфере костей после живота: четырнадцать пар
 /// «место конца и радиус». По пять на руку, по два на ногу.
-const TOUCH = 63u;
+const TOUCH = 67u;
 const GIVE = 0.64;
 
 fn roll(k: u32, end: u32) -> vec4f {
@@ -586,6 +586,10 @@ const KNEE = vec3f(1.39, -3.25, 0.70);
 const NAVEL = 2.08;
 /// Наружу от тыльной стороны ладони.
 const HAND_BACK = vec3f(0.776, 0.629, 0.046);
+/// Локоть нейтрального тела согнут: поперёк чего идёт его складка, куда смотрит ямка и куда наружный надмыщелок.
+const ELBOW_ALONG = vec3f(0.608, -0.703, 0.369);
+const ELBOW_PIT = vec3f(-0.150, 0.354, 0.923);
+const ELBOW_OUT = vec3f(0.780, 0.616, -0.110);
 
 struct Place {
     hand: f32,
@@ -594,6 +598,7 @@ struct Place {
     shin: f32,
     foot: f32,
     fold: f32,        // сгибы: локоть, колено
+    bone: f32,        // кожа прямо на кости: локоть сзади, колено спереди
     knuckle: f32,
     axis: vec3f,      // вдоль чего идёт рука, нога или туловище: морщины лежат поперёк
 };
@@ -618,11 +623,42 @@ fn placed(p: vec3f) -> Place {
     o.upper = arm * (1.0 - smoothstep(-0.02, 0.25, t));
     o.shin = smoothstep(-3.3, -4.2, q.y);
     o.foot = smoothstep(-7.3, -7.7, q.y);
-    o.fold = max(arm * exp(-dot(q - ELBOW, q - ELBOW) / 0.20), exp(-dot(q - KNEE, q - KNEE) / 0.22));
+    let folds = vec2f(arm * exp(-dot(q - ELBOW, q - ELBOW) / 0.20), exp(-dot(q - KNEE, q - KNEE) / 0.22));
+    o.fold = max(folds.x, folds.y);
+    o.bone = max(folds.x * smoothstep(0.05, -0.28, dot(q - ELBOW, ELBOW_PIT)), folds.y * smoothstep(-0.10, 0.25, q.z - KNEE.z));
     o.knuckle = o.hand * (1.0 - smoothstep(0.07, 0.13, knuckles(q)));
     o.axis = normalize(select(select(vec3f(0.0, 1.0, 0.0), vec3f(1.59, -1.79, 0.0), arm > 0.5), bone, arm > 0.5 && t > 0.0));
     o.axis.x *= sign(p.x) * f32(arm > 0.5) + 1.0 - f32(arm > 0.5);
     return o;
+}
+
+/// Складки там, где рука гнётся: одна-две в локтевой ямке, морщинки кожи на локте и две линии на запястье. 1 на самой
+/// линии. Линия в один пиксель и чуть гуляет. loose: у старых и полных складок больше.
+fn arm_lines(q: vec3f, loose: f32) -> f32 {
+    const THIN = 0.0105;                                                      // полпикселя
+    let wander = 0.05 * (noise3(q * 7.0) - 0.5);
+    let e = q - ELBOW;
+    let front = dot(e, ELBOW_PIT);
+    let across = dot(e, ELBOW_OUT) + 0.04;
+    var line = 0.0;
+    if (dot(e, e) < 0.6 && front > 0.15) {
+        let at = dot(e, ELBOW_ALONG) + wander;
+        line = step(abs(at), THIN) * smoothstep(0.36, 0.20, abs(across));
+        line = max(line, (0.35 + 0.45 * loose) * step(abs(at - 0.09), THIN) * smoothstep(0.26, 0.12, abs(across)));
+    } else if (dot(e, e) < 0.6 && front < -0.10) {
+        // Рука выпрямлена, и лишняя кожа собирается дугами над отростком.
+        let at = dot(e, ELBOW_ALONG) + 1.5 * across * across + wander;
+        for (var k = 0; k < 3; k++) {
+            let short = 0.20 - 0.03 * f32(k);
+            line = max(line, (0.45 + 0.35 * loose) * step(abs(at + 0.13 - 0.075 * f32(k)), THIN) * smoothstep(short, 0.5 * short, abs(across)));
+        }
+    }
+    let w = q - WRIST;
+    if (dot(w, w) < 0.14 && dot(w, HAND_BACK) < -0.06) {
+        let at = dot(w, normalize(WRIST - ELBOW)) + 0.5 * wander;
+        line = max(line, max(0.75 * step(abs(at - 0.03), THIN), (0.30 + 0.40 * loose) * step(abs(at + 0.07), THIN)));
+    }
+    return line;
 }
 
 /// Тонкие извилистые линии поперёк оси: 1 на самой линии. wide и tall: как часто меняется рисунок
@@ -687,8 +723,12 @@ fn body_skin(p: vec3f, at: vec2f, base: vec3f, normal: ptr<function, vec3f>) -> 
     let blotch = noise3(p * 2.7) * 0.62 + noise3(p * 7.0) * 0.38;
     color *= mix(0.955, 1.025, step(0.5, blotch + 0.34 * (bit - 0.5))) * (1.0 + (0.055 + 0.05 * min(old, 1.0)) * (hash(floor(at) + 7.5) - 0.5));
     // Локти, колени, костяшки, пальцы и стопы розовее.
-    let warm = scene.skin.w * (0.55 * place.fold + 0.60 * place.knuckle * (1.0 - 0.6 * min(old, 1.0)) + 0.22 * place.hand + 0.25 * place.foot);
+    let warm = scene.skin.w * (0.12 * place.fold + 0.70 * place.bone + 0.60 * place.knuckle * (1.0 - 0.6 * min(old, 1.0)) + 0.22 * place.hand + 0.25 * place.foot);
     color *= mix(vec3f(1.0), vec3f(1.06, 0.76, 0.70), clamp(warm + 0.10 * (bit - 0.5) * step(0.02, warm), 0.0, 0.85));
+    let loose = clamp(min(old, 1.0) + 0.6 * scene.boots.w, 0.0, 1.0);
+    if (q.x > 2.8 && q.y > 0.3) {
+        color *= mix(vec3f(1.0), vec3f(0.74, 0.58, 0.53), arm_lines(q, loose) * (0.42 + 0.38 * loose));
+    }
     var dry = 0.0;
     if (max(old, scene.age.x) > 0.04) {
         // Морщится всё тело: сильнее кисти, сгибы и предплечья, слабее грудь, спина и бёдра.
@@ -769,10 +809,10 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let side_uv = side_view(raw.local);
     let head_uv = around_head(raw.rest);
     // На губах и бровях пиксель вдвое мельче: в двух миллиметрах потерялся бы изгиб края и волоски.
-    // Тело крупнее головы, и пиксель на нём крупнее: 4 мм. На кистях, стопах, сосках и пупке 2 мм, как на лице.
+    // Тело крупнее головы, и пиксель на нём крупнее: 4 мм. На руках от локтя, стопах, сосках и пупке 2 мм, как на лице.
     let chest = min(length(vec2f(abs(raw.rest.x) - 1.005, raw.rest.y - 3.925)), length(raw.rest.xy - vec2f(0.0, NAVEL))) < 0.20 && raw.rest.z > 0.8;
     // У старых мелкая сетка морщин по всему телу: на крупном пикселе она стала бы полосами.
-    let detail = scene.age.y > 0.25 || scene.flesh.w > 0.5 || chest || raw.rest.y < -7.2 || (abs(raw.rest.x) > 4.2 && raw.rest.y > 0.3);
+    let detail = scene.age.y > 0.25 || scene.flesh.w > 0.5 || chest || raw.rest.y < -7.2 || (abs(raw.rest.x) > 2.9 && raw.rest.y > 0.3);
     let body_pixels = select(CLOTH_PIXELS, SKIN_PIXELS, detail);
     let coarse = to_texel(select(side_uv * body_pixels, head_uv * SKIN_PIXELS, head));
     let fine = to_texel(head_uv * EYE_PIXELS);

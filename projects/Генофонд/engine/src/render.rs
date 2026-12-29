@@ -21,9 +21,9 @@ const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_SIZE: u32 = 2048;
 const SAMPLES: u32 = 4;
-const BONES: usize = 72;
+const BONES: usize = 76;
 /// С этого места в буфере костей лежит мягкое тело: семь матриц из `flesh::Yield`. То же в шейдере.
-const FLESH: usize = 56;
+const FLESH: usize = 60;
 /// А с этого валики рук и ног из `touch::Touch`: по полматрицы на каждый.
 const TOUCH: usize = FLESH + 7;
 /// Самая глубокая вмятина, в десятках сантиметров. То же в шейдере.
@@ -418,6 +418,7 @@ impl Renderer {
         let mut bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
         let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
         let rolls = self.shape.touch.placed(&bones, outfit == Outfit::Dressed);
+        assert!(bones.len() <= FLESH, "костей {}, в буфере для них {FLESH} мест", bones.len());
         bones.resize(FLESH, Mat4::IDENTITY);
         bones.extend(flesh.matrices());
         bones.resize(TOUCH, Mat4::IDENTITY);

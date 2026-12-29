@@ -111,6 +111,8 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     };
     // Левая и правая рука: предплечье считается вместе с плечом.
     let mut arms = [Arm::default(); 2];
+    // Как плечо висит ещё без поворота вокруг своей оси.
+    let mut hung = [Quat::IDENTITY; 2];
     // Ноги шагают по очереди: одна идёт вверх, на другой стоят. Руки качаются навстречу.
     let phase = |left: f32| (motion.step + if left < 0.0 { std::f32::consts::PI } else { 0.0 }).sin();
     let raise = |left: f32| motion.stride * phase(left).max(0.0).powf(1.3);
@@ -130,7 +132,7 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
         let left = if name.ends_with("_r") { -1.0 } else { 1.0 };
         let toward = |x: f32, y: f32, z: f32| Quat::from_rotation_arc(direction, Vec3::new(x * left, y, z).normalize());
         turn[i] = match &name[..name.len().saturating_sub(2)] {
-            "upperar" | "upperarm" => {
+            "upperarm" => {
                 let p = bone.parent.expect("плечо держится за ключицу");
                 let shoulder = place[p] + turn[p] * (start - joint(p).0);
                 // Туловище и бёдра уже стоят в позе: смотрим, где теперь бока.
@@ -149,35 +151,50 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
                 }).collect();
                 let side = &name[name.len() - 2..];
                 let [elbow, wrist, tip] = ["lowerarm", "hand", "middle_03"].map(|b| joint(model.bone_index(&format!("{b}{side}"))));
+                let swing = [-0.34 * motion.stride * phase(left) - 0.45 * squat, 0.26 * motion.stoop + motion.stride * (0.16 + 0.04 * phase(left)) + 0.55 * squat];
                 let arm = Arm::hang(&wall, Vec3::new(shoulder.x * left, shoulder.y, shoulder.z), [elbow.0.distance(start), wrist.0.distance(elbow.0), tip.1.distance(wrist.0)],
-                    [-0.34 * motion.stride * phase(left) - 0.45 * squat, 0.26 * motion.stoop + motion.stride * (0.16 - 0.30 * phase(left)) + 0.10 * squat], if motion.undressed { 0.12 } else { 0.155 });
+                    shape.carry, swing, if motion.undressed { 0.12 } else { 0.155 });
                 arms[(left < 0.0) as usize] = arm;
-                let hangs = toward(arm.upper[0] + breath * 0.004, -1.0, arm.upper[1]);
-                // Локоть гнётся только вперёд, вбок он почти не ходит. Поэтому, чтобы предплечье ушло внутрь, вся рука
-                // разворачивается в плече.
-                let fore = hangs.inverse() * Vec3::new(arm.fore[0] * left, -1.0, arm.fore[1]).normalize();
-                let front = (Vec3::Z - direction * direction.z).normalize();
-                let (bends, aside) = (fore.dot(front), fore.dot(front.cross(direction)) * left);
-                let inside = aside.atan2(bends) - (0.07 / bends.hypot(aside).max(0.14)).asin();
-                hangs * Quat::from_axis_angle(direction, -left * inside.clamp(-0.66, 0.50))
+                hung[(left < 0.0) as usize] = toward(arm.upper[0] + breath * 0.004, -1.0, arm.upper[1]);
+                let hangs = hung[(left < 0.0) as usize];
+                // Вокруг своей оси плечевая кость повёрнута внутрь: локтевая ямка смотрит вперёд и к телу.
+                let along = hangs * direction;
+                let front = (Vec3::Z - along * along.z).normalize();
+                let pit = front * arm.inward.cos() + along.cross(front) * (left * arm.inward.sin());
+                let now = hangs * Elbow::of(direction, (wrist.0 - elbow.0).normalize(), shape.carry, left).pit;
+                Quat::from_axis_angle(along, now.cross(pit).dot(along).atan2(now.dot(pit))) * hangs
             }
+            // Дельта держится за лопатку и ключицу: вместе с костью она поворачивается только немного.
+            "deltoid" => {
+                let whole = turn[model.bone_index(if left > 0.0 { "upperarm_l" } else { "upperarm_r" })];
+                hung[(left < 0.0) as usize].slerp(whole, 0.25)
+            }
+            // В позе А локоть согнут на 46°. Разгибаем его вокруг оси, на которой он держится, и больше никак не вертим.
             "lowerarm" => {
-                let arm = arms[(left < 0.0) as usize];
-                let hang = toward(arm.fore[0], -1.0, arm.fore[1]);
-                hang * Quat::from_axis_angle(direction, 0.45 * twist(hang, direction, palm(left), left, arm.rests))
+                let (arm, upper) = (arms[(left < 0.0) as usize], joint(bone.parent.expect("предплечье держится за плечо")));
+                let elbow = Elbow::of((upper.1 - upper.0).normalize(), direction, shape.carry, left);
+                parent * Quat::from_axis_angle(elbow.axis, arm.bend - elbow.bend)
             }
-            // Та же кость, но уже повёрнутая вместе с кистью: к запястью предплечье переходит на неё.
-            "forearm" => parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left, arms[(left < 0.0) as usize].rests)),
-            "hand" => {
-                let turned = parent * Quat::from_axis_angle(direction, twist(parent, direction, palm(left), left, arms[(left < 0.0) as usize].rests));
-                turned * Quat::from_axis_angle(palm(left).cross(direction).normalize_or(Vec3::X), 0.06)
+            // Та же кость, но уже повёрнутая вместе с кистью: к запястью предплечье переходит на неё. В позе А кисть
+            // стоит ровно посередине между «ладонью вверх» и «ладонью вниз», в покое так и остаётся.
+            "forearm" | "hand" => {
+                let arm = arms[(left < 0.0) as usize];
+                let along = if name.starts_with('f') { direction } else { let fore = joint(bone.parent.expect("кисть держится за предплечье")); (fore.1 - fore.0).normalize() };
+                let turned = parent * Quat::from_axis_angle(along, left * arm.palm);
+                if name.starts_with('f') {
+                    turned
+                } else {
+                    // Кисть висит: от тяжести она чуть уходит к мизинцу и чуть разогнута.
+                    let back = palm(left);
+                    turned * Quat::from_axis_angle(back, 0.14 * left) * Quat::from_axis_angle(back.cross(direction).normalize_or(Vec3::X), 0.05)
+                }
             }
             "thigh" => toward(0.040 + 0.02 * motion.stoop + 0.05 * sway_back, -1.0, 0.02 + 0.05 * motion.stoop + 0.055 * motion.stoop * motion.stoop + 0.78 * raise(left) + 0.95 * squat),
             "calf" => toward(0.050, -1.0, -0.05 - 0.07 * motion.stoop - 0.055 * motion.stoop * motion.stoop - 0.60 * raise(left) - 0.30 * squat),
             "foot" | "ball" => Quat::from_rotation_y((0.12 + 0.14 * sway_back) * left) * Quat::from_rotation_x(0.42 * raise(left) + 0.35 * (motion.air / 1.6).min(1.0)),
             // Плечи опущены и чуть подались вперёд: так стоят, когда ничего не напрягают. У полного руки лежат на
             // боках, и бока держат плечи выше.
-            "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.185 + 0.13 * propped) * left) * Quat::from_rotation_y(-0.03 * left),
+            "clavicle" => parent * Quat::from_rotation_z((0.012 * breath - 0.12 + 0.07 * propped) * left) * Quat::from_rotation_y(-0.03 * left),
             _ => match name {
                 "pelvis" => Quat::from_rotation_y(-turning) * Quat::from_rotation_x(pelvis_tilt(shape.belly) + 0.30 * squat),
                 "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back + 0.34 * squat),
@@ -193,30 +210,27 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
                     // Расслабленные пальцы полусогнуты, мизинец сильнее указательного, и не растопырены.
                     let finger = ["index", "middle", "ring", "pinky"].iter().position(|f| name.starts_with(f));
                     let first = name.contains("_01");
-                    let Some(finger) = finger else {
-                        // У модели он уже лежит как в покое: немного отведён, развёрнут подушечкой к остальным и чуть
-                        // согнут. В опущенной руке он только подаётся к указательному, а сгиб остаётся в ту же сторону.
-                        let from = bone.parent.expect("палец растёт из кисти");
-                        let (hand_start, hand_end) = joint(from);
-                        let (axis, angle) = if first {
+                    parent * if let Some(finger) = finger {
+                        let curl = if first { [0.17, 0.22, 0.27, 0.32][finger] } else if name.contains("_02") { [0.30, 0.35, 0.39, 0.42][finger] } else { 0.18 };
+                        let bend = Quat::from_axis_angle(across * left, curl);
+                        if first {
+                            let middle = joint(model.bone_index(&format!("middle_01{}", &name[name.len() - 2..])));
+                            let along = (middle.1 - middle.0).normalize_or(direction);
+                            bend * Quat::from_rotation_arc(direction, direction.lerp(along, 0.6).normalize())
+                        } else {
+                            bend
+                        }
+                    } else {
+                        // У модели большой палец уже лежит как в покое: немного отведён, развёрнут подушечкой к остальным и
+                        // чуть согнут. В опущенной руке он только подаётся к указательному, а сгиб остаётся в ту же сторону.
+                        let (hand_start, hand_end) = joint(bone.parent.expect("палец растёт из кисти"));
+                        if first {
                             let along = joint(model.bone_index(&format!("middle_01{}", &name[name.len() - 2..]))).0 - hand_start;
                             let back = palm(left);
-                            (back * direction.cross(along).dot(back).signum(), 0.26)
+                            Quat::from_axis_angle(back * direction.cross(along).dot(back).signum(), 0.26)
                         } else {
-                            ((hand_end - hand_start).cross(end - start).normalize_or(across), 0.08)
-                        };
-                        turn[i] = parent * Quat::from_axis_angle(axis, angle);
-                        place[i] = place[from] + turn[from] * (start - hand_start);
-                        continue;
-                    };
-                    let curl = if first { [0.17, 0.22, 0.27, 0.32][finger] } else if name.contains("_02") { [0.30, 0.35, 0.39, 0.42][finger] } else { 0.18 };
-                    let bend = Quat::from_axis_angle(across * left, curl);
-                    if first {
-                        let middle = joint(model.bone_index(&format!("middle_01{}", &name[name.len() - 2..])));
-                        let along = (middle.1 - middle.0).normalize_or(direction);
-                        parent * bend * Quat::from_rotation_arc(direction, direction.lerp(along, 0.6).normalize())
-                    } else {
-                        parent * bend
+                            Quat::from_axis_angle((hand_end - hand_start).cross(end - start).normalize_or(across), 0.08)
+                        }
                     }
                 }
                 _ => parent,
@@ -237,14 +251,24 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     (turn, place)
 }
 
-/// На какой угол повернуть руку вокруг её оси, чтобы ладонь смотрела на бедро. `back`: куда у нейтрального
-/// тела смотрит тыльная сторона ладони, `turned`: как рука уже повёрнута. У полных кисть повёрнута тыльной
-/// стороной вперёд: плечо лежит на боку, и вся рука развёрнута внутрь.
-fn twist(turned: Quat, axis: Vec3, back: Vec3, left: f32, rests: f32) -> f32 {
-    let want = turned.inverse() * Vec3::new((0.90 - 0.32 * rests) * left, 0.05, 0.42 + 0.40 * rests);
-    let flat = |v: Vec3| (v - axis * v.dot(axis)).normalize_or(Vec3::X);
-    let (from, to) = (flat(back), flat(want));
-    from.cross(to).dot(axis).atan2(from.dot(to))
+/// Локоть в позе А: куда смотрит локтевая ямка, вокруг какой оси он гнётся и насколько уже согнут.
+pub struct Elbow {
+    pub pit: Vec3,
+    /// Поворот вокруг неё на положительный угол сгибает локоть.
+    pub axis: Vec3,
+    pub bend: f32,
+}
+
+impl Elbow {
+    /// `upper` и `fore`: куда смотрят плечо и предплечье. Предплечье всегда отклонено от плеча наружу на угол `carry`,
+    /// остальное это сгиб.
+    pub fn of(upper: Vec3, fore: Vec3, carry: f32, left: f32) -> Elbow {
+        let straight = (upper.dot(fore) / carry.cos()).clamp(-1.0, 1.0);
+        let bend = straight.acos();
+        let aside = (fore - upper * upper.dot(fore)).normalize_or(Vec3::Z);
+        let pit = Quat::from_axis_angle(upper, left * carry.sin().atan2(carry.cos() * bend.sin())) * aside;
+        Elbow { pit, axis: upper.cross(pit).normalize(), bend }
+    }
 }
 
 /// Где сейчас лицо: середина головы в текущей позе. Сюда смотрит камера.
@@ -253,6 +277,9 @@ pub fn face(model: &Model, shape: &Shape, bones: &[Mat4]) -> Vec3 {
     let neck = shape.points[model.joints + 2 * head];
     bones[head].transform_point3(neck + Vec3::new(0.0, 0.36, 0.45) * shape.head_scale)
 }
+
+/// Кости руки без пальцев.
+pub(crate) const ARM: [&str; 5] = ["upperarm", "deltoid", "lowerarm", "forearm", "hand"];
 
 pub(crate) fn is_finger(name: &str) -> bool {
     ["thumb", "index", "middle", "ring", "pinky"].iter().any(|f| name.starts_with(f))
@@ -271,7 +298,7 @@ impl Flanks {
         // От середины бедра до груди. Выше рука и так лежит на боку.
         const SLICE: f32 = 0.3;
         let (low, high) = (-3.0, 3.9);
-        let arm: Vec<bool> = bones.iter().map(|b| is_finger(&b.name) || ["upperarm", "lowerarm", "forearm", "hand"].iter().any(|n| b.name.starts_with(n))).collect();
+        let arm: Vec<bool> = bones.iter().map(|b| is_finger(&b.name) || ARM.iter().any(|n| b.name.starts_with(n))).collect();
         Flanks(layers.map(|mut points| {
             points.sort_unstable();
             points.dedup();
@@ -305,54 +332,81 @@ impl Flanks {
     }
 }
 
-/// Как рука висит вдоль тела: плечо и предплечье, в сторону и вперёд (тангенсы углов от вертикали).
+/// Как рука висит вдоль тела. Углы покоя сняты с людей, которые стояли в томографе с опущенными руками (Yoshida и др.,
+/// 2022, 158 рук, числа в KNOWLEDGE.md): локоть согнут на 15,5°, предплечье отклонено от плеча наружу на 8–10°, плечевая
+/// кость повёрнута внутрь на 38°, а предплечье ровно посередине между «ладонью вверх» и «ладонью вниз».
 #[derive(Clone, Copy, Default)]
 struct Arm {
+    /// Куда идёт плечо: в сторону и вперёд (тангенсы углов от вертикали).
     upper: [f32; 2],
-    fore: [f32; 2],
-    /// Насколько плечо лежит на боку: 0 у стройного, 1 у очень полного.
-    rests: f32,
+    /// Насколько плечевая кость повёрнута внутрь: столько градусов от «вперёд» до локтевой ямки.
+    inward: f32,
+    /// Сгиб локтя.
+    bend: f32,
+    /// Поворот ладони от середины: плюс это тыльной стороной вперёд.
+    palm: f32,
 }
+
+/// Покой: поворот плечевой кости внутрь и сгиб локтя.
+const INWARD: f32 = 0.64;
+const BENT: f32 = 0.27;
+/// Меньше этого плечо от туловища не отведено (тангенс угла).
+const SLIM: f32 = 0.07;
 
 impl Arm {
     /// Ставит руку так, чтобы она прошла мимо боков и бёдер, а не сквозь них. `wall`: точки боков (вбок, вверх,
-    /// вперёд), `long`: длина плеча, предплечья и кисти с пальцами, `swing`: мах плеча и предплечья вперёд,
-    /// `thick`: сколько места от оси предплечья до бока, в долях его длины (в рукаве больше).
+    /// вперёд), `long`: длина плеча, предплечья и кисти с пальцами, `carry`: насколько предплечье отклонено от плеча
+    /// наружу, `swing`: мах плеча вперёд и добавка к сгибу локтя, `thick`: сколько места от оси предплечья до бока, в
+    /// долях его длины (в рукаве больше).
+    ///
+    /// Локоть гнётся только вперёд, поэтому куда уйдёт предплечье, решает поворот плечевой кости: чем сильнее она
+    /// повёрнута внутрь, тем ближе кисть к телу. Широкие бёдра рука сначала обходит этим поворотом, потом плечом.
     ///
     /// У полных рука не висит прямой палкой. Плечо лежит на боку и отведено им наружу, локоть чуть позади, а
     /// предплечье тянет вниз: от локтя оно идёт внутрь и немного вперёд, и кисть ложится на бедро спереди-сбоку.
-    fn hang(wall: &[Vec3], shoulder: Vec3, long: [f32; 3], swing: [f32; 2], thick: f32) -> Arm {
-        /// Дальше этого локоть вбок не гнётся: вместо него в сторону уходит вся рука.
-        const BEND: f32 = 0.12;
+    fn hang(wall: &[Vec3], shoulder: Vec3, long: [f32; 3], carry: f32, swing: [f32; 2], thick: f32) -> Arm {
+        /// Меньше этого плечо внутрь не повёрнуто: вместо него в сторону уходит вся рука.
+        const LEAST: f32 = 0.50;
         let [long, fore, hand] = long;
         let near = || wall.iter().map(|w| (shoulder.y - w.y, w.x - shoulder.x, w.z - shoulder.z)).filter(|(down, ..)| *down > 0.45 * long && *down < long + fore + hand);
         let wide = near().filter(|(down, ..)| *down < long + 0.4 * fore).map(|(down, out, _)| (out + thick * fore) / down).fold(0.0, f32::max);
         let rests = { let t = ((wide - 0.10) / 0.22).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) };
-        // Мягкое плечо прижато к мягкому боку. Кисти нужно больше места: пальцы согнуты к бедру, а у толстых на него
-        // ещё смотрит большой палец.
-        let room = |d: f32| fore * (thick + (0.245 + 0.06 * rests) * ((d - fore) / hand).clamp(0.0, 1.0).sqrt());
-        let ahead = [-0.055 - 0.07 * rests + swing[0], 0.13 + 0.20 * rests + swing[1]];
+        // Мягкое плечо прижато к мягкому боку. Кисти нужно больше места: к бедру согнуты пальцы и смотрит большой палец.
+        // Числа сняты с готовой кисти: внутрь от оси предплечья она занимает до трети его длины.
+        let room = |d: f32| fore * (thick + (0.205 + 0.07 * rests) * (2.0 * (d - fore) / hand).clamp(0.0, 1.0).sqrt());
+        let (inward, bend) = (INWARD + 0.36 * rests, BENT + 0.22 * rests + swing[1]);
+        // Куда идёт предплечье от плеча, если оно повёрнуто внутрь на такой угол: наружу и вперёд.
+        let (folds, aside) = (carry.cos() * bend.sin(), carry.sin());
+        let (out_by, front_by) = (|turned: f32| aside * turned.cos() - folds * turned.sin(), |turned: f32| folds * turned.cos() + aside * turned.sin());
+        let most = out_by(LEAST);
+        let back = -0.055 - 0.07 * rests + swing[0];
+        let ahead = [back, back + front_by(inward)];
         // Рука круглая, а ладонь плоская и повёрнута к бедру: чем дальше точка бока вперёд или назад от неё,
         // тем меньше она мешает. `upper`: на сколько локоть ниже плеча.
         let blocks = |upper: f32, down: f32, out: f32, front: f32| {
             let d = (down - upper).max(0.0);
-            let hangs = ahead[0] * down.min(upper) + ahead[1] * d;
-            let palm = fore * (0.04 + 0.14 * ((d - fore) / (0.4 * hand)).clamp(0.0, 1.0));
+            // Кисть шире руки, а большой палец торчит от неё вперёд.
+            let hand_here = ((d - 0.88 * fore) / (0.35 * hand)).clamp(0.0, 1.0);
+            let hangs = ahead[0] * down.min(upper) + ahead[1] * d + 0.09 * fore * hand_here;
+            let palm = fore * (0.04 + 0.18 * hand_here);
             let (r, off) = (room(d), ((front - hangs).abs() - palm).max(0.0) / (0.16 * fore + 0.5 * room(d)));
             (d, out + r - r * off * off)
         };
         // Чем сильнее плечо отведено, тем выше локоть, а от этого зависит, насколько его отводить.
-        let (mut open, mut upper) = (0.10f32, long);
+        let (mut open, mut upper) = (SLIM, long);
         for _ in 0..4 {
             upper = long / (1.0 + open * open + ahead[0] * ahead[0]).sqrt();
-            open = near().map(|(down, out, front)| { let (d, out) = blocks(upper, down, out, front); (out - BEND * d) / down }).fold(0.10, f32::max).min(0.60);
+            open = near().map(|(down, out, front)| { let (d, out) = blocks(upper, down, out, front); (out - most * d) / down }).fold(SLIM, f32::max).min(0.60);
         }
-        let natural = 0.035 - 0.16 * rests;
+        let natural = open + out_by(inward);
         let below = near().map(|(down, out, front)| {
             let (d, out) = blocks(upper, down, out, front);
             natural + ((out - open * upper) / d.max(0.2) - natural).max(0.0) * ((d - 0.12 * fore) / (0.25 * fore)).clamp(0.0, 1.0)
         }).fold(natural, f32::max);
-        Arm { upper: [open, ahead[0]], fore: [below.min(open + BEND), ahead[1]], rests }
+        // Обратно: какой поворот плеча даёт предплечью такой наклон.
+        let turned = (((below - open) / folds.hypot(aside)).clamp(-1.0, 1.0).acos() - folds.atan2(aside)).clamp(LEAST, inward);
+        // Если плечо повёрнуто внутрь меньше, ладонь к бедру поворачивает предплечье: так же связаны эти углы у людей.
+        Arm { upper: [open, ahead[0]], inward: turned, bend, palm: 0.5 * (INWARD - turned).max(0.0) }
     }
 }
 
@@ -376,7 +430,7 @@ mod tests {
         hands.sort_unstable();
         hands.dedup();
         let body = |parts: &[&str]| -> Vec<[usize; 3]> {
-            corners(parts).into_iter().filter(|t| t.iter().all(|&i| share(i, &["upperarm", "lowerarm", "forearm", "hand", "clavicle", "head", "neck"]) == 0.0 && (-3.0..5.0).contains(&model.rest[i].y))).collect()
+            corners(parts).into_iter().filter(|t| t.iter().all(|&i| share(i, &["upperarm", "deltoid", "lowerarm", "forearm", "hand", "clavicle", "head", "neck"]) == 0.0 && (-3.0..5.0).contains(&model.rest[i].y))).collect()
         };
         let walls = [body(&["shirt", "skirt"]), body(&["skin", "shorts"])];
         for (sex, age, weight) in [(Sex::Male, 30.0, 40.0), (Sex::Female, 27.0, 50.0), (Sex::Male, 27.0, 95.0), (Sex::Female, 50.0, 100.0), (Sex::Male, 8.0, 40.0)] {
@@ -447,15 +501,20 @@ mod tests {
             let shape = Shape::new(&model, &p);
             let bones = bones(&model, &shape, Motion { stoop: stoop(&p), undressed: true, ..Default::default() });
             let range = model.part("skin");
-            let points: Vec<Vec3> = model.triangles[range.start as usize..range.end as usize].iter().map(|&i| i as usize).filter(|&i| model.rest[i].x > 0.3 && (2.5..6.0).contains(&model.rest[i].y)).map(|i| shape.stand(&model, &bones, i)).collect();
+            let faces: Vec<[Vec3; 3]> = model.triangles[range.start as usize..range.end as usize].chunks_exact(3).map(|t| [0, 1, 2].map(|k| t[k] as usize))
+                .filter(|t| t.iter().all(|&i| model.rest[i].x > 0.3 && (2.5..6.0).contains(&model.rest[i].y))).map(|t| t.map(|i| shape.stand(&model, &bones, i))).collect();
             let at = |name: &str| { let b = model.bone_index(name); bones[b].transform_point3(shape.points[model.joints + 2 * b]) };
             let (shoulder, elbow) = (at("upperarm_l"), at("lowerarm_l"));
             // Самая высокая точка кожи над каждым местом: у шеи, над суставом и дальше наружу.
-            let top = |x: f32| points.iter().filter(|p| (p.x - x).abs() < 0.10).map(|p| p.y).fold(f32::MIN, f32::max);
-            let half = 0.5 * shoulder.x;
-            let slope = (top(half) - top(shoulder.x)) / half;
-            let after = (top(shoulder.x) - top(shoulder.x + 0.35 * (elbow.y - shoulder.y).abs().min(1.2))) / (0.35 * (elbow.y - shoulder.y).abs().min(1.2));
-            assert!(slope < 0.5 && after > 0.8, "{sex:?} {age} лет, вес {weight}: скат до плеча {slope:.2}, за плечом {after:.2}");
+            let top = |x: f32| faces.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).filter(|(a, b)| (a.x > x) != (b.x > x))
+                .map(|(a, b)| a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x)).fold(f32::MIN, f32::max);
+            // У полных шея широкая, поэтому скат меряем от того места, где она уже кончилась.
+            let inner = 0.62 * shoulder.x;
+            let slope = (top(inner) - top(shoulder.x)) / (shoulder.x - inner);
+            // Само плечо круглое: вниз рука уходит в 6–8 см за суставом.
+            let beyond = 0.7 * (elbow.y - shoulder.y).abs().min(1.2);
+            let after = (top(shoulder.x) - top(shoulder.x + beyond)) / beyond;
+            assert!(slope < 0.55 && after > 0.8 && after > 1.7 * slope, "{sex:?} {age} лет, вес {weight}: скат до плеча {slope:.2}, за плечом {after:.2}");
         }
     }
 

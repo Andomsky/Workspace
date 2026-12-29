@@ -241,16 +241,16 @@ mod tests {
         let set = |kind: usize, place: f32| model.marks.moles(&person(&[(Slider::Moles, 60.0), (Slider::MoleKind, marks::value(kind, 6)), (Slider::MolePlace, place)]));
         let face = |m: &Vec4| m.y > 6.3;
         // Вразброс: и слева, и справа, и на лице, и на теле.
-        let all: Vec<Vec4> = (0..20).flat_map(|k| set(0, k as f32)).collect();
+        let all: Vec<Vec4> = (0..60).flat_map(|k| set(0, k as f32)).collect();
         for on_face in [true, false] {
             let here: Vec<&Vec4> = all.iter().filter(|m| face(m) == on_face).collect();
             let left = here.iter().filter(|m| m.x > 0.0).count() as f32 / here.len() as f32;
             assert!(here.len() > 100 && (0.40..0.60).contains(&left), "слева {left:.2}");
         }
-        // С одной стороны: почти все на одной.
-        let one = set(3, 5.0);
-        let left = one.iter().filter(|m| m.x > 0.0).count() as f32 / one.len() as f32;
-        assert!(!(0.15..0.85).contains(&left), "на одной стороне: слева {left:.2}");
+        // С одной стороны: почти все на одной, у кого слева, у кого справа.
+        let sides: Vec<f32> = (0..20).map(|place| { let one = set(3, place as f32); one.iter().filter(|m| m.x > 0.0).count() as f32 / one.len() as f32 }).collect();
+        let usual = sides.iter().map(|left| left.max(1.0 - left)).sum::<f32>() / sides.len() as f32;
+        assert!(usual > 0.85 && sides.iter().any(|s| *s > 0.5) && sides.iter().any(|s| *s < 0.5), "на одной стороне в среднем {usual:.2}: {sides:.2?}");
         assert!(set(0, 1.0) != set(0, 2.0) && set(0, 1.0) == set(0, 1.0), "место зависит только от ползунка");
         for kind in 0..6 {
             assert!(set(kind, 7.0).len() + 3 >= marks::moles(&person(&[(Slider::Moles, 60.0)])), "вид {kind}: не хватило мест");

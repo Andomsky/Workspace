@@ -1,12 +1,15 @@
 //! Пределы суставов: насколько каждая кость может повернуться относительно соседней. Через них проходит любая
 //! поза, поэтому ни шаг, ни падение не вывернут колено назад и не свернут шею.
 //!
-//! Углы из двух таблиц, их прислал владелец (ссылки и числа в KNOWLEDGE.md):
+//! Углы из таблиц, их прислал владелец (ссылки и числа в KNOWLEDGE.md):
 //! - CDC, замеры здоровых людей от 2 до 69 лет: бедро, колено, стопа, плечо, локоть, по полу и возрасту;
-//! - средние углы всех суставов департамента по делам ветеранов Австралии: остальные направления.
+//! - средние углы всех суставов департамента по делам ветеранов Австралии: остальные направления;
+//! - сводка семи работ о сгибе пальцев.
 //!
 //! У полных плечо хуже приводится к телу (на 38,9%), а колено хуже гнётся (на 11,1%): мешает жир (Park и др., 2010).
-//! Пальцы рук пока не ограничены: их таблицы ещё нет.
+//!
+//! Предел это только край. Стоять с рукой, вывернутой до предела, можно, но так никто не стоит: мышцы тянут сустав к
+//! середине, где они уравновешены. Эта удобная середина для рук лежит в `EASE`.
 
 use crate::model::Model;
 use genofond_core::{Person, Sex};
@@ -35,6 +38,28 @@ impl Cdc {
         let next = AGES.iter().position(|a| *a >= p.age).unwrap_or(3).max(1);
         row[next - 1] + (row[next] - row[next - 1]) * ((p.age - AGES[next - 1]) / (AGES[next] - AGES[next - 1])).clamp(0.0, 1.0)
     }
+}
+
+/// Удобная середина руки: в этих границах были углы у половины здоровых людей, которые спокойно стояли в томографе с
+/// опущенными руками (Yoshida и др., 2022, 158 рук), градусы. Спокойная поза обязана быть внутри. Когда появится
+/// тряпичная кукла или новое движение, расслабленная рука должна тянуться сюда же.
+pub const EASE: [(&str, [f32; 2]); 3] = [
+    // Мышцы, которые вращают плечо внутрь, сильнее наружных, поэтому локтевая ямка смотрит вперёд и к телу.
+    ("плечо повёрнуто внутрь", [24.0, 52.0]),
+    // Бицепс и в покое держит локоть чуть согнутым.
+    ("локоть согнут", [13.2, 18.1]),
+    // Мышцы, которые переворачивают ладонь вверх и вниз, равны, и она стоит ребром: 90 градусов от «вверх».
+    ("ладонь от «вверх»", [79.6, 99.4]),
+];
+
+/// Насколько сгибаются пальцы: у основания, посередине и у кончика. Среднее по семи работам.
+const FINGERS: [(&str, [f32; 3]); 5] = [("thumb", [49.0, 61.0, 81.0]), ("index", [80.0, 104.0, 68.0]), ("middle", [85.0, 107.0, 70.0]), ("ring", [87.0, 107.0, 66.0]), ("pinky", [86.0, 104.0, 69.0])];
+
+/// Угол между плечом и предплечьем, если смотреть спереди на прямую руку: у женщин 10,4°, у мужчин 8,1° (Yoshida и др.,
+/// 2022). У детей он меньше и растёт до 15 лет.
+pub fn carry(p: &Person) -> f32 {
+    let grown = if p.sex == Sex::Female { 10.4 } else { 8.1 };
+    (6.0f32 + (grown - 6.0) * (p.age / 15.0).min(1.0)).to_radians()
 }
 
 /// Пределы одного сустава, в радианах.
@@ -67,9 +92,25 @@ pub fn joints(model: &Model, p: &Person, heavy: f32) -> Joints {
         let side = if left > 0.0 { "_l" } else { "_r" };
         let parent = bone.parent?;
         let of = |n: &str| model.bone_index(&format!("{n}{side}"));
+        if let Some((finger, bends)) = FINGERS.iter().find(|(f, _)| name.starts_with(f)) {
+            // Куда смотрит ладонь: к ней пальцы и сгибаются. Прямой палец продолжает свою пястную кость.
+            let at = |n: &str| model.rest[model.joints + 2 * of(n)];
+            let palm = (at("pinky_01") - at("hand")).cross(at("index_01") - at("hand")).normalize() * left;
+            let link = name.as_bytes()[finger.len() + 2] - b'1';
+            let (thumb, own) = (*finger == "thumb", axis(model.bone_index(name)));
+            let zero = if link > 0 { axis(parent) } else if thumb { own } else { (at(&format!("{finger}_01")) - at("hand")).normalize() };
+            // Большой палец в основании ходит поперёк ладони, а дальше гнётся туда, куда уже чуть согнут у модели.
+            let front = if !thumb { palm } else if link == 0 { (at("pinky_01") - at("index_01")).normalize() } else { own };
+            let front = (front - zero * front.dot(zero)).normalize();
+            // Средний и крайний суставы это шарниры, вбок они не ходят. Запас там под саму модель: её пальцы не идеально прямые.
+            let [back, aside] = [[30.0, 5.0, 8.0][link as usize], if link == 0 { 20.0 } else { 12.0 }];
+            return Some(Joint { base: parent, zero, front, bend: bends[link as usize].to_radians(), back: f32::to_radians(back), out: f32::to_radians(aside), inward: f32::to_radians(aside),
+                                twist: [f32::to_radians(if thumb { 30.0 } else { 10.0 }); 2], left });
+        }
         // Нулевое положение: человек стоит прямо, руки вдоль тела, ладони к бёдрам. Части позвоночника делят углы поровну.
         let (base, zero, front, [bend, back, out, inward], twist) = match name.trim_end_matches(side) {
-            "upperarm" => (model.bone_index("spine_03"), Vec3::NEG_Y, Vec3::Z, [ARM_UP.of(p), 40.0, 150.0, 30.0 * (1.0 - 0.389 * heavy)], [40.0, 90.0]),
+            // Внутрь в таблице 40 градусов, но на томографе у четверти здоровых людей плечо и в покое повёрнуто на 52 и больше.
+            "upperarm" => (model.bone_index("spine_03"), Vec3::NEG_Y, Vec3::Z, [ARM_UP.of(p), 40.0, 150.0, 30.0 * (1.0 - 0.389 * heavy)], [70.0, 90.0]),
             // Вбок локоть смотрит наружу на 10–15 градусов и дальше не идёт.
             "lowerarm" => (parent, axis(of("upperarm")), Vec3::Z, [ELBOW_BEND.of(p), ELBOW_BACK.of(p), 15.0, 5.0], [PALM_DOWN.of(p), PALM_UP.of(p)]),
             // Наружу у кисти это к большому пальцу, внутрь к мизинцу.
@@ -157,6 +198,40 @@ mod tests {
                         assert!(moved < 4.0, "{sex:?} {age} лет, вес {weight}, {activity:?} {time} с: {} дальше предела на {moved:.0}°, углы {:?}", model.bones[b].name, joint.angles(&turn, b, axis).map(|a| a.to_degrees().round()));
                     }
                 }
+            }
+        }
+    }
+
+    /// Спокойная рука висит там, где она у живых людей: плечо повёрнуто внутрь, локоть чуть согнут, ладонь ребром. И
+    /// длина у неё человеческая: локоть и запястье на той высоте, что в обмерах 6000 человек (ANSUR II).
+    #[test]
+    fn calm_arms_hang_where_living_people_hold_them() {
+        let model = Model::load();
+        for (sex, age, weight) in [(Sex::Male, 30.0, 48.0), (Sex::Female, 27.0, 48.0), (Sex::Male, 45.0, 30.0), (Sex::Female, 60.0, 55.0)] {
+            let p = Person { sex, age, weight, ..Default::default() };
+            let shape = Shape::new(&model, &p);
+            let motion = Motion { stoop: 0.0, undressed: true, ..Default::default() };
+            let (turn, bones) = (pose::turns(&model, &shape, motion).0, pose::bones(&model, &shape, motion));
+            for (side, left) in [("_l", 1.0), ("_r", -1.0)] {
+                let id = |n: &str| model.bone_index(&format!("{n}{side}"));
+                let rest = |n: &str| shape.points[model.joints + 2 * id(n)];
+                let at = |n: &str| bones[id(n)].transform_point3(rest(n));
+                let (upper, fore) = ((at("lowerarm") - at("upperarm")).normalize(), (at("hand") - at("lowerarm")).normalize());
+                let still = pose::Elbow::of((rest("lowerarm") - rest("upperarm")).normalize(), (rest("hand") - rest("lowerarm")).normalize(), shape.carry, left);
+                let pit = turn[id("upperarm")] * still.pit;
+                let front = (Vec3::Z - upper * upper.z).normalize();
+                let inward = (upper.cross(front).dot(pit) * left).atan2(pit.dot(front)).to_degrees();
+                let elbow = pose::Elbow::of(upper, fore, shape.carry, left);
+                let back = (at("index_01") - at("hand")).cross(at("pinky_01") - at("hand")) * left;
+                let (out, back) = (elbow.axis * -left, back - fore * back.dot(fore));
+                let out = out - fore * out.dot(fore);
+                let palm = 90.0 + (out.cross(back).dot(fore) * left).atan2(out.dot(back)).to_degrees();
+                for ((what, [least, most]), is) in EASE.iter().zip([inward, elbow.bend.to_degrees(), palm]) {
+                    assert!((least - 3.0..=most + 3.0).contains(&is), "{sex:?} {age} лет, вес {weight}{side}: {what} на {is:.0}°, а у людей {least}–{most}");
+                }
+                let tall = shape.height_cm * 0.1 - shape.barefoot;
+                let high = |n: &str| (at(n).y - shape.barefoot) / tall;
+                assert!((0.615..0.650).contains(&high("lowerarm")) && (0.465..0.500).contains(&high("hand")), "{sex:?} {age} лет, вес {weight}: локоть на {:.3} роста, запястье на {:.3}", high("lowerarm"), high("hand"));
             }
         }
     }
