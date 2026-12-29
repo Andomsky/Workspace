@@ -12,6 +12,7 @@ use crate::relief::shapes_face;
 use crate::tissue;
 use crate::touch::Touch;
 use crate::waist::{self, Strap};
+use genofond_core::person::ADULT;
 use genofond_core::{Aging, COUNT, Group, Person, Sex, Slider, fat, growth, training, units};
 use glam::{Mat4, Vec3, Vec4};
 
@@ -75,9 +76,28 @@ pub struct Shape {
     pub strap: Option<Strap>,
 }
 
+/// Ползунки взрослой фигуры: до 18 лет они молчат. Гены у подростка уже есть, но тело остаётся нейтральным, меняются только рост,
+/// вес и пропорции. Снижать этот возраст нельзя.
+const FIGURE: [Slider; 5] = [Slider::Waist, Slider::WaistHeight, Slider::Hips, Slider::Buttocks, Slider::Thighs];
+
+fn formed(age: f32) -> f32 {
+    ((age - ADULT) / 1.5).clamp(0.0, 1.0)
+}
+
+/// Какую часть обычной груди снимает нижний край ползунка: `SIZES` в `инструменты/модель/trunk.py`, (3,4 − 1,9) / 3,4.
+const SMALLER: f32 = 0.44;
+
+/// Сила ползунка груди. Взрослая женская форма подмешивается и подросткам, и мужчинам с мягкими чертами, а грудь в ней уже есть.
+/// Снимаем её целиком: до 18 лет и у мужчин груди нет ни в какой доле.
+fn bust(p: &Person) -> f32 {
+    let share: f32 = mix(p).iter().filter(|(sex, age, _)| *sex == 0 && *age >= 2).map(|m| m.2.max(0.0)).sum();
+    let grown = if p.sex == Sex::Female { formed(p.age) } else { 0.0 };
+    fat::breast(p) - share * (1.0 - grown) / SMALLER
+}
+
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
 fn mix(p: &Person) -> [(usize, usize, f32); 8] {
-    let look = p.signed(Slider::SexLook);
+    let look = p.signed(Slider::SexLook) * formed(p.age);
     let male = if p.sex == Sex::Male { 1.0 + look * 0.4 } else { -0.1 - look.min(0.0) * -0.15 + look.max(0.0) * 0.45 };
     let next = AGES.iter().position(|a| a.1 >= p.age).unwrap_or(3).max(1);
     let t = ((p.age - AGES[next - 1].1) / (AGES[next].1 - AGES[next - 1].1)).clamp(0.0, 1.0);
@@ -153,10 +173,11 @@ impl Shape {
         for s in Slider::ALL {
             // Живот, бёдра и другие места видны настолько, насколько человек полон.
             let v = match s {
-                Slider::Breast => fat::breast(p),
+                Slider::Breast => bust(p),
                 _ if s.info().group == Group::Fat => effect[s as usize] * fat::visible(p.weight) * 0.5,
                 _ => effect[s as usize],
             };
+            let v = if FIGURE.contains(&s) { v * formed(p.age) } else { v };
             let [low, high] = &model.sliders[s as usize];
             // У ползунков «нет ... много» нижней половины нет: 50 это ещё «нет».
             if AGING.contains(&s) || s.info().group == Group::Muscles {
@@ -886,6 +907,38 @@ mod tests {
             let gap = front("shirt") - under_cloth;
             assert!(gap > 0.02 || weight > 80.0 && (gap > -0.08 || age > 70.0), "{age} лет, вес {weight}: ткань под грудью ближе кожи на {:.1} см", -gap * 10.0);
         }
+    }
+
+    /// До восемнадцати лет и у мужчин с самыми мягкими чертами грудная клетка ровная: выступа груди на ней нет.
+    #[test]
+    fn only_grown_women_have_a_bust() {
+        let model = Model::load();
+        // Насколько вершина груди выступает над стенкой, проведённой от места под ней до места над ней, в сантиметрах.
+        let rise = |sex: Sex, age: f32, look: f32, breast: f32| {
+            let mut p = Person { sex, age, weight: 48.0, ..Default::default() };
+            p.set(Slider::SexLook, look);
+            p.set(Slider::Breast, breast);
+            let shape = Shape::new(&model, &p);
+            let skin = model.part("skin");
+            let ids: std::collections::BTreeSet<usize> = model.triangles[skin.start as usize..skin.end as usize].iter().map(|i| *i as usize).collect();
+            let front = |y: f32| { let near: Vec<f32> = ids.iter().filter(|&&i| { let r = model.rest[i]; r.z > 0.6 && (0.75..1.25).contains(&r.x) && (r.y - y).abs() < 0.16 }).map(|&i| shape.points[i].z).collect(); near.iter().sum::<f32>() / near.len() as f32 };
+            (front(3.80) - (0.55 * front(3.12) + 0.45 * front(4.62))) * 10.0 * 170.0 / shape.height_cm
+        };
+        let boy = rise(Sex::Male, 16.0, 50.0, 50.0);
+        for age in [12.0, 14.0, 16.0, 17.9] {
+            for breast in [50.0, 100.0] {
+                let girl = rise(Sex::Female, age, 50.0, breast);
+                assert!(girl < boy + 0.6, "{age} лет, ползунок {breast}: выступ {girl:.1} см, у мальчика {boy:.1}");
+            }
+        }
+        // И остальные ползунки фигуры до 18 лет ничего не меняют.
+        for sex in [Sex::Female, Sex::Male] {
+            let of = |v: f32| { let mut p = Person { sex, age: 17.0, ..Default::default() }; FIGURE.iter().chain(&[Slider::SexLook, Slider::Breast]).for_each(|s| p.set(*s, v)); Shape::new(&model, &p).points };
+            let far = of(0.0).iter().zip(&of(100.0)).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max);
+            assert!(far < 0.02, "{sex:?} 17 лет: ползунки фигуры двигают тело на {:.1} см", far * 10.0);
+        }
+        assert!(rise(Sex::Male, 25.0, 0.0, 100.0) < rise(Sex::Male, 25.0, 50.0, 50.0) + 0.6, "у мужчины с мягкими чертами выросла грудь");
+        assert!(rise(Sex::Female, 25.0, 50.0, 50.0) > boy + 1.2, "у взрослой женщины грудь видна");
     }
 
     /// Замечания владельца 29.12: плечи не у ушей, запястья не толстые, от талии к бёдрам и от таза к ляжкам линия без уступов.

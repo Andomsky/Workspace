@@ -49,6 +49,8 @@ fn leaning(p: &Person, place: Place, slider: Slider) -> f32 {
     let own = p.signed(slider);
     let female = p.sex == Sex::Female;
     let own = match place {
+        // До 18 лет фигура нейтральная: жир ложится ровно.
+        Thighs | Buttocks | Chest if p.age < ADULT => 0.0,
         // Жир столбами на ногах и руках бывает почти только у женщин.
         Limbs if !female => own.min(0.4 * own),
         // У женщин размер груди это отдельная форма, от жира на груди он зависит мало.

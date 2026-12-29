@@ -267,14 +267,14 @@ pub const CLOSER: f32 = 0.045;
 
 /// 1 у взрослой женщины, 0 у мужчины и у ребёнка. Скелеты разные не только размерами: стоят и ходят они тоже по-разному.
 pub fn womanly(p: &genofond_core::Person) -> f32 {
-    if p.sex == genofond_core::Sex::Female { ((p.age - 13.0) / 5.0).clamp(0.0, 1.0) } else { 0.0 }
+    if p.sex == genofond_core::Sex::Female { ((p.age - genofond_core::person::ADULT) / 1.5).clamp(0.0, 1.0) } else { 0.0 }
 }
 
 /// Стойка: стройные женщины ставят ноги почти вместе, бёдра у них плавно сходятся к коленям. Мужчины стоят шире, полным мешают ляжки.
 pub fn narrow(p: &genofond_core::Person) -> f32 {
     let ramp = |a: f32, b: f32, x: f32| ((x - a) / (b - a)).clamp(0.0, 1.0);
     let slim = 1.0 - ramp(54.0, 78.0, p.weight);
-    0.25 * slim + if p.sex == genofond_core::Sex::Female { 0.75 * slim * ramp(12.0, 18.0, p.age) } else { 0.0 }
+    0.25 * slim + if p.sex == genofond_core::Sex::Female { 0.75 * slim * womanly(p) } else { 0.0 }
 }
 
 /// Локоть в позе А: куда смотрит локтевая ямка, вокруг какой оси он гнётся и насколько уже согнут.
