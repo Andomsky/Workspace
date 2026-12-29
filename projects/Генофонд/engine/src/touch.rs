@@ -128,7 +128,7 @@ fn limb(bone: usize) -> Option<usize> {
         13 | 14 => Some(bone - 13),
         3 | 5 | 8 | 11 => Some(2),
         4 | 6 | 9 | 12 => Some(3),
-        b if b >= 17 => Some((b + 1) % 2),
+        b if b >= 18 => Some(b % 2),
         _ => None,
     }
 }

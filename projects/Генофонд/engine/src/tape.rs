@@ -110,7 +110,10 @@ impl Tape<'_> {
         let (side, ahead) = along.any_orthonormal_pair();
         let skin = self.model.part("skin");
         let mut cut = vec![];
-        for t in self.model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3) {
+        // Руку меряем только по руке: у очень полных бок лежит к ней вплотную.
+        let arm = bone.contains("arm");
+        let ours = |i: u16| !arm || self.model.fat_places[i as usize][4] > 60;
+        for t in self.model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3).filter(|t| t.iter().all(|i| ours(*i))) {
             for k in 0..3 {
                 let (a, b) = (self.shape.points[t[k] as usize] - at, self.shape.points[t[(k + 1) % 3] as usize] - at);
                 let (da, db) = (a.dot(along), b.dot(along));
@@ -149,7 +152,7 @@ pub fn measure(model: &Model, p: &Person) -> [f32; 22] {
     let (chest, waist) = (t.size(nipple), t.size(navel));
     let hips = (0..14).map(|k| t.size(joint("thigh_l", 0).y + 0.08 * (k as f32 - 8.0))).fold(Vec2::ZERO, |a, b| a.max(b));
     // Поперёк шеи, а не по горизонтали: шея наклонена вперёд, и ровный срез был бы на 5% длиннее.
-    let throat = (0..7).map(|k| t.around("neck_01", 0.30 + 0.10 * k as f32)).fold(f32::MAX, f32::min);
+    let throat = (3..10).map(|k| if k < 5 { t.around("neck_01", 0.2 * k as f32) } else { t.around("neck_02", 0.2 * k as f32 - 1.0) }).fold(f32::MAX, f32::min);
     let crotch = skin.iter().map(|i| *i as usize).filter(|&i| model.rest[i].x.abs() < 0.06 && (-1.0..0.2).contains(&model.rest[i].y)).map(|i| t.points[i].y).fold(f32::MAX, f32::min);
     let foot = { let toes = skin.iter().map(|i| *i as usize).filter(|&i| model.rest[i].y < -7.5 && model.rest[i].x > 0.0).map(|i| shape.points[i].z); toes.clone().fold(f32::MIN, f32::max) - toes.fold(f32::MAX, f32::min) };
     [
@@ -206,6 +209,51 @@ mod tests {
             let odd = odd(&model, &table, &p);
             // Самый необычный из 4082 живых мужчин 10,2, из 1986 женщин 8,2.
             assert!(odd.whole < 9.0, "{:?} {seed}: тело на {:.1} от среднего, {:?}", p.sex, odd.whole, MEASURES.iter().zip(odd.each).filter(|m| m.1.abs() > 2.5).collect::<Vec<_>>());
+        }
+    }
+
+    /// Слова владельца, 30.12: «проверь предельную анатомическую правдоподобную допустимость пропорций рук и ног (длины от плеча до локтя и от
+    /// локтя до кисти, от ягодиц до колен и от колен до стоп)». Края сняты с 6068 живых взрослых того же роста и веса (ANSUR II): каждый
+    /// отрезок и отношения соседних отрезков не дальше, чем у самого необычного из них. Два процента сверху это разница в том, где мерили:
+    /// живых по костным точкам под кожей, а наших между суставами.
+    #[test]
+    fn arms_and_legs_keep_human_proportions() {
+        let model = Model::load();
+        let parts = |p: &Person| {
+            let shape = Shape::new(&model, p);
+            let joint = |name: &str, end: usize| shape.points[model.joints + 2 * model.bone_index(name) + end];
+            let long = |a: &str, b: &str| joint(a, 0).distance(joint(b, 0)) / shape.points.iter().map(|q| q.y).fold(0.0, f32::max);
+            let hand = long("hand_l", "middle_01_l") + [1, 2, 3].map(|k| { let n = format!("middle_0{k}_l"); joint(&n, 0).distance(joint(&n, 1)) }).iter().sum::<f32>() / shape.points.iter().map(|q| q.y).fold(0.0, f32::max);
+            let (upper, fore, thigh, shin) = (long("upperarm_l", "lowerarm_l"), long("lowerarm_l", "hand_l"), long("thigh_l", "calf_l"), long("calf_l", "foot_l"));
+            [upper, fore, hand, thigh, shin, upper + fore, thigh + shin, fore / upper, hand / fore, shin / thigh, (upper + fore) / (thigh + shin)]
+        };
+        let names = ["плечо", "предплечье", "кисть", "бедро", "голень", "рука", "нога", "предплечье к плечу", "кисть к предплечью", "голень к бедру", "рука к ноге"];
+        let living = [[
+            (0.885, 1.106), (0.868, 1.155), (0.875, 1.158), (0.831, 1.183), (0.880, 1.160), (0.909, 1.109), (0.913, 1.108), (0.853, 1.186), (0.820, 1.235), (0.794, 1.248), (0.900, 1.118),
+        ], [
+            (0.884, 1.105), (0.825, 1.160), (0.869, 1.177), (0.872, 1.168), (0.887, 1.132), (0.882, 1.103), (0.909, 1.094), (0.843, 1.173), (0.846, 1.219), (0.803, 1.205), (0.899, 1.092),
+        ]];
+        let mut dice = Random::new(77);
+        for (k, sex) in [Sex::Male, Sex::Female].into_iter().enumerate() {
+            for people in 0..3 {
+                let usual = Person { sex, age: 28.0, weight: 45.0, ancestry: std::array::from_fn(|i| (i == people) as u8 as f32), ..Default::default() };
+                let own = parts(&usual);
+                for _ in 0..24 {
+                    let mut p = usual.clone();
+                    let mut set = String::new();
+                    for s in [Slider::ArmLength, Slider::Forearm, Slider::HandSize, Slider::FingerLength, Slider::LegLength, Slider::FootSize, Slider::TorsoLength, Slider::SexLook, Slider::Shoulders, Slider::NeckLength] {
+                        if dice.range(0.0, 1.0) < 0.6 {
+                            let v = if dice.next() % 2 == 0 { 0.0 } else { 100.0 };
+                            p.set(s, v);
+                            set += &format!("{}={v} ", s.info().id);
+                        }
+                    }
+                    for (i, (now, was)) in parts(&p).iter().zip(own).enumerate() {
+                        let (share, (least, most)) = (now / was, living[k][i]);
+                        assert!((least - 0.02..most + 0.02).contains(&share), "{sex:?}: {} в {share:.3} раза от обычного, у живых {least}…{most}, {set}", names[i]);
+                    }
+                }
+            }
         }
     }
 

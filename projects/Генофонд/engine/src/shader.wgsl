@@ -180,7 +180,7 @@ fn roll(k: u32, end: u32) -> vec4f {
 
 /// Какой руке (0 и 1) или ноге (2 и 3) принадлежит кость. Номера те же, что в touch.rs.
 fn limb(bone: u32) -> u32 {
-    if (bone >= 17u) { return (bone + 1u) % 2u; }
+    if (bone >= 18u) { return bone % 2u; }
     if (bone == 13u || bone == 14u) { return bone - 13u; }
     if (bone == 3u || bone == 5u || bone == 8u || bone == 11u) { return 2u; }
     if (bone == 4u || bone == 6u || bone == 9u || bone == 12u) { return 3u; }

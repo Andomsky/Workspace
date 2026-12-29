@@ -136,6 +136,8 @@ pub struct Model {
     pub contour: crate::contour::Contour,
     /// Кожа лица не ломается резче, чем у обычных людей.
     pub(crate) crease: crate::crease::Crease,
+    /// Шея: где её мерить и что едет вместе с головой.
+    pub(crate) neck: crate::neck::Neck,
     /// Подол сзади и с боков: он падает с ягодиц округло, без угла.
     pub skirt: Taut,
     pub lips: Lips,
@@ -347,6 +349,7 @@ impl Model {
                 Taut::new(corners("shirt"), 0, 10, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
             ].into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
+            neck: crate::neck::Neck::new(&rest, skin),
             lips: Lips::new(&rest, &r.head.lips, skin),
             salon,
             lashes,

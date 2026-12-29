@@ -61,6 +61,24 @@ def stand(points, neutral, sex, age):
     return out
 
 
+# Низ черепа и низ шеи по глубине: от угла челюсти через отросток за ухом к затылочному бугру, от ямки между ключицами к седьмому позвонку.
+SKULL_LINE = lambda z: np.interp(z, [-0.45, 0.35, 0.80], [6.95, 6.72, 6.28])
+NECK_LINE = lambda z: np.interp(z, [-0.38, 0.78], [6.05, 5.42])
+
+
+def neck_base(points, neutral, sex):
+    """Ямка между ключицами и седьмой позвонок на своих высотах (`STAND`), голова и плечи на месте. `stand` берёт средние по кольцу кожи вместе
+    с трапецией, и у мужчин шея выходила на 2–3 см длиннее живой, а у женщин спереди на 2 короче («слишком ли длинная шея?», владелец, 30.12)."""
+    low, tall = points[SKIN, 1].min(), np.ptp(points[SKIN, 1])
+    x, y, z = np.abs(neutral[:, 0]), neutral[:, 1], neutral[:, 2]
+    at = lambda spot: points[SKIN[np.argsort(((neutral[SKIN] - spot) ** 2).sum(1))[:3]], 1].mean()
+    lift = np.interp(z, [-0.38, 0.78], [low + STAND[sex][6.05] * tall - at((0, 6.05, -0.38)), low + STAND[sex][5.42] * tall - at((0, 5.42, 0.78))])
+    base = NECK_LINE(z)
+    out = np.zeros_like(points)
+    out[:, 1] = lift * (1 - ramp(0, 1, (y - base) / (SKULL_LINE(z) - base))) * ramp(-1.25, -0.10, y - base) * (1 - ramp(0.50, 1.15, x)) * (1 - arm_share(neutral))
+    return out
+
+
 def feet(points, neutral, share):
     """Стопа длиннее на эту долю, шире на половину её. Растёт от лодыжки, подошва остаётся на полу."""
     out = np.zeros_like(points)
@@ -144,9 +162,9 @@ def _leg(points, neutral, bone, share):
     return np.stack([np.sign(neutral[:, 0]) * way[0] * along, way[1] * along, way[2] * along], 1)
 
 
-def same_height(points, neutral, moves, low=0.63, high=5.95):
+def same_height(points, neutral, moves, low=0.63, high=5.35):
     """Рост у человека один: на сколько выросли ноги или поясница, на столько короче остальное между low и high. Голова выше
-    high остаётся какой была: раньше длинные ноги укорачивали и подбородок."""
+    high остаётся какой была, и шея тоже: её длину меняет только свой ползунок (слова владельца, 30.12)."""
     extra = np.ptp((points + moves)[SKIN, 1]) - np.ptp(points[SKIN, 1])
     share, arm = np.clip((neutral[:, 1] - low) / (high - low), 0, 1), arm_share(neutral)
     out, held = moves.copy(), (5.10 - low) / (high - low)
@@ -290,10 +308,13 @@ def neck(points, neutral, share):
     out = np.zeros_like(points)
     # Рост прежний и голова прежняя: на сколько длиннее шея, на столько ниже встаёт всё тело от стоп до плеч.
     arm, feet = arm_share(neutral), neutral[SKIN, 1].min()
-    # Тянется сама шея, а трапеция рядом с ней опускается вместе с плечами: иначе шея переходила в плечи прямым конусом.
-    beside = ramp(0.50, 1.35, np.abs(neutral[:, 0]))
-    low, high = (5.35, 6.15) if share > 0 else (5.12, 6.32)     # короткая шея сжимается вся, иначе на горле ложилась складка
-    out[:, 1] = long * share * (ramp(low + (5.95 - low) * beside, high + 0.35 * beside, y) * (1 - arm) - np.maximum(np.clip((y - feet) / (5.35 - feet), 0, 1), arm))
+    # Тянется сама шея, и спереди, и сзади, а трапеция рядом с ней опускается вместе с плечами: иначе шея переходила в плечи прямым конусом.
+    beside, z = ramp(0.50, 1.35, np.abs(neutral[:, 0])), neutral[:, 2]
+    low, high = (-0.07, -0.13) if share > 0 else (-0.30, 0.04)     # короткая шея сжимается вся, иначе на горле ложилась складка
+    low, high = NECK_LINE(z) + low + 0.15 * beside, SKULL_LINE(z) + high + 0.15 * beside
+    stretch = np.clip((y - low) / (high - low), 0, 1)
+    stretch = stretch * stretch * (3 - 2 * stretch)
+    out[:, 1] = long * share * (stretch * (1 - arm) - np.maximum(np.clip((y - feet) / (5.35 - feet), 0, 1), arm))
     return out
 
 
@@ -364,7 +385,7 @@ def waist_up(points, neutral, share):
 # выходила шире, чем у любого человека («нормален ли это размер у клетки», владелец, 29.12). Шея, скат и ширина плеч ещё мягче, как у
 # девятнадцати людей из двадцати: редкие крайности смотрелись слишком сильными (его же слова). Имена те же, что в core/src/sliders.rs.
 SLIDERS = {
-    "shoulders": ([(shoulders, -0.095)], [(shoulders, 0.075)]), "shoulder_slope": ([(slope, -0.16)], [(slope, 0.17)]),
+    "shoulders": ([(shoulders, -0.095)], [(shoulders, 0.075)]), "shoulder_slope": ([(slope, -0.16)], [(slope, 0.125)]),
     "hips": ([(pelvis, -0.125)], [(pelvis, 0.13)]), "leg_length": ([(legs, -0.080)], [(legs, 0.095)]), "neck_length": ([(neck, -0.17)], [(neck, 0.18)]),
     "chest_width": ([(cage, -0.13)], [(cage, 0.15)]), "chest_depth": ([(deep, -0.15)], [(deep, 0.19)]), "torso_vshape": ([(arch, 0.13)], [(arch, -0.14)]),
     "sternum": ([(sternum, -0.28)], [(sternum, 0.25)]), "torso_length": ([(loin, -0.55)], [(loin, 0.65)]),

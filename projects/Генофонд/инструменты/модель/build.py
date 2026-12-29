@@ -370,6 +370,8 @@ def bodies():
         for kind, move in own.items():
             shapes[f"{kind}-{sex}-{age}"] = (move - middle) * (1 - same[:, None] * [0.92, 0, 0.92]) + skeleton.people(mh.BASE + delta, here, sex, kind)
         delta = delta + middle
+        for _ in range(2 if age in ("young", "old") else 0):      # с первого раза не хватает 5 мм
+            delta = delta + skeleton.neck_base(mh.BASE + delta, here, sex)
         shapes[f"base-{sex}-{age}"] = delta + sockets(mh.BASE + delta) - neutral - socket
         # Жир прячет кости локтя, запястья и колена, у худых они торчат сильнее.
         shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
@@ -1245,7 +1247,8 @@ def fat_places(points):
     back, legs = step(0.50, 0.05, z), step(0.6, -0.8, y)
     # Ягодицы ниже пояса: прибавка выше дала бы острый козырёк вместо округлости.
     seat = back * step(1.0, 0.0, y) * step(-1.9, -0.9, y)
-    belly = (1 - back) * step(3.8, 2.6, y) * step(-1.1, 1.0, y) * step(1.35, 0.75, x)
+    # Живот перетекает в бока понемногу: с границей в шесть сантиметров втянутый живот и полные бока сходились бороздой.
+    belly = (1 - back) * step(3.8, 2.6, y) * step(-1.1, 1.0, y) * step(1.70, 0.40, x)
     chest = (1 - back) * step(2.9, 3.6, y) * step(1.55, 1.15, x) * step(5.4, 4.9, y)
     other = np.clip(1 - seat - belly - chest, 0, 1)
     out = np.stack([belly * rest, other * (1 - legs) * rest, other * legs * rest, seat * rest, limbs, face, chest * rest], 1)
@@ -1424,6 +1427,20 @@ class Writer:
 STEP = 0.0015                                           # точность смещений: 0,15 мм
 
 
+def two_necks(neutral, bones, table):
+    """Делит шею на две кости. У горбатых она идёт дугой: сначала вперёд вслед за горбом, потом вверх, к взгляду, а с одной костью
+    это была прямая палка (слова владельца, 30.12)."""
+    names = [b[0] for b in bones]
+    low, high = names.index("neck_01"), names.index("head")
+    (_, chest, start, _), (_, _, end, top) = bones[low], bones[high]
+    assert len(start) == len(end), "середина шеи берётся как среднее её концов"
+    middle, z = [*start, *end], neutral[:, 2]
+    upper = table[:, low] * ramp(0.20, 0.80, (neutral[:, 1] - skeleton.NECK_LINE(z)) / (skeleton.SKULL_LINE(z) - skeleton.NECK_LINE(z)))
+    out = np.insert(table, high, upper, 1)
+    out[:, low] -= upper
+    return bones[:low] + [("neck_01", chest, start, middle)] + bones[low + 1:high] + [("neck_02", "neck_01", middle, end), ("head", "neck_02", end, top)] + bones[high + 1:], out
+
+
 def even_neck(neutral, table, order):
     """Веса костей на шее скачут от ряда к ряду, и при наклоне головы кожа мялась. Разглаживаем их; ткань и выкройка
     меняются так же, как кожа под ними."""
@@ -1450,14 +1467,21 @@ def even_neck(neutral, table, order):
             moved = out[:, i] * share * (1 - kept)
             out[:, i] -= moved
             out[:, chest] += moved
-    return out / np.maximum(out.sum(1, keepdims=True), 1e-9)
+    out /= np.maximum(out.sum(1, keepdims=True), 1e-9)
+    # Череп это кость, он с шеей не гнётся: от угла челюсти через отросток за ухом до затылочного бугра всё едет с головой. Раньше низ
+    # затылка наполовину держался за шею, и у горбатых кожа вылезала сквозь стрижку.
+    head, bone = order.index("head"), ramp(-0.40, 0.03, y - skeleton.SKULL_LINE(neutral[:, 2])) * (1 - ramp(1.15, 1.60, x))
+    more = np.maximum(bone - out[:, head], 0) / np.maximum(1 - out[:, head], 1e-9)
+    out *= (1 - more)[:, None]
+    out[:, head] += more
+    return out
 
 
 def main():
     neutral, shapes = whole_shapes()
     mesh = build_mesh(neutral, shapes)
     bones, table = mh.rig()
-    table = even_neck(neutral, table, [b[0] for b in bones])
+    bones, table = two_necks(neutral, bones, even_neck(neutral, table, [b[0] for b in bones]))
     # Кости предплечья перекручиваются: у локтя оно ещё не повёрнуто, у запястья повёрнуто вместе с кистью.
     # Для этого у него вторая кость на том же месте, и вес понемногу переходит на неё. Так же и плечо: дельта держится
     # за лопатку и почти не поворачивается, а у локтя плечо уже повёрнуто вместе с костью.

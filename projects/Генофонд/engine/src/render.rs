@@ -565,11 +565,23 @@ impl Piece {
             // Висящая рядом с шеей и локоны спереди движутся за головой.
             let (free, ahead) = (((1.0 - p.follow) / 0.4).clamp(0.0, 1.0), ((p.rest.z - 0.55) / 0.40).clamp(0.0, 1.0));
             let hold = if on_face { 255 } else { (hold as f32 * free).max(255.0 * ahead) as u32 };
-            let skin = p.near[0] as usize;
-            let (mut bone, mut weight) = (model.bone[skin], model.weight[skin].map(|w| (w as u32 * (255 - hold) / 255) as u8));
-            let slot = (0..4).find(|&k| bone[k] == head).unwrap_or_else(|| (0..4).min_by_key(|&k| weight[k]).expect("у точки четыре кости"));
-            (bone[slot], weight[slot]) = (head, 0);
-            weight[slot] = 255 - weight.iter().sum::<u8>();
+            // Держится за те же четыре точки кожи, что и форма причёски: по одной волосы на затылке горбатых расходились с кожей.
+            let mut held: Vec<(u8, f32)> = vec![(head, hold as f32 / 255.0)];
+            for (near, pull) in p.near.iter().zip(p.pull) {
+                for (bone, weight) in model.bone[*near as usize].iter().zip(model.weight[*near as usize]).filter(|(_, w)| *w > 0) {
+                    let share = pull * weight as f32 / 255.0 * (1.0 - hold as f32 / 255.0);
+                    match held.iter_mut().find(|h| h.0 == *bone) {
+                        Some(h) => h.1 += share,
+                        None => held.push((*bone, share)),
+                    }
+                }
+            }
+            held.sort_by(|a, b| b.1.total_cmp(&a.1));
+            held.truncate(4);
+            let whole: f32 = held.iter().map(|h| h.1).sum();
+            let (mut bone, mut weight) = ([head; 4], [0u8; 4]);
+            for (k, (b, w)) in held.iter().enumerate() { (bone[k], weight[k]) = (*b, (w / whole * 255.0) as u8); }
+            weight[0] += 255 - weight.iter().map(|w| *w as u32).sum::<u32>() as u8;
             // Ресницы моргают вместе с веком, у волос на этом месте лежит направление пряди.
             Fixed { rest: p.rest.into(), bone, weight,
                     masks: [along, shade, ao, 0], tangent: p.tangent.into(),

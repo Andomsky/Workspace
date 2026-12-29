@@ -16,6 +16,7 @@ pub mod look;
 mod marks;
 pub mod model;
 mod nearest;
+mod neck;
 mod outline;
 pub mod pose;
 mod relief;

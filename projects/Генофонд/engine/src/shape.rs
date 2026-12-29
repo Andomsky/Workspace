@@ -64,6 +64,8 @@ pub struct Shape {
     pub carry: f32,
     /// Изгиб спины: от -1, плоская, до 1, сильный прогиб.
     pub arch: f32,
+    /// Насколько старая шея не держит голову (`genofond_core::posture::droop`).
+    pub droop: f32,
     /// Насколько мягкая каждая точка: живот и ткань над ним.
     pub soft: Vec<Soft>,
     /// Как этот живот качается и на какие бёдра ложится.
@@ -97,15 +99,18 @@ fn bust(model: &Model, p: &Person) -> f32 {
 
 /// Сила каждой пары «пол, возраст». Пол может заходить за края: черты резче или мягче.
 fn mix(model: &Model, p: &Person) -> [(usize, usize, f32); 8] {
-    let look = model.ruler.sex_look(p) * formed(p.age);
+    mixed(p.sex, p.age, model.ruler.sex_look(p) * formed(p.age))
+}
+
+fn mixed(sex: Sex, age: f32, look: f32) -> [(usize, usize, f32); 8] {
     // Резче обычного мужского тело становится осторожно: разница полов, вытянутая дальше настоящей, давала бугор между шеей и плечом.
-    let male = if p.sex == Sex::Male { 1.0 + look * if look > 0.0 { 0.26 } else { 0.4 } } else { -0.1 - look.min(0.0) * -0.15 + look.max(0.0) * 0.45 };
-    let next = AGES.iter().position(|a| a.1 >= p.age).unwrap_or(3).max(1);
-    let t = ((p.age - AGES[next - 1].1) / (AGES[next].1 - AGES[next - 1].1)).clamp(0.0, 1.0);
+    let male = if sex == Sex::Male { 1.0 + look * if look > 0.0 { 0.26 } else { 0.4 } } else { -0.1 - look.min(0.0) * -0.15 + look.max(0.0) * 0.45 };
+    let next = AGES.iter().position(|a| a.1 >= age).unwrap_or(3).max(1);
+    let t = ((age - AGES[next - 1].1) / (AGES[next].1 - AGES[next - 1].1)).clamp(0.0, 1.0);
     // Растут неровно: быстрее всего в первые годы, а к концу взросления всё медленнее. Девочки раньше.
     let t = match next {
         1 => t.powf(0.72),
-        2 => 1.0 - (1.0 - t).powf(if p.sex == Sex::Female { 3.0 } else { 2.0 }),
+        2 => 1.0 - (1.0 - t).powf(if sex == Sex::Female { 3.0 } else { 2.0 }),
         _ => t,
     };
     let mut out = [(0, 0, 0.0); 8];
@@ -167,6 +172,9 @@ fn grown(model: &Model, p: &Person) -> Body {
             add(format!("muscle-{who}"), k * strong);
         }
     }
+    // Шея у взрослого всю жизнь одной длины, какие бы черты пола ему ни дали: её меняет только свой ползунок.
+    let neck = |shares: [(usize, usize, f32); 8]| shares.into_iter().filter(|m| m.2.abs() > 1e-4).map(|(sex, age, k)| k * model.neck.long(&model.shapes[&format!("base-{}-{}", SEXES[sex], AGES[age].0)])).sum::<f32>();
+    model.neck.lengthen(&mut points, neck(mixed(p.sex, p.age.min(AGES[2].1), 0.0)) - neck(mix(model, p)));
     place_fat(model, p, &mut points);
     place_muscle(model, p, strong, &mut points);
     // Мнётся жир: там, где его больше, кожа уступает глубже, а над костью и связками почти нет.
@@ -288,7 +296,7 @@ impl Shape {
             }
         }
 
-        let mut shape = Shape { narrow, womanly: pose::womanly(p), weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], under: anatomy::seen(model, p, &padding), joints: vec![], carry: joints::carry(p), arch: p.signed(Slider::BackCurve), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { narrow, womanly: pose::womanly(p), weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], under: anatomy::seen(model, p, &padding), joints: vec![], carry: joints::carry(p), arch: p.signed(Slider::BackCurve), droop: genofond_core::posture::droop(p), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         // Подвижность уменьшает ожирение: индекс массы тела от 25 до 35.

@@ -121,7 +121,7 @@ pub fn joints(model: &Model, p: &Person, heavy: f32) -> Joints {
             "foot" => (parent, axis(of("foot")), Vec3::Y, [FOOT_UP.of(p), FOOT_DOWN.of(p), 20.0, 20.0], [30.0, 20.0]),
             "ball" => (parent, axis(of("ball")), Vec3::Y, [80.0, 45.0, 5.0, 5.0], [5.0, 5.0]),
             "spine_01" | "spine_02" | "spine_03" => (parent, Vec3::Y, Vec3::Z, [30.0, 10.0, 10.0, 10.0], [10.0, 10.0]),
-            "neck_01" | "head" => (parent, Vec3::Y, Vec3::Z, [22.5, 22.5, 22.5, 22.5], [40.0, 40.0]),
+            "neck_01" | "neck_02" | "head" => (parent, Vec3::Y, Vec3::Z, [15.0, 15.0, 15.0, 15.0], [26.7, 26.7]),
             _ => return None,
         };
         let front = (front - zero * front.dot(zero)).normalize();

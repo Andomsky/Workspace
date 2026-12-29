@@ -55,6 +55,10 @@ impl Activity {
     }
 }
 
+/// Насколько провисшая голова наклоняет низ и верх шеи, в радианах.
+const DROOP: [f32; 2] = [0.26, 0.10];
+/// На какую долю у горбатых втянута в плечи шея.
+const SUNK: f32 = 0.30;
 /// Сколько длится один прыжок с отдыхом и сколько из этого полёт, в секундах. За 0,36 с поднимаются на 16 см.
 const HOP: f32 = 2.6;
 const FLIGHT: f32 = 0.36;
@@ -102,6 +106,8 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
     // ноги встают шире. Сутулость при этом остаётся наверху спины.
     let sway_back = sway_back(shape.belly);
     let low_stoop = motion.stoop * (1.0 - 0.75 * sway_back.min(1.0));
+    // На сколько сутулость наклонила верх груди.
+    let hump = 0.12 * low_stoop + 0.06 * low_stoop * low_stoop + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop;
     // Свой изгиб спины: плюс сильнее прогнута поясница и круглее верх, минус спина плоская.
     // У женщин поясница прогнута сильнее.
     let arch = shape.arch + 0.35 * shape.womanly;
@@ -211,7 +217,10 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
                 "spine_01" => Quat::from_rotation_x(0.05 * low_stoop * low_stoop - 0.12 * sway_back - 0.05 * arch + 0.34 * squat),
                 "spine_02" => Quat::from_rotation_y(turning) * Quat::from_rotation_z(0.020 * rest - 0.35 * (1.0 - shape.womanly) * roll) * Quat::from_rotation_x(0.34 * squat + 0.008 * breath + 0.12 * low_stoop + 0.06 * low_stoop * low_stoop - 0.22 * sway_back - 0.13 * arch),
                 "spine_03" => parent * Quat::from_rotation_x(0.010 * breath + 0.15 * motion.stoop + 0.02 * motion.stoop * motion.stoop + 0.13 * sway_back + 0.17 * arch),
-                "neck_01" => Quat::from_rotation_x((0.32 * motion.stoop + 0.04 * motion.stoop * motion.stoop).min(1.05)) * Quat::from_rotation_y(motion.head[0] * 0.35 + sway * 0.012) * Quat::from_rotation_x(-motion.head[1] * 0.35),
+                // Шея горбатого идёт дугой: низ её продолжает горб, верх поднимается, а голова через силу смотрит прямо вперёд (слова
+                // владельца, 30.12). У стариков она ещё и провисает: ослабевшая шея не держит голову.
+                "neck_01" => Quat::from_rotation_x((0.95 * hump + DROOP[0] * shape.droop).min(1.00)) * Quat::from_rotation_y(motion.head[0] * 0.25 + sway * 0.008) * Quat::from_rotation_x(-motion.head[1] * 0.25),
+                "neck_02" => Quat::from_rotation_x((0.14 * hump + DROOP[1] * shape.droop).min(0.60)) * Quat::from_rotation_y(motion.head[0] * 0.60 + sway * 0.015) * Quat::from_rotation_x(-motion.head[1] * 0.60),
                 "head" => Quat::from_rotation_y(motion.head[0] + sway * 0.02) * Quat::from_rotation_x(-motion.head[1] + breath * 0.004),
                 _ if is_finger(name) => {
                     let (index, pinky) = (joint(model.bone_index(&format!("index_01{}", &name[name.len() - 2..]))).0,
@@ -252,6 +261,8 @@ pub fn turns(model: &Model, shape: &Shape, motion: Motion) -> (Vec<Quat>, Vec<Ve
             turn[i] = limit.within(&turn, turn[i], direction);
         }
         place[i] = match bone.parent {
+            // На вытянутой шее горбатому голову не удержать: шея втянута в плечи, обе её половины поровну (слова владельца, 30.12).
+            Some(p) if matches!(name, "neck_02" | "head") => place[p] + turn[p] * (start - joint(p).0) * (1.0 - SUNK * ((motion.stoop - 0.1) / 0.8).clamp(0.0, 1.0)),
             Some(p) => place[p] + turn[p] * (start - joint(p).0),
             None => start,
         };
