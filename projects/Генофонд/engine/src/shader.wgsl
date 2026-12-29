@@ -562,25 +562,71 @@ fn wrinkles(p: vec3f, uv: vec2f) -> vec4f {
 const RODS = array(vec3f(0.20, 5.32, 0.83), vec3f(0.45, 5.33, 0.78), vec3f(0.75, 5.33, 0.71), vec3f(1.05, 5.37, 0.66), vec3f(1.35, 5.45, 0.54), vec3f(1.68, 5.52, 0.42), vec3f(1.86, 5.50, 0.25),
     vec3f(0.74, 5.00, -0.71), vec3f(1.10, 5.20, -0.65), vec3f(1.45, 5.47, -0.40), vec3f(1.72, 5.58, -0.12), vec3f(1.86, 5.50, 0.25));
 
-/// Кости и мышцы под кожей туловища: карта высот из инструменты/модель/anatomy.py, край шкалы 5 мм. Возвращает сдвиг
-/// нормали и глубину впадины.
+/// Рельеф под кожей лежит одной картой: туловище, рука, нога (инструменты/модель/anatomy.py и muscles.py), край шкалы 5 мм.
+const SHEET = vec2f(386.0, 216.0);
+const TRUNK_COLUMNS = 166.0;
+
+/// Высота рельефа в этом месте карты, в сантиметрах с точностью до половины, и насколько соседи справа и сверху выше
+/// соседей слева и снизу.
+fn under_skin(at: vec2f, seen: vec2f) -> vec3f {
+    let uv = at / SHEET;
+    let e = 1.0 / SHEET;
+    let here = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, uv, 0.0).rg * 2.0 - 1.004, seen);
+    let aside = textureSampleLevel(anatomy_map, wrinkle_sampler, uv + vec2f(e.x, 0.0), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, uv - vec2f(e.x, 0.0), 0.0).rg;
+    let up = textureSampleLevel(anatomy_map, wrinkle_sampler, uv + vec2f(0.0, e.y), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, uv - vec2f(0.0, e.y), 0.0).rg;
+    return vec3f(here, dot(aside, seen), dot(up, seen));
+}
+
+/// Рука и нога нейтрального тела: сустав, оси «наружу», «вперёд» и «вдоль кости», сколько сантиметров карты в единице.
+/// Те же числа считает инструменты/модель/limbs.py, их сверяет тест в model.rs.
+struct Bone { joint: vec3f, out: vec3f, front: vec3f, along: vec3f, rate: f32 };
+const UPPER_ARM = Bone(vec3f(3.412, 3.225, 0.201), vec3f(0.779, 0.616, 0.120), vec3f(-0.095, -0.073, 0.993), vec3f(0.620, -0.784, 0.002), 11.86);
+const FOREARM = Bone(vec3f(3.412, 3.225, 0.201), vec3f(0.779, 0.616, 0.120), vec3f(-0.490, 0.478, 0.729), vec3f(0.392, -0.627, 0.674), 11.74);
+const THIGH = Bone(vec3f(1.390, -3.253, 0.374), vec3f(0.995, 0.101, 0.000), vec3f(-0.009, 0.084, 0.996), vec3f(0.101, -0.991, 0.085), 10.78);
+const SHANK = Bone(vec3f(1.390, -3.253, 0.374), vec3f(0.996, 0.090, 0.000), vec3f(0.004, -0.040, 0.999), vec3f(0.090, -0.995, -0.040), 9.97);
+/// Предплечье отклонено от плеча наружу: тангенс девяти градусов.
+const CARRY = 0.158;
+
+/// Кости и мышцы под кожей: насколько рельеф наклоняет нормаль (в осях нейтрального тела) и глубина впадины.
 fn carved(p: vec3f, seen: vec2f) -> vec4f {
-    var RODS = RODS;
     if (max(seen.x, seen.y) < 0.02 || p.y > 5.8) { return vec4f(0.0); }
-    let turn = atan2(abs(p.x), p.z - 0.30);
-    let at = vec2f(turn / 3.14159, (p.y - 0.40) / 5.40);
-    let e = vec2f(1.0 / 166.0, 1.0 / 216.0);
-    let here = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, at, 0.0).rg * 2.0 - 1.004, seen);
-    let around = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, at + vec2f(e.x, 0.0), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, at - vec2f(e.x, 0.0), 0.0).rg, seen);
-    let up = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, at + vec2f(0.0, e.y), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, at - vec2f(0.0, e.y), 0.0).rg, seen);
-    // Высота в сантиметрах это rg * 2 * 0,5, а между соседними отсчётами полсантиметра.
-    let slope = vec2f(around, up) * 2.0 * smoothstep(0.40, 0.70, p.y);
-    let steep = slope / (1.0 + 0.35 * length(slope));
-    var tilt = -vec3f(cos(turn), 0.0, -sin(turn)) * steep.x - vec3f(0.0, steep.y, 0.0);
-    var hollow = max(-here, 0.0);
-    if (p.y > 4.8) {
+    let q = vec3f(abs(p.x), p.yz);
+    let arm = dot(q, vec3f(0.992, 0.030, 0.126)) > 1.874;
+    var here = vec3f(0.0);
+    var slope = vec2f(0.0);
+    var aside = vec3f(0.0);
+    var up = vec3f(0.0, 1.0, 0.0);
+    if (arm || q.y < 0.40) {
+        var bone = SHANK;
+        if (arm) { bone = FOREARM; }
+        if (dot(q - bone.joint, bone.along + select(THIGH.along, UPPER_ARM.along, arm)) < 0.0) {
+            bone = THIGH;
+            if (arm) { bone = UPPER_ARM; }
+        }
+        let d = q - bone.joint;
+        let far = dot(d, bone.along);
+        let across = vec2f(dot(d, bone.out) - select(0.0, CARRY * max(far, 0.0), arm), dot(d, bone.front));
+        let turn = atan2(across.y, across.x);
+        // Начало куска карты, сколько в нём столбцов, откуда и на сколько сантиметров он тянется вдоль кости.
+        let piece = select(vec4f(265.0, 120.0, -37.0, 78.0), vec4f(167.0, 96.0, -28.0, 55.0), arm);
+        let row = clamp((far * bone.rate - piece.z) / piece.w * SHEET.y, 0.5, SHEET.y - 0.5);
+        here = under_skin(vec2f(piece.x + fract(turn / 6.28319 + 1.0) * piece.y, row), seen);
+        slope = here.yz * vec2f(piece.y / (125.66 * max(length(across), select(0.15, 0.40, arm))), SHEET.y / (2.0 * piece.w)) * select(1.0, 0.75, arm);
+        aside = bone.front * cos(turn) - bone.out * sin(turn);
+        up = bone.along;
+    } else {
+        let turn = atan2(q.x, q.z - 0.30);
+        here = under_skin(vec2f(clamp(turn / 3.14159 * TRUNK_COLUMNS, 1.0, TRUNK_COLUMNS - 1.5), (q.y - 0.40) / 5.40 * SHEET.y), seen);
+        // Высота в сантиметрах это rg * 2 * 0,5, а между соседними отсчётами полсантиметра.
+        slope = here.yz * 2.0 * smoothstep(0.40, 0.70, q.y);
+        aside = vec3f(cos(turn), 0.0, -sin(turn));
+    }
+    let steep = slope / (1.0 + 0.85 * length(slope));
+    var tilt = -aside * steep.x - up * steep.y;
+    var hollow = max(-here.x, 0.0);
+    if (q.y > 4.8) {
         // Ключица и ость лопатки: на плечах развёртка сжимается, поэтому их берём прямо в пространстве.
-        let q = vec3f(abs(p.x), p.yz);
+        var RODS = RODS;
         var away = vec3f(9.0);
         for (var i = 0; i < 11; i++) {
             if (i == 6) { continue; }
@@ -594,6 +640,15 @@ fn carved(p: vec3f, seen: vec2f) -> vec4f {
         hollow += 0.75 * exp(-dot(pit, pit) / (0.16 * 0.16)) * min(seen.x, 1.0);
     }
     return vec4f(tilt * vec3f(sign(p.x), 1.0, 1.0), hollow);
+}
+
+/// Наклон рельефа задан на нейтральном теле, а рука и нога в позе повёрнуты. Переводим его по тому, как оба места
+/// меняются между соседними точками экрана.
+fn on_skin(tilt: vec3f, n: vec3f, rest_x: vec3f, rest_y: vec3f, x: vec3f, y: vec3f) -> vec3f {
+    let a = cross(y, n);
+    let area = dot(x, a);
+    let moved = (a * dot(tilt, rest_x) + cross(n, x) * dot(tilt, rest_y)) / select(area, 1e-9, abs(area) < 1e-9);
+    return moved / max(length(moved) / 1.3, 1.0);
 }
 
 /// Насколько точка выше (плюс) или ниже (минус) линии между губами.
@@ -878,6 +933,10 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let uv = unroll(p);
     // Производные считаем до любых условий: иначе браузер с WebGPU не примет шейдер.
     let grain = fwidth(raw.rest.x);
+    let rest_x = dpdx(raw.rest);
+    let rest_y = dpdy(raw.rest);
+    let world_x = dpdx(raw.world);
+    let world_y = dpdy(raw.world);
     var mouth = 0.0;
     var scalp = 0.0;
     if (face) {
@@ -968,9 +1027,10 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let deep = carved(p, in.under);
         // Впадины темнее, и темнее склоны, которые смотрят вниз: туда не достаёт свет неба. Без этого рельеф пропадал бы там,
         // куда солнце светит прямо.
-        let dim = min(0.9 * deep.w + 0.75 * max(-deep.y, 0.0), 0.85);
+        let bumped = on_skin(deep.xyz, base_normal, rest_x, rest_y, world_x, world_y);
+        let dim = min(0.9 * deep.w + 0.75 * max(-bumped.y, 0.0), 0.85);
         color = mix(color, skin.rgb * mix(vec3f(1.0), vec3f(0.72, 0.60, 0.55), dim), trunk);
-        normal = normalize(mix(normal, bent, trunk) + deep.xyz);
+        normal = normalize(mix(normal, bent, trunk) + bumped);
         rough += 0.12 * skin.w * trunk;
         mirror = mix(mirror, 0.024, trunk);
     }

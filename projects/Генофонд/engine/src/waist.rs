@@ -181,6 +181,11 @@ pub fn size(age: f32) -> f32 {
     0.45 + 0.55 * (age / 16.0).min(1.0)
 }
 
+/// Подвигает точку к оси тела на долю `share` её расстояния. За середину тела она так не перейдёт.
+fn inward(q: Vec3, share: f32) -> Vec3 {
+    Vec3::new(q.x * (1.0 + share), q.y, AXIS + (q.z - AXIS) * (1.0 + share))
+}
+
 /// Объём клина между осью и ломаной (x это расстояние от оси), на единицу угла.
 fn wedge(path: &[Vec2]) -> f32 {
     path.windows(2).map(|w| (w[0].x * w[0].x + w[0].x * w[1].x + w[1].x * w[1].x) / 6.0 * (w[1].y - w[0].y)).sum()
@@ -591,7 +596,7 @@ impl Torso {
             };
             let gap = if s.layer == Layer::Skin { 0.10 } else { 0.03 };
             let change = (room - gap - out).clamp(-0.6, 0.0) * strength * (1.0 - ramp(6.0, 9.0, s.bin)) * s.share;
-            points[s.index] += Vec3::new(s.sin, 0.0, s.cos) * change;
+            points[s.index] = inward(q, change / out.max(0.2));
         }
     }
 
@@ -603,7 +608,7 @@ impl Torso {
             let loose = size * (s.radius - self.neutral(s.bin, s.y)).clamp(0.0, 0.5);
             let flat = self.neutral(s.bin, s.y) + loose + at(below, s.bin);
             let change = (flat - out).min(0.0) * (1.0 - ramp(6.0, 9.0, s.bin)) * (1.0 - ramp(0.4, 1.2, -s.y)) * strength * s.share;
-            points[s.index] += Vec3::new(s.sin, 0.0, s.cos) * change;
+            points[s.index] = inward(q, change / out.max(0.2));
         }
     }
 
@@ -968,7 +973,7 @@ fn taut(ring: Ring) -> Ring {
 }
 
 /// Выпуклая оболочка: по ней ложится всё натянутое.
-fn hull(mut points: Vec<Vec2>) -> Vec<Vec2> {
+pub(crate) fn hull(mut points: Vec<Vec2>) -> Vec<Vec2> {
     points.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).expect("точки конечные"));
     points.dedup();
     let half = |points: &mut dyn Iterator<Item = &Vec2>| {
@@ -987,7 +992,7 @@ fn hull(mut points: Vec<Vec2>) -> Vec<Vec2> {
     out
 }
 
-fn perimeter(line: &[Vec2]) -> f32 {
+pub(crate) fn perimeter(line: &[Vec2]) -> f32 {
     (0..line.len()).map(|k| line[k].distance(line[(k + 1) % line.len()])).sum()
 }
 

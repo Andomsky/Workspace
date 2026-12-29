@@ -30,6 +30,7 @@ from scipy.spatial import cKDTree
 import anatomy
 import hair
 import makehuman as mh
+import muscles
 import skeleton
 import trunk
 import wrinkles
@@ -72,6 +73,9 @@ def slider_shapes(neutral, key):
     """Смещения всех точек на концах ползунка: при 0 и при 100. None, если с этой стороны ничего нет."""
     if key in skeleton.SLIDERS:
         yield from skeleton.slider(neutral, key)
+        return
+    if key == "breast":
+        yield from trunk.breast(neutral)
         return
     for spec, bumps in zip(SLIDERS[key], BUMPS.get(key, ([], []))):
         yield combine(spec) + dents(neutral, bumps) if spec or bumps else None
@@ -308,10 +312,9 @@ def whole_shapes():
     # выпуклое место остаётся около середины плеча. Проверка: engine/src/shape.rs, тест про грудь.
     arms = sum(table[:, i] for i, name in enumerate(order) if name.split("_")[0] in ("upperarm", "lowerarm", "hand", "clavicle"))
     chest = np.exp(-((np.abs(here[:, 0]) - 0.80) / 0.95) ** 4 - ((here[:, 1] - 4.15) / 0.95) ** 4) * np.clip((here[:, 2] - 0.05) / 0.5, 0, 1) * np.clip(1 - arms, 0, 1)
+    fuller = list(trunk.breast(here))[1]
     for age in ("young", "old"):
-        cup = mh.target(f"breast/female-{age}-averagemuscle-averageweight-maxcup-averagefirmness")
-        shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.28 * cup \
-            + 0.6 * mh.target("breast/breast-point-decr")               # без острого кончика
+        shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"]) + 0.55 * fuller
     # Длину и обхват рук нейтрального тела не трогаем: на него опираются выкройка, волосы на теле и текстуры кистей.
     socket = sockets(here)
     relief = anatomy.Anatomy(here[trunk.BODY]).heights(here)
@@ -329,6 +332,8 @@ def whole_shapes():
             names = [f"{kind}-{sex}-{age}" for kind in ("thin", "muscle", "fat")]
             usual, *forms = trunk.dressed(mh.BASE + delta, here, sex, relief, *(shapes[n] for n in names))
             delta = delta + usual
+            usual, *forms = muscles.dressed(mh.BASE + delta, here, sex, age == "old", *forms)
+            delta = delta + usual
             shapes |= dict(zip(names, forms))
         # Народы: голова своя, скелет по обмерам. Европейская голова остаётся как была, под неё подгоняем ширину и длину
         # черепа двух других, а основа это среднее всех трёх.
@@ -342,7 +347,8 @@ def whole_shapes():
         shapes[f"base-{sex}-{age}"] = delta + sockets(mh.BASE + delta) - neutral - socket
         # Жир прячет кости локтя, запястья и колена, у худых они торчат сильнее.
         shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
-        shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
+        if age in ("baby", "child"):                      # у взрослых худоба сама открывает кость: см. muscles.py
+            shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
     return here + socket, shapes
 
 
@@ -1185,11 +1191,12 @@ def hairstyles(mesh, neutral, rest, bones):
         used, local = np.unique(part, return_inverse=True)
         heads[covered] = hair.Head(rest[used], normals[used], local.reshape(-1, 3), None if covered else rest[ear])
         heads[covered].used, heads[covered].near = used, cKDTree(rest[used])
-    roots = np.vstack([rest[np.unique(skin)], rest[skin].mean(1)])
-    root_normals = np.vstack([normals[np.unique(skin)], hair.unit(normals[skin].sum(1))])
-    # Корни только на голове: ниже сетку тела мы меняем, и от каждой её правки бороды ложились бы заново.
-    near = (roots[:, 1] > 5.9) & (np.abs(roots[:, 0]) < 1.4)
-    roots, root_normals = roots[near], root_normals[near]
+    # Корни берём с исходной сетки, а не с упрощённой: иначе от каждой правки тела усы и бороды ложились бы заново.
+    whole = triangles(mh.quads("body")[np.isin(mh.face_classes(), ("head", "body"))])
+    whole = whole[(neutral[whole][:, :, 1].min(1) > 5.2) & (np.abs(neutral[whole][:, :, 0]).max(1) < 1.4)]
+    grown = hair.unit(point_normals(neutral, whole))
+    roots = np.vstack([neutral[np.unique(whole)], neutral[whole].mean(1)])
+    root_normals = np.vstack([grown[np.unique(whole)], hair.unit(grown[whole].sum(1))])
     if "HAIR_BASE" in os.environ:                       # голова для быстрых проб причёсок без всей модели
         Path(os.environ["HAIR_BASE"]).write_bytes(pickle.dumps((heads, roots, root_normals)))
     order = [b[0] for b in bones]
@@ -1371,14 +1378,16 @@ def main():
         out.array(name, rounded(name, columns[name], scale), dtype)
     out.array("wrinkles", cached("wrinkles", [Path(wrinkles.__file__).read_bytes()], wrinkles.layers).transpose(2, 0, 1), "|u1")
     out.head["wrinkle_map"] = [wrinkles.SPAN, wrinkles.LOW, wrinkles.HIGH]
-    # Рельеф под кожей туловища и толщина жира над ним у обычных мужчины и женщины. Доля туловища ноль, где рельефа нет.
-    out.array("anatomy", anatomy.Anatomy(neutral[trunk.BODY]).map(), "|u1")
+    # Рельеф под кожей и толщина жира над ним у обычных мужчины и женщины. Доля ноль там, где рельефа нет.
+    out.array("anatomy", np.concatenate([anatomy.Anatomy(neutral[trunk.BODY]).map(), *muscles.maps()], 2), "|u1")
     out.head["anatomy_map"] = [anatomy.ROUND, anatomy.LOW, anatomy.HIGH]
     turn, y = trunk.chart(rest)
     under = [50 * anatomy.thickness(anatomy.FAT, sex, turn, y) for sex in ("male", "female")]
     share = np.maximum(1 - ramp(0.02, 0.50, moves @ trunk._arms), ramp(4.75, 5.05, y) * (1 - ramp(1.75, 2.0, np.abs(rest[:, 0])))) * (y > anatomy.LOW) * (y < anatomy.HIGH)
-    share[np.setdiff1d(np.arange(len(rest)), np.vstack(parts["skin"]))] = 0
-    out.array("under", np.stack([*under, 255 * share], 1).clip(0, 255), "|u1")
+    under, limb = np.stack([*under, 255 * share], 1), moves @ (muscles.under(neutral) * [50, 50, 255])
+    under = np.where(limb[:, 2:] > under[:, 2:], limb, under)
+    under[np.setdiff1d(np.arange(len(rest)), np.vstack(parts["skin"])), 2] = 0
+    out.array("under", under.clip(0, 255), "|u1")
     raw, packed = out.save(OUT)
     print("точек", mesh.count, "| треугольников", start // 3, "|", {n: c // 3 for n, _, c in out.head["parts"]})
     print("жир по местам:", out.head["fat"])

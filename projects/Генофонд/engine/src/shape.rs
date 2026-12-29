@@ -336,7 +336,7 @@ fn grow_old(model: &Model, p: &Person, padding: &[f32], points: &mut [Vec3]) {
         for (i, d) in &model.sliders[slider as usize][1] {
             let i = *i as usize;
             // Грудь держится на клетке, сползает только мягкое: у худого почти нечему, у полного заметно.
-            let soft = if slider == Slider::AgeSag { 1.0 + ((padding[i] / 0.9).clamp(0.4, 3.0) - 1.0) * model.fat_places[i][6] as f32 / 255.0 } else { 1.0 };
+            let soft = if slider == Slider::AgeSag { 1.0 + ((padding[i] / 0.9).clamp(0.4, 2.2) - 1.0) * model.fat_places[i][6] as f32 / 255.0 } else { 1.0 };
             points[i] += *d * k * soft * (1.0 + lean * (model.rest[i].x / 0.22).tanh());
         }
     }
@@ -513,6 +513,45 @@ mod tests {
                 let now = bone(&model, &p, name).1;
                 assert!((now / want - 1.0).abs() < 0.05, "{sex:?} {name}: {now:.3} вместо {want}");
             }
+        }
+    }
+
+    /// Обхват руки или ноги лентой поперёк кости на такой её доле, в сантиметрах.
+    fn around(model: &Model, shape: &Shape, bone: &str, share: f32) -> f32 {
+        let i = model.joints + 2 * model.bone_index(bone);
+        let (from, to) = (shape.points[i], shape.points[i + 1]);
+        let (at, along) = (from.lerp(to, share), (to - from).normalize());
+        let (side, ahead) = along.any_orthonormal_pair();
+        let skin = model.part("skin");
+        let mut cut = vec![];
+        for t in model.triangles[skin.start as usize..skin.end as usize].chunks_exact(3) {
+            for k in 0..3 {
+                let (a, b) = (shape.points[t[k] as usize] - at, shape.points[t[(k + 1) % 3] as usize] - at);
+                let (da, db) = (a.dot(along), b.dot(along));
+                if da * db < 0.0 {
+                    let q = a.lerp(b, da / (da - db));
+                    if q.length() < 1.35 { cut.push(glam::Vec2::new(q.dot(side), q.dot(ahead))); }
+                }
+            }
+        }
+        let line = crate::waist::hull(cut);
+        crate::waist::perimeter(&line) / CM
+    }
+
+    #[test]
+    fn limbs_are_as_thick_as_in_living_people() {
+        // ANSUR II при росте 177 и 164 и весе 71 и 56: над коленом, икра, лодыжка. Бицепс расслабленной руки.
+        let model = Model::load();
+        for (sex, height, kg, want) in [(Sex::Male, 177.0, 71.0, [37.8, 36.4, 22.0, 29.2]), (Sex::Female, 164.0, 56.0, [36.4, 34.6, 20.8, 25.0])] {
+            let mut p = Person { sex, age: 28.0, ancestry: [1.0 / 3.0; 3], ..Default::default() };
+            p.set(Slider::Height, 50.0);
+            let kg = kg * (units::height_cm(&p) / height).powi(2);
+            set_weight_kg(&model, &mut p, kg);
+            let shape = Shape::new(&model, &p);
+            let scale = height / shape.height_cm;
+            let now = [("thigh_l", 0.89), ("calf_l", 0.33), ("calf_l", 0.87), ("upperarm_l", 0.60)].map(|(bone, share)| around(&model, &shape, bone, share) * scale);
+            println!("{sex:?}: {now:.1?} вместо {want:?}, вес {:.0}", p.weight);
+            assert!(now.iter().zip(want).all(|(a, b)| (a / b - 1.0).abs() < 0.08), "{sex:?}: {now:.1?} вместо {want:?}");
         }
     }
 

@@ -403,6 +403,28 @@ mod tests {
         }
     }
 
+    /// Рельеф рук и ног шейдер ищет по осям нейтрального тела. Числа записаны прямо в нём, поэтому сверяем их с суставами.
+    #[test]
+    fn the_shader_knows_where_the_bones_are() {
+        let m = Model::load();
+        let shader = include_str!("shader.wgsl");
+        let numbers = |name: &str| -> Vec<f32> {
+            let line = shader.lines().find(|l| l.starts_with(&format!("const {name} = "))).expect("есть в шейдере");
+            line.split('=').nth(1).unwrap().replace("vec3f", "").replace("vec2f", "").split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).filter_map(|n| n.parse().ok()).collect()
+        };
+        assert_eq!(numbers("SHEET"), [m.anatomy.size.0 as f32, m.anatomy.size.1 as f32]);
+        let ends = |name: &str| { let i = m.joints + 2 * m.bone_index(name); (m.rest[i], m.rest[i + 1]) };
+        for (name, bone, long, from_end) in [("UPPER_ARM", "upperarm_l", 28.3, true), ("FOREARM", "lowerarm_l", 28.3, false), ("THIGH", "thigh_l", 42.2, true), ("SHANK", "calf_l", 42.5, false)] {
+            let (n, (start, end)) = (numbers(name), ends(bone));
+            let axis = |k: usize| Vec3::from_slice(&n[k..k + 3]);
+            let joint = if from_end { end } else { start };
+            assert!(axis(0).distance(joint) < 0.02, "{name}: сустав {joint}");
+            assert!(axis(9).dot((end - start).normalize()) > 0.985, "{name}: ось {}", (end - start).normalize());
+            assert!(axis(3).dot(axis(6)).abs() < 0.02 && axis(3).x > 0.7, "{name}: оси поперёк кости");
+            assert!((n[12] * start.distance(end) / long - 1.0).abs() < 0.02, "{name}: масштаб {}", long / start.distance(end));
+        }
+    }
+
     #[test]
     fn hairstyles_match_the_catalogue() {
         let m = Model::load();

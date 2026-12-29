@@ -115,8 +115,7 @@ SLIDERS = {
     "buttocks": ([("buttocks/buttocks-volume-decr", 1.0)], [("buttocks/buttocks-volume-incr", 1.7)]),
     "limbs": ([("legs/measure-calf-circ-decr", 0.6)], [("legs/measure-calf-circ-incr", 1.1), ("legs/@-lowerleg-fat-incr", 1.0), ("arms/@-upperarm-fat-incr", 0.8)]),
     "face_fat": ([], [("neck/neck-double-incr", 0.7)]),
-    "breast": ([("breast/female-young-averagemuscle-averageweight-mincup-averagefirmness", 1.0)],
-               [("breast/female-young-averagemuscle-averageweight-maxcup-averagefirmness", 0.9)]),
+    "breast": ([], []),                                  # своя форма: trunk.breast
     "leg_stance": ([], []),
     "finger_length": ([("hands/@-hand-fingers-length-decr", 0.8)], [("hands/@-hand-fingers-length-incr", 0.8)]),
     "finger_width": ([("hands/@-hand-fingers-diameter-decr", 0.8)], [("hands/@-hand-fingers-diameter-incr", 0.8)]),

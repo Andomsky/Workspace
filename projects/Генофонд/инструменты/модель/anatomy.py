@@ -163,11 +163,13 @@ def girdle(points):
     p = np.abs(points) * [1, 1, 0] + points * [0, 0, 1]
     out = np.zeros(len(p))
     for rod in RODS:
-        near = np.full(len(p), 9.0)
-        for a, b in zip(np.array(rod[:-1]), np.array(rod[1:])):
-            t = np.clip((p - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)[:, None]
-            near = np.minimum(near, np.linalg.norm(p - a - (b - a) * t, axis=1))
-        out += 0.55 * np.exp(-(near / 0.125) ** 2)
+        near, part = np.full(len(p), 9.0), np.zeros(len(p))
+        for k, (a, b) in enumerate(zip(np.array(rod[:-1]), np.array(rod[1:]))):
+            t = np.clip((p - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+            far = np.linalg.norm(p - a - (b - a) * t[:, None], axis=1)
+            part, near = np.where(far < near, (k + t) / (len(rod) - 1), part), np.minimum(near, far)
+        # К плечу кость уходит под дельту и трапецию и выступает слабее.
+        out += np.interp(part, [0, 0.45, 1], [0.60, 0.50, 0.12]) * np.exp(-(near / 0.125) ** 2)
     for at, wide, deep in PITS:
         out -= deep * np.exp(-(np.linalg.norm(p - at, axis=1) / wide) ** 2)
     return out
@@ -225,7 +227,7 @@ def muscles(place):
     s.ridge([place(1.10, 1.06, 1), place(0.76, 0.76, 1), place(0.42, 0.52, 1)], -0.30, 1.0, 0.2)
     # Зубчатая: пальцы между рёбрами сбоку.
     for high, a in ((4.16, 80), (3.86, 77), (3.56, 74), (3.28, 72)):
-        s.bump(a, high, 0.30, 2.4, 0.75, 34)
+        s.bump(a, high, 0.22, 2.6, 0.95, 34)
     # Широчайшая: крылья от подмышек вниз, край виден сбоку. Круглая и подостная на лопатке.
     s.plate([(97, 4.60), (99, 4.0), (106, 3.4), (120, 2.75), (142, 2.25), (170, 1.95), (172, 3.3), (150, 3.85), (125, 4.35)], 0.42, 2.6, 0.6, (1 - s.soft(120, 150, angle)) * s.soft(2.5, 3.6, y))
     s.bump(*place(1.24, 4.42, -1), 0.45, 3.0, 1.8, -24)

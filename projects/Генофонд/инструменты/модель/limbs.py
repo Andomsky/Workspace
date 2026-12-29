@@ -192,7 +192,7 @@ class Shank:
         self.along /= np.linalg.norm(self.along, axis=1)[:, None]
         ahead = np.array([0, 0, 1.0]) - self.along * self.along[:, 2:]
         self.ahead = ahead / np.linalg.norm(ahead, axis=1)[:, None]
-        self.out = np.cross(self.ahead, self.along) * -1
+        self.out = np.cross(self.ahead, self.along)
         self.at = np.stack([(away * d).sum(1) for d in (self.out, self.ahead, self.along)], 1) / self.cm
 
     def back(self, moves):

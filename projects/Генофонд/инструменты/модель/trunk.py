@@ -158,7 +158,7 @@ def human(points, neutral, sex, old=False):
 
 # Женская грудь: мягкая капля на грудной мышце. Самое выпуклое место там, где у сетки сосок, нижний край в складке под
 # грудью, верхний склон почти прямой. Размер это на сколько сантиметров она выступает над стенкой.
-BUST = {"apex": (1.00, 3.86), "middle": 0.86, "wide": 0.68, "up": 1.05, "down": 0.50}
+BUST = {"apex": (1.00, 3.86), "middle": 0.86, "wide": 0.70, "up": 1.05, "down": 0.56}
 SIZES = {"none": 1.4, "usual": 4.0, "big": 7.6}
 
 
@@ -170,11 +170,18 @@ def bust(neutral, size, droop=0.0):
     u = (x - np.interp(v, [-0.4, 0, 1.0], [BUST["middle"] + 0.04, BUST["middle"] + 0.03, BUST["middle"] + 0.06])) / (BUST["wide"] * grow)
     v = np.where(v > 0, v / (BUST["up"] * grow ** 0.5 + 0.05 * droop), v / (BUST["down"] * grow))
     far = np.clip(np.hypot(u, v), 0, 1)
-    full, slope = (1 - far ** 2) ** 0.75, (1 - far) ** 1.25 * (1 + 0.55 * far)      # низ круглый, верх полого сходит к ключице
+    full, slope = (1 - far ** 2) ** 1.05, (1 - far) ** 1.25 * (1 + 0.55 * far)      # низ круглый, верх полого сходит к ключице
     high = full + (slope - full) * ramp(-0.30, 0.45, v)
     high *= ramp(0.05, 0.45, neutral[:, 2]) * (1 - ramp(0.02, 0.30, _arms))
     sink = high ** 0.8 * (0.10 * size + 0.4 * droop)
     return np.stack([side * 0.20 * size * high, -sink, 0.98 * size * high], 1)
+
+
+def breast(neutral):
+    """Концы ползунка груди: та же капля, только меньше и больше."""
+    skin = np.isin(np.arange(len(neutral)), BODY[BODY < 13380])
+    for size in ("none", "big"):
+        yield spread(neutral, bust(neutral, SIZES[size]) - bust(neutral, SIZES["usual"]), skin) / cm_of(neutral, "female")
 
 
 def layers(points, neutral, sex, thin, strong):
@@ -193,7 +200,7 @@ def layers(points, neutral, sex, thin, strong):
 def belly(neutral):
     """Где у полных лежит живот и бока. Больше единицы: заметная полнота приходит раньше, чем форма «полный» целиком."""
     turn, y = chart(neutral)
-    return np.interp(turn, [45, 80, 115, 150], [1.35, 0.8, 0.7, 0]) * ramp(0.1, 0.9, y) * (1 - ramp(3.0, 3.6, y)) * (1 - ramp(0.02, 0.40, _arms))
+    return np.interp(turn, [45, 80, 115, 150], [1.35, 0.8, 0.7, 0]) * ramp(0.50, 1.10, y) * (1 - ramp(3.0, 3.6, y)) * (1 - ramp(0.02, 0.40, _arms))
 
 
 # Какая доля рельефа костей и мышц видна у обычного человека. Остальное открывают худоба и сила, а прячет жир.
