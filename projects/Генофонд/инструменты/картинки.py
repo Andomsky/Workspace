@@ -163,6 +163,22 @@ def body():
     sheet("тело", shots, 6, (270, 460), names)
 
 
+def arms():
+    """Руки в покое: пропорции, локоть, кисть. Образец естественной позы, снятый с живых людей (KNOWLEDGE.md)."""
+    shots, names = [], []
+    bare = lambda *a, **k: person(*a, body_hair=0, **k)
+    for who, name in ((bare("male", 30, 2, "crop", weight=48), "мужчина, 30 лет"), (bare("female", 27, 2, "bun", weight=48), "женщина, 27 лет")):
+        for yaw in (0, -40, -90, 180):
+            shots.append({"person": who, "view": "body", "yaw": yaw, "zoom": 1.62, "lift": 12, "linen": True})
+            names.append(name if yaw == 0 else "")
+    for who, name in ((bare("male", 30, 2, "crop", weight=48), "локоть спереди и сзади"), (bare("male", 24, 0, "shortafro", weight=60, muscle=90), "мускулистый"),
+                      (bare("male", 82, 1, "crop", weight=25), "82 года"), (bare("female", 50, 2, "bun", weight=95), "полная")):
+        for yaw, pan in ((-35, -19), (-145, 19)):
+            shots.append({"person": who, "view": "body", "yaw": yaw, "zoom": 2.9, "lift": 13, "pan": pan, "linen": True})
+            names.append(name if yaw == -35 else "")
+    sheet("руки", shots, 8, (220, 400), names)
+
+
 def lips():
     shots, names = [], []
     for k, (name, values) in enumerate(templates("Mouth") + [("обычные мужские", {})]):
@@ -239,7 +255,7 @@ def crowd():
     sheet("случайные-люди-стало", [{"random": 300 + i, "people": k, "zoom": 0.86, "lift": -0.8, "yaw": 12} for k in (2, 1, 0) for i in range(9)], 9, (175, 205))
 
 
-ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
+ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "руки": arms, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
        "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd}
 
 if __name__ == "__main__":
