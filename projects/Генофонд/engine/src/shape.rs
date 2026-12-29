@@ -133,65 +133,88 @@ fn figure(model: &Model, p: &Person) -> (f32, f32) {
     (three(p.weight, [f[0], f[1], f[2]]), three(p.muscle, [m[0], 0.0, m[1]]))
 }
 
+/// Человек до старости: кости, мышцы, жир и черты лица уже на месте.
+struct Body {
+    points: Vec<Vec3>,
+    /// Сколько жира под кожей каждой точки и насколько он толстый по сравнению с обычным.
+    flesh: Vec<Vec3>,
+    padding: Vec<f32>,
+    /// Какая доля каждого ползунка подействовала.
+    kept: [f32; COUNT],
+}
+
+/// То же самое без страховки `crease`: по таким лицам обычных людей она и узнаёт, как гнётся кожа.
+pub(crate) fn young_face(model: &Model, p: &Person) -> Vec<Vec3> {
+    grown(model, p).points
+}
+
+fn grown(model: &Model, p: &Person) -> Body {
+    let mut points = model.rest.clone();
+    let mut add = |name: String, k: f32| {
+        if k.abs() > 1e-4 {
+            points.iter_mut().zip(&model.shapes[&name]).for_each(|(p, d)| *p += *d * k);
+        }
+    };
+    let (fat, strong) = figure(model, p);
+    let fat = fat - Aging::of(p).shrink * (0.25 + 0.30 * fat.max(0.0));
+    for (sex, age, k) in mix(p) {
+        let who = format!("{}-{}", SEXES[sex], AGES[age].0);
+        add(format!("base-{who}"), k);
+        add(format!("fat-{who}"), k * fat.max(0.0));
+        add(format!("thin-{who}"), k * (-fat).max(0.0));
+        if age >= 2 {
+            add(format!("muscle-{who}"), k * strong);
+        }
+    }
+    place_fat(model, p, &mut points);
+    place_muscle(model, p, strong, &mut points);
+    // Мнётся жир: там, где его больше, кожа уступает глубже, а над костью и связками почти нет.
+    let mut flesh = vec![Vec3::ZERO; points.len()];
+    for (sex, age, k) in mix(p).into_iter().filter(|m| m.2.abs() * fat.max(0.0) > 1e-4) {
+        flesh.iter_mut().zip(&model.shapes[&format!("fat-{}-{}", SEXES[sex], AGES[age].0)]).for_each(|(f, d)| *f += *d * k * fat.max(0.0));
+    }
+    let padding = anatomy::padding(model, p, (-fat).max(0.0), &flesh);
+    // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
+    for (people, kind) in ["african", "asian"].into_iter().enumerate() {
+        let shares = blend::shares(p, people);
+        for (sex, age, k) in mix(p) {
+            let name = format!("{kind}-{}-{}", SEXES[sex], AGES[age].0);
+            model.blend.add(&mut points, &model.rest, &name, &model.shapes[&name], &shares, k);
+        }
+    }
+    let (effect, kept) = model.ruler.effective(p, &points);
+    let mut on_face = vec![Vec3::ZERO; points.len()];
+    for s in Slider::ALL {
+        // Живот, бёдра и другие места видны настолько, насколько человек полон.
+        let v = match s {
+            Slider::Breast => bust(p),
+            _ if s.info().group == Group::Fat => effect[s as usize] * fat::visible(p.weight) * 0.5,
+            _ => effect[s as usize],
+        };
+        let v = if FIGURE.contains(&s) { v * formed(p.age) } else { v };
+        let [low, high] = &model.sliders[s as usize];
+        // У ползунков «нет ... много» нижней половины нет: 50 это ещё «нет».
+        if AGING.contains(&s) || s.info().group == Group::Muscles {
+            continue;                               // старение идёт последним, поверх готового лица, а мышцы уже стоят
+        }
+        let k = v.abs() * if matches!(s.info().group, Group::Body | Group::Fat) { 1.0 } else { growth::strength(s, p.age) };
+        let target = if shapes_face(s) { &mut on_face } else { &mut points };
+        for (i, d) in if v < 0.0 { low } else { high } {
+            target[*i as usize] += *d * k;
+        }
+    }
+    model.relief.calm(&mut on_face);
+    points.iter_mut().zip(&on_face).for_each(|(p, d)| *p += *d);
+    model.contour.fill(&mut points);
+    let room = model.contour.at_mouth(&points);
+    model.lips.sculpt(p, &effect, &on_face, room, &mut points);
+    Body { points, flesh, padding, kept }
+}
+
 impl Shape {
     pub fn new(model: &Model, p: &Person) -> Shape {
-        let mut points = model.rest.clone();
-        let mut add = |name: String, k: f32| {
-            if k.abs() > 1e-4 {
-                points.iter_mut().zip(&model.shapes[&name]).for_each(|(p, d)| *p += *d * k);
-            }
-        };
-        let (fat, strong) = figure(model, p);
-        let fat = fat - Aging::of(p).shrink * (0.25 + 0.30 * fat.max(0.0));
-        for (sex, age, k) in mix(p) {
-            let who = format!("{}-{}", SEXES[sex], AGES[age].0);
-            add(format!("base-{who}"), k);
-            add(format!("fat-{who}"), k * fat.max(0.0));
-            add(format!("thin-{who}"), k * (-fat).max(0.0));
-            if age >= 2 {
-                add(format!("muscle-{who}"), k * strong);
-            }
-        }
-        place_fat(model, p, &mut points);
-        place_muscle(model, p, strong, &mut points);
-        // Мнётся жир: там, где его больше, кожа уступает глубже, а над костью и связками почти нет.
-        let mut flesh = vec![Vec3::ZERO; points.len()];
-        for (sex, age, k) in mix(p).into_iter().filter(|m| m.2.abs() * fat.max(0.0) > 1e-4) {
-            flesh.iter_mut().zip(&model.shapes[&format!("fat-{}-{}", SEXES[sex], AGES[age].0)]).for_each(|(f, d)| *f += *d * k * fat.max(0.0));
-        }
-        let padding = anatomy::padding(model, p, (-fat).max(0.0), &flesh);
-        // Три типа внешности отложены от их среднего, третий это минус сумма первых двух.
-        for (people, kind) in ["african", "asian"].into_iter().enumerate() {
-            let shares = blend::shares(p, people);
-            for (sex, age, k) in mix(p) {
-                let name = format!("{kind}-{}-{}", SEXES[sex], AGES[age].0);
-                model.blend.add(&mut points, &model.rest, &name, &model.shapes[&name], &shares, k);
-            }
-        }
-        let (effect, kept) = model.ruler.effective(p, &points);
-        let mut on_face = vec![Vec3::ZERO; points.len()];
-        for s in Slider::ALL {
-            // Живот, бёдра и другие места видны настолько, насколько человек полон.
-            let v = match s {
-                Slider::Breast => bust(p),
-                _ if s.info().group == Group::Fat => effect[s as usize] * fat::visible(p.weight) * 0.5,
-                _ => effect[s as usize],
-            };
-            let v = if FIGURE.contains(&s) { v * formed(p.age) } else { v };
-            let [low, high] = &model.sliders[s as usize];
-            // У ползунков «нет ... много» нижней половины нет: 50 это ещё «нет».
-            if AGING.contains(&s) || s.info().group == Group::Muscles {
-                continue;                               // старение идёт последним, поверх готового лица, а мышцы уже стоят
-            }
-            let k = v.abs() * if matches!(s.info().group, Group::Body | Group::Fat) { 1.0 } else { growth::strength(s, p.age) };
-            let target = if shapes_face(s) { &mut on_face } else { &mut points };
-            for (i, d) in if v < 0.0 { low } else { high } {
-                target[*i as usize] += *d * k;
-            }
-        }
-        model.relief.calm(&mut on_face);
-        points.iter_mut().zip(&on_face).for_each(|(p, d)| *p += *d);
-        model.lips.sculpt(p, &mut points);
+        let Body { mut points, flesh, padding, kept } = grown(model, p);
+        model.crease.iron(&mut points);
         if p.age > 30.0 {
             grow_old(model, p, &padding, &mut points);
             bony_hands(model, p, &mut points);
@@ -218,7 +241,8 @@ impl Shape {
         }
         let head = BIG_HEAD * scale.powf(-KEEP);
         let mut waist = model.torso.settle(p, &mut points, scale);
-        model.bodice.soften(&mut points, 9);
+        // У полных ткань перекинута с груди на живот: между ними она не проваливается, и поперёк груди не ложится складка.
+        model.bodice.soften(&mut points, 9 + (18.0 * ((p.weight - 58.0) / 22.0).clamp(0.0, 1.0)) as usize);
         model.torso.tuck(&points, &mut waist, waist::size(p.age));
         for (p, share) in points.iter_mut().zip(&is_head) {
             let k = 1.0 + (head - 1.0) * share;
@@ -271,6 +295,7 @@ impl Shape {
         shape.joints = joints::joints(model, p, ((mass_index - 25.0) / 10.0).clamp(0.0, 1.0));
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
         let size = scale * waist::size(p.age);
+        model.joint_skin.mend(model, &bones, &mut shape.points);
         model.torso.hang(model, &bones, &mut shape.points, size, waist.belted, &shape.soft);
         model.skirt.soften(&mut shape.points, 8);
         shape.normals = self::normals(&shape.points, &model.triangles);
@@ -278,6 +303,7 @@ impl Shape {
             cloth.pull(&mut shape.points, &shape.normals);
         }
         shape.normals = self::normals(&shape.points, &model.triangles);
+        model.lips.level_corners(&mut shape.normals);
         shape.flanks = model.flanks.widest(&shape.points);
         shape.flesh = Flesh::new(model, &shape, &bones, p, size);
         shape.give = flesh.iter().map(|f| (0.06 + 0.7 * f.length()) * scale).collect();
@@ -608,7 +634,8 @@ mod tests {
         assert!(ratio(Slider::Forearm, "lowerarm_l", true) > 1.2, "предплечья");
         assert!(ratio(Slider::ArmLength, "upperarm_l", true) > 1.15, "руки");
         let wide = |slider, v: f32, name: &str| { let s = Shape::new(&model, &at(slider, v)); s.points[model.joints + 2 * model.bone_index(name)].x };
-        assert!(wide(Slider::Shoulders, 100.0, "upperarm_l") > 1.25 * wide(Slider::Shoulders, 0.0, "upperarm_l"), "плечи");
+        // Край ползунка это край живых людей: плечи расходятся на пятую часть, не больше.
+        assert!(wide(Slider::Shoulders, 100.0, "upperarm_l") > 1.15 * wide(Slider::Shoulders, 0.0, "upperarm_l"), "плечи");
         assert!(wide(Slider::Hips, 100.0, "thigh_l") > 1.15 * wide(Slider::Hips, 0.0, "thigh_l"), "таз");
     }
 
@@ -964,7 +991,7 @@ mod tests {
             let line: Vec<f32> = (0..14).map(|k| wide((0.40 + 0.014 * k as f32) * cm)).collect();
             for w in line.windows(3) {
                 let bend = (w[0] - 2.0 * w[1] + w[2]).abs() / cm;
-                assert!(bend < 0.0085, "{n}: ступенька на линии бёдер {:.1} см, {line:.2?}", bend * shape.height_cm);
+                assert!(bend < 0.0085, "{n}: {:?} {:.0} лет, вес {:.0}: ступенька на линии бёдер {:.1} см, {line:.2?}", p.sex, p.age, p.weight, bend * shape.height_cm);
             }
         }
     }

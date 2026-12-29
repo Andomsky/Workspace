@@ -290,10 +290,15 @@ def fit(points, marks, sex, people, blink, old=False):
         smooth = smooth + 0.6 * marks.corners[:, None] * (marks.around @ smooth - smooth)
     for _ in range(26):
         smooth = smooth + 0.6 * marks.cheeks[:, None] * (marks.around @ smooth - smooth)
+    # Низ носа и края ноздрей: метки сдвинули их поодиночке, и край выходил рваным.
+    x, y, z = marks.neutral.T
+    rim = np.exp(-(np.abs(x) / 0.17) ** 4 - ((y - 6.945) / 0.055) ** 2) * ramp(1.22, 1.32, z) * np.isin(np.arange(len(y)), BODY)
+    for _ in range(5):
+        smooth = smooth + 0.5 * rim[:, None] * (marks.around @ smooth - smooth)
     out = smooth - points + LIDS[sex, people] * blink
     if not old:                                          # под подбородком подтянуто: шея отделена от челюсти, а не идёт от неё прямым скатом
         x, y, z = marks.neutral.T
-        under = np.exp(-(x / 0.40) ** 2) * ramp(5.70, 6.02, y) * (1 - ramp(6.27, 6.40, y)) * ramp(0.35, 0.60, z) * (1 - ramp(1.12, 1.28, z)) * np.isin(np.arange(len(y)), BODY)
+        under = np.exp(-(x / 0.40) ** 2) * ramp(5.70, 6.02, y) * (1 - ramp(6.16, 6.32, y)) * ramp(0.35, 0.60, z) * (1 - ramp(0.92, 1.14, z)) * np.isin(np.arange(len(y)), BODY)
         out += under[:, None] * [0, 0.040, -0.034]
     # Яблоко круглое: оно только переезжает вместе с глазом.
     for name, sign in (("helper-l-eye", 1), ("helper-r-eye", -1)):

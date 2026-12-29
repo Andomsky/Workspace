@@ -1,4 +1,4 @@
-//! Линейка: мерит лицо в миллиметрах и не даёт ползункам вместе выйти за анатомию.
+//! Линейка: мерит лицо и тело в миллиметрах и не даёт ползункам вместе выйти за анатомию.
 //! По одному ползунки безобидны, но они складываются: ширину носа меняют и сам нос, и ноздри,
 //! и ширина головы. Поэтому следим за итоговым размером, а не за каждым ползунком.
 
@@ -41,18 +41,58 @@ const FOREHEAD: [f32; 3] = [0.0, 7.95, 1.30];
 const BROW: [f32; 3] = [0.25, 7.58, 1.34];
 const CHEEK_SIDE: [f32; 3] = [0.55, 6.82, 0.95];
 const CHEEK_FRONT: [f32; 3] = [0.40, 7.02, 1.14];
+/// Точки тела, тоже слева: самое широкое место бёдер, талия, клетка под подмышкой, грудина и спина напротив неё.
+const HIP: [f32; 3] = [1.75, 0.40, 0.25];
+const WAIST: [f32; 3] = [1.30, 2.35, 0.30];
+const CHEST: [f32; 3] = [1.50, 3.80, 0.30];
+const STERNUM: [f32; 3] = [0.25, 4.20, 1.40];
+const SPINE: [f32; 3] = [0.25, 4.20, -0.80];
+/// На сколько миллиметров плечо ниже шеи на каждый миллиметр ширины: у живых людей скат 19–20 градусов.
+const FALL: f32 = 0.35;
 
-/// Сколько крайностей помещается в одной части лица: 2 это четыре ползунка на самом краю.
-const EXTREMES: f32 = 2.0;
+/// Части лица и сколько крайностей помещается в каждой: корень из суммы квадратов ползунков, 1 это один ползунок на самом краю.
+/// Числа сняты с четырёх тысяч случайных жителей (`how_far_ordinary_faces_go`): дальше первого не заходит почти никто, а второго
+/// не бывает совсем. Раньше на каждую часть приходилось по 2, вместе выходило четыре с половиной, и лица получались страшные.
+const PARTS: [(Group, [f32; 2]); 5] = [(Group::Face, [1.25, 1.6]), (Group::Eyes, [1.25, 1.6]), (Group::Brows, [1.05, 1.35]), (Group::Nose, [1.30, 1.6]), (Group::Mouth, [1.50, 1.75])];
+/// То же для лица целиком.
+const WHOLE: [f32; 2] = [2.2, 2.6];
+/// Скелет: туловище с шеей и плечами, руки с ногами. Край каждого ползунка тут это три обычных отклонения у живых людей, и несколько
+/// таких сразу ни у кого не бывает.
+const TRUNK: ([Slider; 18], [f32; 2]) = {
+    use Slider::*;
+    ([Shoulders, ShoulderSlope, NeckLength, NeckWidth, NeckForward, HeadForward, Nape, ChestWidth, ChestDepth, TorsoVshape, Sternum, BackCurve, TorsoLength, Waist, WaistHeight, Hips, SexLook, BoneThick], [1.45, 1.75])
+};
+const LIMBS: ([Slider; 8], [f32; 2]) = {
+    use Slider::*;
+    ([LegLength, ArmLength, Forearm, HandSize, FingerLength, FingerWidth, FootSize, LegStance], [1.25, 1.5])
+};
+const SKELETON: [f32; 2] = [1.7, 2.0];
+
+/// Меняет ли ползунок форму лица. Цвет, рисунок ресниц, косоглазие и складочки крайностью не считаются.
+fn shapes(s: Slider) -> bool {
+    use Slider::*;
+    s.info().role != genofond_core::Role::Color && !matches!(s, SkinAging | AgeSag | AgeDroop | Lashes | LashSet | Squint | SquintKind | SquintEye | EyeBags | Dimples | LaughLines)
+}
+
+/// Крайности складываются свободно до `free`, дальше всё медленнее и до `most` не доходят. Один ползунок сам по себе не ослабляется.
+fn together(v: &mut [f32; COUNT], ours: &[usize], [free, most]: [f32; 2]) {
+    let size = ours.iter().map(|s| v[*s] * v[*s]).sum::<f32>().sqrt();
+    if size > free {
+        let k = (free + (most - free) * ((size - free) / (most - free)).tanh()) / size;
+        ours.iter().for_each(|s| v[*s] *= k);
+    }
+}
 
 impl Ruler {
-    pub fn new(rest: &[Vec3], skin: &[u16], masks: &[[u8; 4]], sliders: &[[Morph; 2]]) -> Ruler {
-        let mut face: Vec<usize> = skin.iter().map(|i| *i as usize).filter(|&i| rest[i].y > 6.0 && rest[i].x > -0.02).collect();
-        face.sort_unstable();
-        face.dedup();
+    /// `joint`: номер точки, которая стоит в суставе с таким именем.
+    pub fn new(rest: &[Vec3], skin: &[u16], masks: &[[u8; 4]], sliders: &[[Morph; 2]], joint: impl Fn(&str) -> usize) -> Ruler {
+        let mut left: Vec<usize> = skin.iter().map(|i| *i as usize).filter(|&i| rest[i].x > -0.02).collect();
+        left.sort_unstable();
+        left.dedup();
+        let (face, body): (Vec<usize>, Vec<usize>) = left.into_iter().partition(|&i| rest[i].y > 6.0);
         // Среднее по четырём ближайшим точкам: одна точка могла бы оказаться неподвижной.
         let near = |at: [f32; 3], axis: Vec3| -> Vec<(usize, Vec3)> {
-            let mut ids = face.clone();
+            let mut ids = if at[1] > 6.0 { face.clone() } else { body.clone() };
             ids.sort_by(|a, b| rest[*a].distance_squared(at.into()).total_cmp(&rest[*b].distance_squared(at.into())));
             ids[..4].iter().map(|&i| (i, axis * 25.0)).collect()
         };
@@ -60,11 +100,16 @@ impl Ruler {
         ear.sort_by(|a, b| rest[*a].y.total_cmp(&rest[*b].y));
         let ends = |ids: &[usize], sign: f32| ids.iter().map(|&i| (i, Vec3::Y * sign * 100.0 / ids.len() as f32)).collect::<Vec<_>>();
         let (x, y, z) = (Vec3::X * 2.0, Vec3::Y, Vec3::Z);
+        // Сустав: в отличие от кожи, это одна точка.
+        let bone = |name: &str, axis: Vec3| vec![(joint(name), axis * 100.0)];
+        let (arm, elbow, hand) = (rest[joint("upperarm_l")], rest[joint("lowerarm_l")], rest[joint("hand_l")]);
+        let (upper, lower, reach) = ((elbow - arm).normalize(), (hand - elbow).normalize(), (hand - arm).normalize());
         let rule = |size, parts: Vec<Vec<(usize, Vec3)>>| {
             let terms: Vec<(usize, Vec3)> = parts.concat();
             let effect = |morph: &Morph| morph.iter().map(|(i, d)| terms.iter().filter(|t| t.0 == *i as usize).map(|t| t.1.dot(*d)).sum::<f32>()).sum::<f32>();
-            // Старение идёт отдельно, поверх готового лица, и держится своими пределами.
-            let by_slider = Slider::ALL.iter().zip(sliders).map(|(s, [low, high])| if AGING.contains(s) { [0.0; 2] } else { [effect(low), effect(high)] }).collect();
+            // Старение идёт отдельно, поверх готового лица, и держится своими пределами. Жир и мышцы кладёт вес и сила, а не ползунок.
+            let apart = |s: &Slider| AGING.contains(s) || matches!(s.info().group, Group::Fat | Group::Muscles) && terms.iter().all(|t| rest[t.0].y < 6.0);
+            let by_slider = Slider::ALL.iter().zip(sliders).map(|(s, [low, high])| if apart(s) { [0.0; 2] } else { [effect(low), effect(high)] }).collect();
             Rule { size, by_slider, terms }
         };
         Ruler { rules: vec![
@@ -78,6 +123,7 @@ impl Ruler {
             rule(Size::NoseForward, vec![near(NOSE_TIP, z), near(NOSE_SIDE, -z)]),
             rule(Size::TipUp, vec![near(NOSE_TIP, y), near(NOSTRIL, -y)]),
             rule(Size::EyeLength, vec![near(EYE_OUTER, Vec3::X), near(EYE_INNER, -Vec3::X)]),
+            rule(Size::EyeTilt, vec![near(EYE_OUTER, y), near(EYE_INNER, -y)]),
             rule(Size::EyeSpacing, vec![near(EYE_INNER, x)]),
             rule(Size::MouthWidth, vec![near(MOUTH_CORNER, x)]),
             rule(Size::EarLength, vec![ends(&ear[ear.len() - 5..], 1.0), ends(&ear[..5], -1.0)]),
@@ -87,11 +133,25 @@ impl Ruler {
             rule(Size::ForeheadForward, vec![near(FOREHEAD, z), near(NASION, -z)]),
             rule(Size::BrowForward, vec![near(BROW, z), near(FOREHEAD, -z)]),
             rule(Size::ChinHeight, vec![near(MOUTH_LINE, y), near(CHIN_LOW, -y)]),
+            rule(Size::LipHeight, vec![near(SUBNASAL, y), near(MOUTH_LINE, -y)]),
             rule(Size::CheekFull, vec![near(CHEEK_SIDE, x)]),
             rule(Size::CheekForward, vec![near(CHEEK_FRONT, z), near(TEMPLE, -z)]),
             rule(Size::MouthOverNose, vec![near(MOUTH_CORNER, x), near(NOSTRIL, -x)]),
             rule(Size::CheekOverJaw, vec![near(CHEEK, x), near(JAW, -x)]),
             rule(Size::CheekOverFull, vec![near(CHEEK, x), near(CHEEK_SIDE, -x)]),
+            rule(Size::NeckDrop, vec![bone("head", y), bone("upperarm_l", -y)]),
+            rule(Size::ShoulderFall, vec![bone("neck_01", y), bone("upperarm_l", -y - Vec3::X * FALL)]),
+            rule(Size::ShoulderWidth, vec![bone("upperarm_l", x)]),
+            rule(Size::ShouldersOverChest, vec![bone("upperarm_l", x), near(CHEST, -x)]),
+            rule(Size::ShouldersOverHips, vec![bone("upperarm_l", x), near(HIP, -x)]),
+            rule(Size::HipsOverChest, vec![near(HIP, x), near(CHEST, -x)]),
+            rule(Size::HipsOverWaist, vec![near(HIP, x), near(WAIST, -x)]),
+            rule(Size::ChestOverWaist, vec![near(CHEST, x), near(WAIST, -x)]),
+            rule(Size::ChestDepth, vec![near(STERNUM, z), near(SPINE, -z)]),
+            rule(Size::ArmLength, vec![bone("hand_l", reach), bone("upperarm_l", -reach)]),
+            rule(Size::ForearmOverArm, vec![bone("hand_l", lower), bone("lowerarm_l", -lower - upper), bone("upperarm_l", upper)]),
+            rule(Size::HandOverForearm, vec![bone("middle_03_l", lower), bone("hand_l", -2.0 * lower), bone("lowerarm_l", lower)]),
+            rule(Size::LegsOverTrunk, vec![bone("thigh_l", x.length() * y), bone("foot_l", -y), bone("neck_01", -y)]),
         ] }
     }
 
@@ -128,15 +188,15 @@ impl Ruler {
             if race.has(s) { v * self.reach(race, s, (v > 0.0) as usize) } else { 0.0 }
         });
         let mut v = own;
-        // Запас на крайности у каждой части лица общий: сразу во всём необычных носов не бывает.
-        for group in [Group::Face, Group::Eyes, Group::Brows, Group::Nose, Group::Mouth] {
-            let ours = || Slider::ALL.into_iter().filter(move |s| s.info().group == group && !AGING.contains(s)).map(|s| s as usize);
-            let size = ours().map(|s| v[s] * v[s]).sum::<f32>().sqrt();
-            if size > EXTREMES {
-                let k = (EXTREMES + (size - EXTREMES) * 0.2) / size;
-                ours().for_each(|s| v[s] *= k);
-            }
-        }
+        // Запас на крайности у каждой части лица общий: сразу во всём необычных носов не бывает. И у всего лица тоже: одна-две яркие
+        // черты есть у многих, а двадцать сразу ни у кого, и такое лицо пугает (владелец, 29.12).
+        let part = |group: Group| -> Vec<usize> { Slider::ALL.into_iter().filter(|s| s.info().group == group && shapes(*s)).map(|s| s as usize).collect() };
+        PARTS.iter().for_each(|(group, room)| together(&mut v, &part(*group), *room));
+        together(&mut v, &PARTS.iter().flat_map(|(group, _)| part(*group)).collect::<Vec<_>>(), WHOLE);
+        let (trunk, limbs) = (TRUNK.0.map(|s| s as usize), LIMBS.0.map(|s| s as usize));
+        together(&mut v, &trunk, TRUNK.1);
+        together(&mut v, &limbs, LIMBS.1);
+        together(&mut v, &[&trunk[..], &limbs].concat(), SKELETON);
         for _ in 0..3 {
             for (size, spread) in race.spread {
                 let limit = LIMIT * spread;
@@ -174,6 +234,53 @@ mod tests {
     use super::*;
     use crate::model::Model;
     use genofond_core::random::Random;
+
+    /// Слова владельца, 29.12: «нужно сделать всё, чтоб подобные страшные формы были невозможны к появлению».
+    #[test]
+    fn a_face_never_strays_further_than_the_oddest_villager() {
+        let model = Model::load();
+        let mut random = Random::new(41);
+        let face = |s: &Slider| shapes(*s) && PARTS.iter().any(|(group, _)| s.info().group == *group);
+        let far = |v: &dyn Fn(Slider) -> f32| Slider::ALL.into_iter().filter(face).map(|s| v(s).powi(2)).sum::<f32>().sqrt();
+        for i in 0..200 {
+            let mut p = random.person();
+            let usual = model.ruler.effective(&p, &model.rest).1;
+            let free = Slider::ALL.into_iter().filter(face).map(|s| usual[s as usize]).fold(1.0, f32::min);
+            assert!(free > 0.55, "у обычного жителя {i} ползунок ослаблен до {free:.2}");
+            Slider::ALL.into_iter().filter(face).for_each(|s| p.set(s, if random.next() % 2 == 0 { 0.0 } else { 100.0 }));
+            let v = model.ruler.effective(&p, &model.rest).0;
+            assert!(far(&|s| v[s as usize]) < WHOLE[1] + 0.01, "крайности сложились до {:.2}", far(&|s| v[s as usize]));
+        }
+        // А один ползунок по-прежнему действует на весь ход.
+        for s in Slider::ALL.into_iter().filter(face) {
+            let mut p = Person { ancestry: [1.0 / 3.0; 3], age: 28.0, ..Default::default() };
+            p.set(s, 100.0);
+            let kept = model.ruler.effective(&p, &model.rest).1[s as usize];
+            assert!(kept > 0.93, "{} один ослаблен до {kept:.2}", s.info().id);
+        }
+    }
+
+    #[test]
+    #[ignore = "печатает, как далеко от середины заходят лица обычных жителей"]
+    fn how_far_ordinary_faces_go() {
+        let far = |p: &Person, ours: &dyn Fn(Slider) -> bool| Slider::ALL.into_iter().filter(|s| shapes(*s) && ours(*s)).map(|s| p.signed(s).powi(2)).sum::<f32>().sqrt();
+        let people: Vec<Person> = (0..4000).map(|seed| Random::new(seed).person()).collect();
+        let print = |name: String, ours: &dyn Fn(Slider) -> bool| {
+            let mut all: Vec<f32> = people.iter().map(|p| far(p, ours)).collect();
+            all.sort_by(f32::total_cmp);
+            println!("{name:8} половина {:.2}, 99% {:.2}, 99,9% {:.2}, дальше всех {:.2}", all[2000], all[3960], all[3996], all[3999]);
+        };
+        PARTS.iter().for_each(|(group, _)| print(format!("{group:?}"), &|s| s.info().group == *group));
+        print("всё".into(), &|s| PARTS.iter().any(|(group, _)| s.info().group == *group));
+        print("туловище".into(), &|s| TRUNK.0.contains(&s));
+        print("руки-ноги".into(), &|s| LIMBS.0.contains(&s));
+        print("скелет".into(), &|s| TRUNK.0.contains(&s) || LIMBS.0.contains(&s));
+        for s in TRUNK.0.into_iter().chain(LIMBS.0) {
+            let mut v: Vec<f32> = people.iter().map(|p| p.signed(s)).collect();
+            v.sort_by(f32::total_cmp);
+            println!("  {:16} {:+.2}..{:+.2}", s.info().id, v[20], v[3980]);
+        }
+    }
 
     #[test]
     #[ignore = "печатает таблицу: что на какой размер влияет"]

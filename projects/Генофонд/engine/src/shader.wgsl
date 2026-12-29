@@ -685,8 +685,8 @@ fn lip_relief(p: vec2f) -> f32 {
     return wide * 0.60 + thin * 0.40;
 }
 
-/// Лепка лица цветом, как у художников по игровым моделям: ямка у крыла носа, ноздри, складка под нижней губой, уголки рта,
-/// желобок над губой, глазницы. В сетке эти места есть, но они мельче её граней. Возвращает, насколько там темнее.
+/// Лепка лица цветом, как у художников по игровым моделям: ямка у крыла носа, ноздри, складка под нижней губой,
+/// желобок над губой, глазницы. Уголки рта не рисуем: кожа там растянута, и точка выходила тёмным крючком. В сетке эти места есть, но они мельче её граней. Возвращает, насколько там темнее.
 fn painted(p: vec3f, reach: f32) -> f32 {
     if (p.z < 0.35) { return 0.0; }
     let q = vec2f(abs(p.x), p.y);
@@ -696,7 +696,6 @@ fn painted(p: vec3f, reach: f32) -> f32 {
     let nostril = spot(q, vec2f(0.068, 6.925), vec2f(0.034, 0.020)) * smoothstep(1.36, 1.42, p.z);
     let under_nose = spot(q, vec2f(0.0, 6.885), vec2f(0.085, 0.030));
     let under_lip = spot(q, vec2f(0.0, 6.560), vec2f(0.130, 0.030));
-    let corner = spot(q, vec2f(0.270, 6.760), vec2f(0.026, 0.030));
     let philtrum = spot(q, vec2f(0.0, 6.862), vec2f(0.017, 0.030));
     let fold = exp(-pow((q.x - mix(0.275, 0.175, smoothstep(6.74, 7.00, q.y))) / 0.022, 2.0)) * smoothstep(6.74, 6.86, q.y) * (1.0 - smoothstep(6.92, 7.04, q.y));
     let socket = spot(q, vec2f(0.150, 7.455), vec2f(0.060, 0.050)) + 0.55 * spot(q, vec2f(0.285, 7.300), vec2f(0.140, 0.022));
@@ -708,7 +707,7 @@ fn painted(p: vec3f, reach: f32) -> f32 {
     // Мужской взгляд собранный: у переносицы две складки, над ней поперечная. С годами они глубже.
     let man = clamp(-scene.freckles[1].w / 0.036, 0.0, 1.0);
     let frown = exp(-pow((q.x - 0.058 - 0.10 * max(q.y - 7.52, 0.0)) / 0.014, 2.0)) * smoothstep(7.44, 7.50, q.y) * (1.0 - smoothstep(7.60, 7.68, q.y)) + 0.6 * spot(q, vec2f(0.0, 7.425), vec2f(0.060, 0.012));
-    return min((0.22 + 0.16 * scene.age.x) * man * frown + 0.20 * wing + 0.90 * nostril + 0.18 * under_nose + 0.46 * under_lip + 0.34 * corner + 0.30 * philtrum + 0.18 * fold + 0.44 * socket + 0.20 * hollow + 0.12 * temple + 0.16 * tired, 1.0)
+    return min((0.22 + 0.16 * scene.age.x) * man * frown + 0.20 * wing + 0.90 * nostril + 0.18 * under_nose + 0.46 * under_lip + 0.30 * philtrum + 0.18 * fold + 0.44 * socket + 0.20 * hollow + 0.12 * temple + 0.16 * tired, 1.0)
         * smoothstep(0.98, 1.10, reach);
 }
 

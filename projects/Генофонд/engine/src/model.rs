@@ -130,6 +130,12 @@ pub struct Model {
     pub cloth: Vec<Taut>,
     /// Верх туники на груди и боках: там толстая ткань лежит одной ровной формой.
     pub bodice: Taut,
+    /// Кожа и ткань у плечевых суставов: с опущенной рукой не сминаются.
+    pub joint_skin: crate::joint_skin::JointSkin,
+    /// Линия от челюсти к подбородку: без прогибов, какие бы ползунки ни сложились.
+    pub contour: crate::contour::Contour,
+    /// Кожа лица не ломается резче, чем у обычных людей.
+    pub(crate) crease: crate::crease::Crease,
     /// Подол сзади и с боков: он падает с ягодиц округло, без угла.
     pub skirt: Taut,
     pub lips: Lips,
@@ -298,10 +304,11 @@ impl Model {
         firm.sort_unstable();
         firm.dedup();
         let (salon, lashes) = read_hair(&r, crate::hair::thinned(&rest, firm, 0.07));
-        let ruler = Ruler::new(&rest, skin, &masks, &sliders);
+        let ruler = Ruler::new(&rest, skin, &masks, &sliders, |name| r.head.joints + 2 * r.head.bones.iter().position(|b| b.0 == name).expect("в скелете есть такая кость"));
         let race = genofond_core::Race::of("human");
         let bones: Vec<Bone> = r.head.bones.iter().map(|(n, p)| Bone { name: n.clone(), parent: usize::try_from(*p).ok() }).collect();
-        Model {
+        let mut model = Model {
+            crease: Default::default(),
             relief: Relief::new(&rest, skin, &masks, &sliders, |s, side| ruler.reach(race, s, side)),
             marks: Marks::new(&rest, skin, &masks),
             sleeves: crate::touch::sleeves(&bones, &bone, &weight, corners("skin").to_vec()),
@@ -311,6 +318,13 @@ impl Model {
             blend: Blend::new(&rest, &bone, &weight, head_bone, &shapes),
             ruler,
             skin: Skin::new(&rest, skin),
+            joint_skin: crate::joint_skin::JointSkin::new(&rest, &[skin, corners("shirt"), corners("top"), corners("suit")]),
+            contour: {
+                let mut ids: Vec<usize> = skin.iter().map(|i| *i as usize).filter(|&i| rest[i].y > 5.9 && masks[i][2] < 76).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                crate::contour::Contour::new(&rest, &ids)
+            },
             skirt: Taut::new(corners("skirt"), 0, 0, |i| {
                 let (p, ramp) = (rest[i], |a: f32, b: f32, x: f32| ((x - a) / (b - a)).clamp(0.0, 1.0));
                 0.2 * ramp(1.55, 1.15, p.y) * ramp(-1.30, -0.70, p.y) * ramp(55.0, 85.0, p.x.abs().atan2(p.z - 0.30).to_degrees())
@@ -332,7 +346,7 @@ impl Model {
                 Taut::new(corners("shirt"), 0, 10, |i| edge[i].min(0.2 * ((rest[i].y - 1.98) / 0.35).clamp(0.0, 1.0) * (1.0 - fat_places[i][4] as f32 / 255.0))),
             ].into(),
             seams: Seams::new(&r.head.seams, &r.u16s("seam_points")),
-            lips: Lips::new(&rest, &r.head.lips),
+            lips: Lips::new(&rest, &r.head.lips, skin),
             salon,
             lashes,
             lash_art: lash_art(),
@@ -360,7 +374,9 @@ impl Model {
             under: r.bytes("under").chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect(),
             figure: r.head.figure.clone(),
             body: r.head.body.clone(),
-        }
+        };
+        model.crease = crate::crease::Crease::new(&model);
+        model
     }
 
     /// Ближайшая точка кожи на нейтральном теле: место родинки может быть задано примерно.

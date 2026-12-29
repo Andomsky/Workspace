@@ -149,8 +149,10 @@ def same_height(points, neutral, moves, low=0.63, high=5.95):
     high остаётся какой была: раньше длинные ноги укорачивали и подбородок."""
     extra = np.ptp((points + moves)[SKIN, 1]) - np.ptp(points[SKIN, 1])
     share, arm = np.clip((neutral[:, 1] - low) / (high - low), 0, 1), arm_share(neutral)
-    out = moves.copy()
-    out[:, 1] -= extra * (share * (1 - arm) + arm * (5.10 - low) / (high - low))
+    out, held = moves.copy(), (5.10 - low) / (high - low)
+    # Верх плеча едет вместе с рукой, а не с шеей: иначе между трапецией и дельтой вставала ступенька.
+    share += (held - share) * ramp(0.50, 1.25, np.abs(neutral[:, 0])) * (share > held)
+    out[:, 1] -= extra * (share * (1 - arm) + arm * held)
     return out
 
 
@@ -187,21 +189,24 @@ def hand(points, neutral, share):
 
 
 def shoulders(points, neutral, share):
-    """Ключицы длиннее: руки едут в стороны целиком, верх клетки раздаётся вслед за ними."""
+    """Ключицы длиннее: руки едут в стороны целиком, верх клетки раздаётся вслед за ними до самой подмышки. Когда бок у подмышки
+    отставал, узкие плечи вдавливали руку в торс, и сзади ложилась складка."""
     x, y = np.abs(neutral[:, 0]), neutral[:, 1]
     reach = limbs.joint(points, "upperarm_l")[0] * share
-    girdle = ramp(0.15, 1.75, x) * ramp(3.3, 4.9, y) * (1 - ramp(5.35, 5.90, y))      # голова от ширины плеч не зависит
+    girdle = np.clip(x / 1.75, 0, 1) * ramp(2.9, 4.35, y) * (1 - ramp(5.35, 5.90, y))      # голова от ширины плеч не зависит
     arm = arm_share(neutral)
     out = np.zeros_like(points)
-    out[:, 0] = np.sign(neutral[:, 0]) * reach * np.maximum(arm, girdle * (1 - arm))
+    out[:, 0] = np.sign(neutral[:, 0]) * reach * (arm + girdle * (1 - arm))
     return out
 
 
 def slope(points, neutral, drop):
-    """Лопатки ниже: плечи покатые. drop в единицах тела, минус поднимает."""
+    """Лопатки ниже: плечи покатые. drop в единицах тела, минус поднимает. Скат наклоняется целиком, ровно от шеи к плечу: шея при этом
+    не вытягивается («из-за опущенных плеч шея стала слишком длинной», владелец, 29.12), а вогнутость линии остаётся какой была."""
     x, y, arm = np.abs(neutral[:, 0]), neutral[:, 1], arm_share(neutral)
     out = np.zeros_like(points)
-    out[:, 1] = -drop * np.maximum(arm, ramp(0.55, 1.75, x) * ramp(4.2, 5.1, y) * (1 - ramp(5.9, 6.4, y)))
+    along = np.clip((x - 0.50) / 1.35, 0, 1)
+    out[:, 1] = -drop * np.maximum(arm, along * ramp(4.2, 5.1, y) * (1 - ramp(5.95, 6.45, y)))
     return out
 
 
@@ -222,8 +227,10 @@ PELVIS = lambda y: _PELVIS(np.clip(y, -3.2, 3.7))
 
 
 def cage(points, neutral, share):
-    """Рёбра длиннее в стороны: клетка шире."""
-    return _wide(points, neutral, share, CAGE)
+    """Рёбра длиннее в стороны: клетка шире. Там, где грудная мышца подходит к плечу, кожа держится за руку, а рука от ширины рёбер
+    не уезжает: иначе широкая клетка наползала на плечо складкой."""
+    x, y = np.abs(neutral[:, 0]), neutral[:, 1]
+    return _wide(points, neutral, share, CAGE) * (1 - 0.8 * ramp(1.15, 1.72, x) * ramp(4.05, 4.65, y))[:, None]
 
 
 def deep(points, neutral, share):
@@ -255,7 +262,8 @@ def loin(points, neutral, share):
     y = neutral[:, 1]
     gap = points[SKIN][np.abs(neutral[SKIN, 1] - 2.60) < 0.1][:, 1].mean() - points[SKIN][np.abs(neutral[SKIN, 1] - 1.95) < 0.1][:, 1].mean()
     out = np.zeros_like(points)
-    out[:, 1] = gap * share * np.maximum(ramp(1.75, 2.85, y) * (1 - arm_share(neutral)), arm_share(neutral))
+    # Высоты сходятся понемногу от таза до середины клетки: на одной пояснице кожа живота складывалась гармошкой.
+    out[:, 1] = gap * share * np.maximum(ramp(1.35, 3.45, y) * (1 - arm_share(neutral)), arm_share(neutral))
     out = same_height(points, neutral, out, 2.9)
     if share < 0:
         body = SKIN[ARM[SKIN] < 0.02]
@@ -272,7 +280,10 @@ def neck(points, neutral, share):
     out = np.zeros_like(points)
     # Рост прежний и голова прежняя: на сколько длиннее шея, на столько ниже встаёт всё тело от стоп до плеч.
     arm, feet = arm_share(neutral), neutral[SKIN, 1].min()
-    out[:, 1] = long * share * (ramp(5.35, 6.15, y) * (1 - arm) - np.maximum(np.clip((y - feet) / (5.35 - feet), 0, 1), arm))
+    # Тянется сама шея, а трапеция рядом с ней опускается вместе с плечами: иначе шея переходила в плечи прямым конусом.
+    beside = ramp(0.50, 1.35, np.abs(neutral[:, 0]))
+    low, high = (5.35, 6.15) if share > 0 else (5.12, 6.32)     # короткая шея сжимается вся, иначе на горле ложилась складка
+    out[:, 1] = long * share * (ramp(low + (5.95 - low) * beside, high + 0.35 * beside, y) * (1 - arm) - np.maximum(np.clip((y - feet) / (5.35 - feet), 0, 1), arm))
     return out
 
 
@@ -326,7 +337,7 @@ def waist(points, neutral, share):
     """Талия шире или уже: это не кость, а мягкое между рёбрами и тазом. Вместе с ней понемногу сходятся нижние рёбра и верх таза,
     поэтому линия плавная и вверх, и вниз. Самая узкая спереди 0,65 от ширины бёдер, как на снимках владельца (29.12)."""
     y, x, z = neutral[:, 1], points[:, 0], points[:, 2]
-    near = np.exp(-(np.abs(y - 2.45) / np.where(y > 2.45, 0.85, 0.72)) ** 2.2) * (1 - arm_share(neutral)) * share
+    near = np.exp(-(np.abs(y - 2.35) / 0.72) ** 2.2) * (1 - arm_share(neutral)) * share
     middle = trunk.AXIS
     return np.stack([x * near, np.zeros(len(points)), (z - middle) * 0.45 * near], 1)
 
@@ -334,21 +345,22 @@ def waist(points, neutral, share):
 def waist_up(points, neutral, share):
     """Самое узкое место выше или ниже."""
     y = neutral[:, 1]
-    near = (np.exp(-((y - 1.95) / 0.32) ** 2) - np.exp(-((y - 2.80) / 0.36) ** 2)) * (1 - arm_share(neutral)) * share
+    near = (np.exp(-((y - 1.95) / 0.32) ** 2) - np.exp(-((y - 2.72) / 0.36) ** 2)) * (1 - arm_share(neutral)) * share
     return np.stack([points[:, 0] * near, np.zeros(len(points)), (points[:, 2] - trunk.AXIS) * 0.35 * near], 1)
 
 
-# Ползунки скелета: что меняется на краях. Настоящий разброс у людей одного роста и веса три сигмы в обе стороны (ANSUR II)
-# взят с запасом в полтора раза: владелец просил черты слегка утрированные, иначе ступени ползунка не различить на глаз.
-# Имена те же, что в core/src/sliders.rs.
+# Ползунки скелета: что меняется на краях. Край это край живых людей: столько бывает у взрослых одного роста и веса, 0,1–99,9% из 6068
+# человек (ANSUR II, таблица в KNOWLEDGE.md, «Какой скелет возможен в природе»). Раньше края были в полтора раза дальше, и клетка на 100
+# выходила шире, чем у любого человека («нормален ли это размер у клетки», владелец, 29.12). Шея, скат и ширина плеч ещё мягче, как у
+# девятнадцати людей из двадцати: редкие крайности смотрелись слишком сильными (его же слова). Имена те же, что в core/src/sliders.rs.
 SLIDERS = {
-    "shoulders": ([(shoulders, -0.125)], [(shoulders, 0.13)]), "shoulder_slope": ([(slope, -0.24)], [(slope, 0.36)]),
-    "hips": ([(pelvis, -0.145)], [(pelvis, 0.165)]), "leg_length": ([(legs, -0.125)], [(legs, 0.125)]), "neck_length": ([(neck, -0.30)], [(neck, 0.36)]),
-    "chest_width": ([(cage, -0.17)], [(cage, 0.18)]), "chest_depth": ([(deep, -0.21)], [(deep, 0.23)]), "torso_vshape": ([(arch, 0.16)], [(arch, -0.18)]),
-    "sternum": ([(sternum, -0.34)], [(sternum, 0.30)]), "torso_length": ([(loin, -0.55)], [(loin, 0.65)]),
-    "arm_length": ([(upperarm, -0.12), (forearm, -0.10)], [(upperarm, 0.12), (forearm, 0.10)]), "forearm": ([(forearm, -0.14)], [(forearm, 0.15)]),
-    "hand_size": ([(hand, -0.16)], [(hand, 0.17)]), "foot_size": ([(feet, -0.15)], [(feet, 0.16)]), "bone_thick": ([(thick, -0.115)], [(thick, 0.135)]),
-    "leg_stance": ([(knees, -0.38)], [(knees, 0.32)]), "waist": ([(waist, -0.095)], [(waist, 0.17)]), "waist_height": ([(waist_up, 0.06)], [(waist_up, -0.06)]),
+    "shoulders": ([(shoulders, -0.095)], [(shoulders, 0.075)]), "shoulder_slope": ([(slope, -0.16)], [(slope, 0.17)]),
+    "hips": ([(pelvis, -0.125)], [(pelvis, 0.13)]), "leg_length": ([(legs, -0.080)], [(legs, 0.095)]), "neck_length": ([(neck, -0.17)], [(neck, 0.18)]),
+    "chest_width": ([(cage, -0.13)], [(cage, 0.15)]), "chest_depth": ([(deep, -0.15)], [(deep, 0.19)]), "torso_vshape": ([(arch, 0.13)], [(arch, -0.14)]),
+    "sternum": ([(sternum, -0.28)], [(sternum, 0.25)]), "torso_length": ([(loin, -0.55)], [(loin, 0.65)]),
+    "arm_length": ([(upperarm, -0.09), (forearm, -0.08)], [(upperarm, 0.09), (forearm, 0.085)]), "forearm": ([(forearm, -0.115)], [(forearm, 0.135)]),
+    "hand_size": ([(hand, -0.10)], [(hand, 0.13)]), "foot_size": ([(feet, -0.095)], [(feet, 0.11)]), "bone_thick": ([(thick, -0.105)], [(thick, 0.13)]),
+    "leg_stance": ([(knees, -0.28)], [(knees, 0.24)]), "waist": ([(waist, -0.095)], [(waist, 0.17)]), "waist_height": ([(waist_up, 0.06)], [(waist_up, -0.06)]),
 }
 
 
@@ -368,6 +380,35 @@ PEOPLES = {
     "asian": dict(legs=(-0.012, -0.011), upperarm=(-0.009, -0.016), forearm=(-0.001, -0.002), hand=(0.002, 0.005), feet=(-0.004, 0.0), shoulders=(0.010, 0.008), cage=(-0.002, -0.003),
                   deep=(-0.014, -0.016), arch=(-0.010, -0.005), pelvis=(0.004, -0.005), thick=(0.010, 0.008)),
 }
+
+
+# Мышцы, которые связывают руку с туловищем. Без них рука была приставленным цилиндром: сзади тонула за лопаткой на 3 см, спереди между
+# ней и грудью оставалась яма («вдавливаются в торс», «от рук как будто что-то не так к груди», владелец, 29.12). Места на коже
+# нейтрального тела слева, размах вокруг линии, доля толщины вдоль неё и толщина у мужчин и у женщин в сантиметрах.
+SHOULDER_MUSCLES = [
+    # Задняя дельта: от ости лопатки к середине плеча.
+    ([(1.34, 5.30, -0.55), (1.70, 5.12, -0.50), (2.04, 4.84, -0.40), (2.42, 4.38, -0.24), (2.80, 3.86, -0.10)], 0.48, [0.45, 1.0, 1.0, 0.55, 0.0], (1.25, 0.95)),
+    # Большая круглая и широчайшая: задний край подмышки.
+    ([(1.42, 4.30, -0.52), (1.70, 4.46, -0.36), (2.05, 4.56, -0.34)], 0.28, [0.20, 1.0, 0.45], (0.85, 0.65)),
+    # Большая грудная: от груди к плечу, передний край подмышки.
+    ([(1.20, 4.22, 1.17), (1.55, 4.34, 0.92), (1.84, 4.52, 0.75), (2.20, 4.64, 0.66)], 0.30, [0.10, 1.0, 0.90, 0.15], (0.95, 0.95)),
+]
+
+
+def shoulder_muscles(points, neutral, sex):
+    """Сдвиги кожи от этих мышц, в единицах points."""
+    near, n = np.abs(neutral) * [1, 0, 0] + neutral * [0, 1, 1], trunk.skin_normals(points)
+    high = np.zeros(len(points))
+    for spots, wide, along, thick in SHOULDER_MUSCLES:
+        spots = np.array(spots)
+        close, part = np.full(len(points), 9.0), np.zeros(len(points))
+        for k, (a, b) in enumerate(zip(spots[:-1], spots[1:])):
+            t = np.clip((near - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+            far = np.linalg.norm(near - a - (b - a) * t[:, None], axis=1)
+            part, close = np.where(far < close, k + t, part), np.minimum(far, close)
+        high = high + thick[sex == "female"] * np.interp(part, range(len(along)), along) * np.exp(-(close / wide) ** 2)
+    skin = np.isin(np.arange(len(points)), SKIN)
+    return trunk.spread(neutral, n * high[:, None] * skin[:, None], skin) / trunk.cm_of(points, sex)
 
 
 def head_only(points, moves):

@@ -13,13 +13,35 @@ pub const PLACES: [Slider; 8] = [
     Slider::TrainNeck, Slider::TrainShoulders, Slider::TrainChest, Slider::TrainBack, Slider::TrainArms, Slider::TrainCore, Slider::TrainSeat, Slider::TrainLegs,
 ];
 
-/// На сколько края этих ползунков сильнее или слабее общего. 1 это путь общего ползунка от середины до края.
-const REACH: f32 = 0.95;
+/// На сколько края этих ползунков слабее и сильнее общего. 1 это путь общего ползунка от середины до края. Дельта держит сустав, совсем
+/// она не исчезает: без неё рука тонула в торсе («вдавливаются в торс», владелец, 29.12).
+const REACH: [(f32, f32); 8] = [(0.95, 0.95), (0.32, 0.60), (0.95, 0.95), (0.60, 0.95), (0.70, 0.95), (0.95, 0.95), (0.95, 0.95), (0.95, 0.95)];
+/// Общий перекос всех восьми мест: до первого числа складывается свободно, до второго не доходит. Готовые типы (`KINDS`) дают 0,3–1,5.
+const SKEWED: [f32; 2] = [1.40, 1.75];
+/// Соседние мышцы работают вместе и далеко не расходятся: по обхватам живых людей разница между ними не больше трёх с половиной
+/// отклонений (ANSUR II). Номера мест в `PLACES` и самая большая разница.
+const TOGETHER: [(usize, usize, f32); 9] = [(0, 1, 1.0), (1, 2, 1.0), (1, 3, 1.0), (1, 4, 1.0), (2, 3, 1.2), (3, 5, 1.2), (2, 5, 1.2), (5, 6, 1.2), (6, 7, 1.0)];
 
 /// Насколько в каждом месте мышц больше или меньше, чем по общему ползунку. Проявляется с юности.
 pub fn shift(p: &Person) -> [f32; 8] {
     let t = ((p.age - 12.0) / 7.0).clamp(0.0, 1.0);
-    PLACES.map(|s| p.signed(s) * REACH * t * t * (3.0 - 2.0 * t))
+    let mut own: [f32; 8] = std::array::from_fn(|k| { let v = p.signed(PLACES[k]); v * if v < 0.0 { REACH[k].0 } else { REACH[k].1 } * t * t * (3.0 - 2.0 * t) });
+    // Слишком разные соседи сходятся поровну, пока разница не станет человеческой.
+    for _ in 0..24 {
+        for (a, b, most) in TOGETHER {
+            let over = own[a] - own[b];
+            let back = (over.abs() - most).max(0.0) * 0.5 * over.signum();
+            own[a] -= back;
+            own[b] += back;
+        }
+    }
+    // Восемь крайностей сразу это уже не человек: общий перекос мышц не больше, чем у самого однобокого из готовых типов.
+    let size = own.iter().map(|k| k * k).sum::<f32>().sqrt();
+    if size > SKEWED[0] {
+        let k = (SKEWED[0] + (SKEWED[1] - SKEWED[0]) * ((size - SKEWED[0]) / (SKEWED[1] - SKEWED[0])).tanh()) / size;
+        own.iter_mut().for_each(|v| *v *= k);
+    }
+    own
 }
 
 /// Тип нагрузки: имя, кому и как часто достаётся (мужчины, женщины), сколько мускулов прибавляет вообще и сами
@@ -85,6 +107,18 @@ mod tests {
         assert!(own[3] > 0.9 && own.iter().filter(|k| k.abs() < 1e-6).count() == 7);
         p.age = 10.0;
         assert_eq!(shift(&p), [0.0; 8]);
+    }
+
+    /// Соседи, выкрученные в разные стороны, сходятся до человеческой разницы, а один ползунок никого не трогает.
+    #[test]
+    fn neighbours_never_part_too_far() {
+        let mut random = Random::new(3);
+        for _ in 0..300 {
+            let mut p = Person { age: 30.0, ..Default::default() };
+            PLACES.iter().for_each(|s| p.set(*s, if random.range(0.0, 1.0) < 0.5 { 0.0 } else { 100.0 }));
+            let own = shift(&p);
+            assert!(TOGETHER.iter().all(|(a, b, most)| (own[*a] - own[*b]).abs() < most + 0.02), "{own:?}");
+        }
     }
 
     #[test]

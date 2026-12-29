@@ -189,6 +189,9 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
     let child = 1.0 - smooth(4.0, 17.0, p.age);
     let male = if p.sex == Sex::Male { 1.0 } else { 0.0 };
     let part = |s: Slider| p.get(s) / 100.0;
+    // Брови рисуем, а не лепим, но общий предел крайностей лица действует и на них.
+    let brow = |s: Slider| p.signed(s) * shape.kept[s as usize];
+    let set = |s: Slider| 50.0 + 50.0 * brow(s);
 
     // Солнце светит на весь рост, но чем ближе камера, тем плотнее карта теней.
     let radius = (camera.distance * 0.32).clamp(1.6, shape.height_cm * 0.062);
@@ -198,10 +201,10 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         * Mat4::look_at_rh(centre + from * 30.0, centre, Vec3::Y);
 
     let lips = skin * Vec3::new(0.76, 0.33, 0.33) + Vec3::new(0.030, 0.0, 0.004);
-    let brows = (0.013 + 0.042 * part(Slider::BrowThickness)) * (0.88 + 0.32 * male) * (1.0 - 0.30 * child);
+    let brows = (0.013 + 0.042 * set(Slider::BrowThickness) / 100.0) * (0.88 + 0.32 * male) * (1.0 - 0.30 * child);
     // При 0 брови прямые, при 100 крутая дуга. У мужчин и у монголоидов дуга положе.
     let [_, asian, _] = p.base(Part::Brows);
-    let rise = three(p.get(Slider::BrowCurve), [0.004, (0.044 - 0.016 * male) * (1.0 - 0.40 * asian), 0.092]);
+    let rise = three(set(Slider::BrowCurve), [0.004, (0.044 - 0.016 * male) * (1.0 - 0.40 * asian), 0.092]);
     let gaze = Vec3::new(eyes.gaze[0].sin(), eyes.gaze[1].sin(), 1.0).normalize();
     let [shirt, trousers, boots] = p.clothes.map(linear);
     Scene {
@@ -218,9 +221,9 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         boots: with(boots, ((shape.belly - 0.4) / 1.0).clamp(0.0, 1.0)),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), (outfit == Outfit::Linen && p.sex == Sex::Female) as u8 as f32),
         // У монголоидов бровь у носа лежит ниже, и при том же наклоне взгляд выходил сердитым.
-        brow: [brows, rise, 0.07 * p.signed(Slider::BrowAngle) - 0.012 * asian + 0.034 * male * (1.0 - child), 0.578 + 0.07 * p.signed(Slider::BrowLength)],
+        brow: [brows, rise, 0.07 * brow(Slider::BrowAngle) - 0.012 * asian + 0.034 * male * (1.0 - child), 0.578 + 0.07 * brow(Slider::BrowLength)],
         brow_more: [
-            three(p.get(Slider::BrowSpacing), [0.012, 0.106 - 0.018 * male, 0.165]),
+            three(set(Slider::BrowSpacing), [0.012, 0.106 - 0.018 * male, 0.165]),
             (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),
             parting(growing[0].map_or("", |g| g.0)),
             growing[0].map_or(0.0, |g| g.1.shade).max(0.85 * growth::stubble(p.unshaven)) * growth::scalp(p.age),

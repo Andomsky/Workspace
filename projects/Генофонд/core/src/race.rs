@@ -2,7 +2,7 @@
 
 use crate::sliders::Slider;
 
-/// Размер лица, который можно померить в миллиметрах. Как мерить, знает движок.
+/// Размер лица или тела, который можно померить в миллиметрах. Как мерить, знает движок.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     FaceHeight,
@@ -16,6 +16,8 @@ pub enum Size {
     /// Насколько кончик носа выше крыльев: у вздёрнутого носа угол с губой до 130 градусов, не больше.
     TipUp,
     EyeLength,
+    /// Наружный угол глаза выше внутреннего: наклон глаз, веки и угол складываются.
+    EyeTilt,
     EyeSpacing,
     MouthWidth,
     EarLength,
@@ -28,6 +30,8 @@ pub enum Size {
     BrowForward,
     /// От линии рта до низа подбородка.
     ChinHeight,
+    /// От носа до линии рта: длинный нос и поднятый рот вместе не съедают верхнюю губу.
+    LipHeight,
     /// Полнота щеки: вбок под скулой и вперёд у носа.
     CheekFull,
     CheekForward,
@@ -36,6 +40,23 @@ pub enum Size {
     /// Насколько скулы шире челюсти и щёк под ними: иначе лицо расширяется книзу, как при опухоли.
     CheekOverJaw,
     CheekOverFull,
+    /// Тело. От головы до плечевого сустава по высоте: длинная шея и покатые плечи вместе дают «бутылку».
+    NeckDrop,
+    /// Насколько плечо ниже, чем положено при такой ширине плеч: покатость на узких плечах круче.
+    ShoulderFall,
+    ShoulderWidth,
+    /// Соседние ширины друг против друга: плечи и клетка, плечи и таз, таз и талия, клетка и талия.
+    ShouldersOverChest,
+    ShouldersOverHips,
+    HipsOverChest,
+    HipsOverWaist,
+    ChestOverWaist,
+    ChestDepth,
+    /// Рука целиком, предплечье против плеча, кисть против предплечья, ноги против туловища.
+    ArmLength,
+    ForearmOverArm,
+    HandOverForearm,
+    LegsOverTrunk,
 }
 
 /// Предел отношения двух размеров. Он только снизу: широкий рот при узком носе бывает.
@@ -80,10 +101,17 @@ pub const HUMAN: Race = Race {
     name: "Люди",
     spread: &[
         (Size::FaceHeight, 6.4), (Size::HeadWidth, 4.5), (Size::CheekWidth, 5.6), (Size::JawWidth, 5.6), (Size::ChinForward, 3.3),
-        (Size::NoseHeight, 3.9), (Size::NoseWidth, 2.6), (Size::NoseForward, 1.9), (Size::TipUp, 1.5), (Size::EyeLength, 2.2), (Size::EyeSpacing, 2.9),
+        (Size::NoseHeight, 3.9), (Size::NoseWidth, 2.6), (Size::NoseForward, 1.9), (Size::TipUp, 1.5), (Size::EyeLength, 2.2), (Size::EyeTilt, 1.5), (Size::EyeSpacing, 2.9),
         (Size::MouthWidth, 3.9), (Size::EarLength, 3.8), (Size::EarUp, 1.7),
-        (Size::Crown, 5.0), (Size::CrownWidth, 5.0), (Size::ForeheadForward, 3.2), (Size::BrowForward, 1.5), (Size::ChinHeight, 3.4),
+        (Size::Crown, 5.0), (Size::CrownWidth, 5.0), (Size::ForeheadForward, 3.2), (Size::BrowForward, 1.5), (Size::ChinHeight, 3.4), (Size::LipHeight, 2.1),
         (Size::CheekFull, 3.4), (Size::CheekForward, 2.0), (Size::MouthOverNose, 3.6), (Size::CheekOverJaw, 5.0), (Size::CheekOverFull, 4.0),
+        // Тело: как у взрослых одного роста и веса (ANSUR II, 6068 человек), KNOWLEDGE.md, «Какой скелет возможен в природе».
+        // Соседние кости связаны: у людей с самой широкой клеткой самых узких плеч не бывает. Шея и скат плеч вместе мягче живых, 14,4 и 12,6:
+        // самые длинные шеи над самыми покатыми плечами владельцу показались неестественными. Край ската снят с его фото: 35 градусов, круче не бывает
+        // ни при каком сочетании.
+        (Size::NeckDrop, 9.0), (Size::ShoulderFall, 5.8), (Size::ShoulderWidth, 14.6), (Size::ShouldersOverChest, 17.0), (Size::ShouldersOverHips, 21.0),
+        (Size::HipsOverChest, 18.8), (Size::HipsOverWaist, 17.6), (Size::ChestOverWaist, 18.8), (Size::ChestDepth, 13.7), (Size::ArmLength, 21.3),
+        (Size::ForearmOverArm, 12.3), (Size::HandOverForearm, 10.4), (Size::LegsOverTrunk, 52.0),
     ],
     without: &[Slider::EarPointed],
 };

@@ -79,8 +79,8 @@ const BUILD: [&[(Slider, f32)]; 5] = {
 /// плечи у ушей, плечи шире дверей, запястья толще предплечий.
 const BONES: [(Slider, [f32; 2], f32); 10] = {
     use Slider::*;
-    [(Shoulders, [45.0, 44.0], 0.52), (ShoulderSlope, [50.0, 55.0], 0.75), (NeckLength, [50.0, 54.0], 0.70), (NeckWidth, [50.0, 48.0], 0.90), (BoneThick, [50.0, 46.0], 0.80),
-     (ChestWidth, [50.0, 48.0], 0.65), (ChestDepth, [50.0, 50.0], 0.80), (Hips, [50.0, 50.0], 0.70), (LegLength, [50.0, 50.0], 0.75), (TorsoVshape, [52.0, 52.0], 0.80)]
+    [(Shoulders, [43.0, 42.0], 0.75), (ShoulderSlope, [50.0, 56.0], 1.15), (NeckLength, [50.0, 55.0], 1.15), (NeckWidth, [50.0, 48.0], 0.90), (BoneThick, [50.0, 46.0], 0.85),
+     (ChestWidth, [50.0, 48.0], 0.80), (ChestDepth, [50.0, 50.0], 1.00), (Hips, [50.0, 50.0], 0.85), (LegLength, [50.0, 50.0], 1.00), (TorsoVshape, [52.0, 52.0], 1.00)]
 };
 
 /// Личное отклонение: обычный разброс вокруг шаблона. Кости меняются мало, веки, брови и губы
@@ -100,7 +100,7 @@ fn own_spread(s: Slider) -> f32 {
         Height | Shoulders | Hips | LegLength | NeckLength => 17.0,
         // Кости тела: три обычных разброса у людей одного роста это край ползунка.
         BoneThick | ChestWidth | ChestDepth | TorsoVshape | ShoulderSlope | TorsoLength | BackCurve => 12.0,
-        ArmLength | Forearm | HandSize | FootSize | LegStance => 11.0,
+        ArmLength | Forearm | HandSize | FootSize | LegStance => 13.5,
         SkinAging | AgeSag | AgeDroop | AgeWrinkle | Graying => 20.0,
         AsymSag => 22.0,
         FatGain | MuscleGain | Breast => 10.0,

@@ -76,8 +76,9 @@ def ring(section, axis):
 
 
 # Талия у женщин: насколько она уже таблицы по высотам LEVELS. По обмерам она уже нашей, и без этого фигура выходила
-# прямой, «бревном» (слова владельца 29.12). К рёбрам и к гребням таза сужение сходит на нет: силуэт плавный.
-SLIM = {"male": lambda y: 1.0, "female": lambda y: float(np.interp(y, [1.25, 1.75, 2.0, 2.25, 2.55, 2.8, 3.2, 3.6], [1, 0.990, 0.975, 0.965, 0.960, 0.965, 0.985, 1]))}
+# прямой, «бревном» (слова владельца 29.12). К рёбрам и к гребням таза сужение сходит на нет: силуэт плавный. Уже всего на 2,35,
+# посередине между гребнем таза и нижним ребром: выше уже рёбра, а они узкими не бывают.
+SLIM = {"male": lambda y: 1.0, "female": lambda y: float(np.interp(y, [1.25, 1.75, 2.0, 2.25, 2.55, 2.8, 3.2, 3.6], [1, 0.982, 0.955, 0.946, 0.975, 1.0, 1.012, 1.004]))}
 
 
 def rings(sex, cm):
@@ -163,6 +164,7 @@ def human(points, neutral, sex, old=False):
 
 
 TROCHANTER = 0.40                                        # высота самого широкого места бёдер на нейтральном теле
+NARROW = 2.45                                            # где эта линия кончается: сразу над самым узким местом талии
 STANCE = {"male": 0.100, "female": 0.125}                # насколько сводит ноги спокойная стойка, см. engine/src/pose.rs
 
 
@@ -175,7 +177,7 @@ def hip_line(points, neutral, sex):
     skin = np.zeros(len(points), bool)
     skin[BODY[BODY < 13380]] = True
     skin &= (_arms < 0.02) & (y > -4.2) & (y < 3.2)
-    level = np.arange(-3.4, 2.65, 0.1)
+    level = np.arange(-3.4, NARROW + 0.05, 0.1)
     wide = np.array([np.sort(far[skin & (np.abs(y - a) < 0.13)])[-3:].mean() for a in level])
     wide = gaussian_filter1d(wide, 1.2, mode="nearest")
     # Дуга: шире всего у вертелов и сразу под ними, вверх сходит к талии, вниз к колену. Насколько она выпукла, решает само тело.
@@ -186,7 +188,7 @@ def hip_line(points, neutral, sex):
     pinned = 1 + 30 * (np.exp(-((level - level[0]) / 0.30) ** 2) + np.exp(-((level - level[-1]) / 0.30) ** 2))
     basis = np.stack([np.ones_like(level), level, arc], 1)
     line = basis @ np.linalg.lstsq(basis * pinned[:, None], wide * pinned, rcond=None)[0]
-    move = np.interp(y, level, (line - wide) * ramp(-3.4, -2.9, level) * (1 - ramp(2.2, 2.65, level)), left=0, right=0)
+    move = np.interp(y, level, (line - wide) * ramp(-3.4, -2.9, level) * (1 - ramp(NARROW - 0.45, NARROW, level)), left=0, right=0)
     share = ramp(0.30, 0.95, far / np.interp(y, level, wide)) * (1 - ramp(0.02, 0.30, _arms))
     return np.stack([np.sign(points[:, 0]) * move * share, np.zeros(len(points)), np.zeros(len(points))], 1)
 
@@ -221,7 +223,9 @@ def groin(points, neutral):
 # складке под грудью, верхний склон полого сходит от ключицы. Размер это на сколько сантиметров она выступает над стенкой.
 # По статьям (взрослые, ИМТ 21,8): от ярёмной ямки до вершины 19,8 см, между вершинами 20,3, от вершины до складки 7,7; верхний
 # склон почти прямой, низ круглый, верх к низу от 45:55 до 65:35. Проверено замером, KNOWLEDGE.md «Женская грудь под одеждой».
-BUST = {"apex": (1.00, 3.86), "middle": 1.02, "wide": 0.74, "up": 1.10, "down": 0.63}
+# Под одеждой груди лежат ближе, чем без неё: у средней и большой внутренние склоны сходятся у грудины, у маленькой между ними остаётся
+# промежуток (просьба владельца, 29.12). От грудины до середины и размах, оба растут с размером.
+BUST = {"apex": (0.89, 3.86), "middle": 0.89, "wide": 0.80, "up": 1.10, "down": 0.63}
 # Шкала владельца (29.12): размер это обхват груди минус обхват под ней, от 10 см у первого до 23 у шестого. Ползунок идёт от
 # неполного первого через второй к шестому, посередине и глубина груди почти как у живых женщин (ANSUR II). Только взрослые: до
 # 18 лет груди у модели нет (core/src/fat.rs).
@@ -233,7 +237,9 @@ def bust(neutral, size, droop=0.0):
     x, y, side = np.abs(neutral[:, 0]), neutral[:, 1], np.sign(neutral[:, 0])
     grow = (size / SIZES["usual"]) ** 0.30
     v = y - BUST["apex"][1] + 0.065 * droop               # провисшая грудь сама ниже, а верх у неё пологий и длинный
-    u = (x - np.interp(v, [-0.4, 0, 1.0], [BUST["middle"] + 0.04, BUST["middle"] + 0.03, BUST["middle"] + 0.06])) / (BUST["wide"] * grow)
+    # Внутрь склон короче и круче, наружу длиннее: наружный край остаётся у передней складки подмышки.
+    off = x - np.interp(v, [-0.4, 0, 1.0], [BUST["middle"] + 0.02, BUST["middle"], BUST["middle"] + 0.08])
+    u = off / (np.where(off < 0, BUST["wide"], BUST["wide"] + 0.08) * grow)
     v = np.where(v > 0, v / (BUST["up"] * grow ** 0.5 + 0.05 * droop), v / (BUST["down"] * grow))
     far = np.clip(np.hypot(u, v), 0, 1)
     # Низ круглый, верх полого сходит к ключице. У вершины обе кривые плоские, иначе выходит острый уголок.
@@ -241,7 +247,9 @@ def bust(neutral, size, droop=0.0):
     high = full + (slope - full) * ramp(-0.35, 0.40, v)
     high *= ramp(0.05, 0.45, neutral[:, 2]) * (1 - ramp(0.02, 0.30, _arms))
     sink = high ** 0.8 * (0.035 * size ** 2 + 0.4 * droop)      # чем больше, тем ниже вершина
-    return np.stack([side * 0.27 * size * high, -sink, 0.96 * size * high], 1)       # вершины чуть врозь, как у живых
+    # Вершины почти не расходятся: ткань держит их вместе. У маленькой груди остаётся своё направление, чуть врозь.
+    apart = np.interp(size, [SIZES["none"], SIZES["usual"], SIZES["big"]], [0.24, 0.10, 0.05])
+    return np.stack([side * apart * size * high, -sink, 0.96 * size * high], 1)
 
 
 def breast(neutral):

@@ -450,8 +450,10 @@ def dressed(points, neutral, sex, old, thin, strong, fat):
         change = np.clip(want - far, -2.6, 1.8)
         lean = -(1.16 * padding + WASTE[limb] * muscle) + (1.2 - b) * bones + (0.70 - m) * muscles
         power = GROW[limb] * muscle - 0.12 * padding + 0.9 * muscles
-        if limb == "arm":                                 # дельта у сильных круглее всего сбоку
-            power = power + (0.35 if sex == "female" else 0.55) * np.exp(-(((angle + 180) % 360 - 180) / 48) ** 2 - ((z + 21) / 4.5) ** 2)
+        if limb == "arm":
+            # Дельта у сильных круглее сбоку, но не шаром: плечо человека труда, а не культуриста («сильный выступ плеч», владелец, 29.12).
+            # К локтю она сходит плавно, а рельеф у самого плеча мягче.
+            power = power - 0.45 * muscles * (1 - ramp(-21.0, -11.0, z)) + (0.12 if sex == "female" else 0.18) * np.exp(-(((angle + 180) % 360 - 180) / 60) ** 2 - ((z + 17) / 8.0) ** 2)
         if limb == "leg":
             # Ляжки по обмерам: у полных MakeHuman недодаёт до пяти сантиметров обхвата, у худых забирал три лишних. Снаружи не
             # добавляем: там линию бёдер ведёт trunk.hip_line.

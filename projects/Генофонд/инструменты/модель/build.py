@@ -350,6 +350,13 @@ def bodies():
             delta = delta + usual
             usual, *forms = muscles.dressed(mh.BASE + delta, here, sex, age == "old", *forms)
             delta = delta + usual
+            # Рука держится за туловище мышцами: у худого они тоньше, у сильного толще.
+            joined = skeleton.shoulder_muscles(mh.BASE + delta, here, sex) * (0.8 if age == "old" else 1.0)
+            delta = delta + joined
+            forms = [forms[0] - 0.45 * joined, forms[1] + 0.12 * joined, forms[2]]
+            # Худоба и сила у плеча переходят с руки на туловище плавно. На границе они обрывались, и у слабых плеч там лежала
+            # складка, а у сильных стоял выступ. Сильная дельта ещё и вдвое тоньше, чем у MakeHuman: у него она как у культуриста.
+            forms = [rounded_shoulder(here, f, 0.45 if k == 1 else 0.0) for k, f in enumerate(forms)]
             shapes |= dict(zip(names, forms))
         # Народы: голова своя, скелет по обмерам. Европейская голова остаётся как была, под неё подгоняем ширину и длину
         # черепа двух других, а основа это среднее всех трёх.
@@ -385,6 +392,17 @@ def bodies():
         if age in ("baby", "child"):                      # у взрослых худоба сама открывает кость: см. muscles.py
             shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
     return here, socket, shapes, corners
+
+
+def rounded_shoulder(here, form, less):
+    """Сглаживает сдвиги формы вокруг плечевого сустава. less: на какую долю убавить их на самой дельте."""
+    away = (np.abs(here) * [1, 0, 0] + here * [0, 1, 1] - [1.92, 4.78, 0.05]) / [0.95, 0.95, 1.15]
+    near = np.exp(-np.linalg.norm(away, axis=1) ** 4)
+    skin = np.isin(np.arange(len(here)), trunk.BODY[trunk.BODY < 13380])
+    calm = smoothing(mh.quads("body"), 0.6 * near, 12) @ form
+    cap = np.exp(-np.linalg.norm((np.abs(here) * [1, 0, 0] + here * [0, 1, 1] - [2.10, 5.00, 0.05]) / [0.62, 0.70, 0.85], axis=1) ** 4)
+    calm = calm * (1 - less * cap)[:, None]
+    return np.where(skin[:, None], calm, form + trunk.spread(here, calm - form, skin))
 
 
 def hips_even(points, here, sex):
@@ -715,6 +733,10 @@ def build_mesh(neutral, shapes):
     masks["ao"] = np.array([np.interp(dist[v], [0, 1, 2], [0.12, 0.06, 0.0]) if v in dist
                             else np.interp(out.get(v, 9), [0, 1, 2, 3], [0.12, 0.30, 0.80, 1.0]) for v in range(len(mh.BASE))])
     hollow = cached("shade", [Path(shade.__file__).read_bytes(), N.tobytes()], lambda: hollows(N))
+    # У уголков рта кожа в исходной сетке сложена гармошкой. Движок её расправляет (`lips.rs`), и тень от складок там рисовала крючок.
+    for side in (1, -1):
+        corner = N[max((v for v in ring if ring[v] == 7), key=lambda v: side * N[v, 0])]
+        hollow = 1 - (1 - hollow) * (1 - 0.9 * ramp(0.20, 0.06, np.linalg.norm(N - corner, axis=1)) * (lips < 0.5))
     masks["ao"] *= hollow + (1 - hollow) * np.clip(1.5 * lips, 0, 1)      # губы на нейтральном лице приоткрыты, их не темним
     # Глубину рта собираем к его середине: иначе у стариков она прорывает впалые щёки.
     same = sparse.identity(len(mh.BASE), format="lil")
@@ -955,13 +977,17 @@ def underwear(mesh, N, bodies, figure):
     suit, y = collar(N, 1), N[:, 1]
     skin = onto_body(N, suit)
     side, back = np.abs(N[:, 0]), N[:, 2] < 0.35
-    neckline = np.where(back, np.interp(side, [0.0, 0.6, 0.92, 1.0], [5.02, 5.12, 5.7, 7]), np.interp(side, [0.0, 0.5, 0.90, 1.0], [4.62, 4.76, 5.7, 7]))
     armhole = np.interp(y, [2.5, 3.6, 4.5, 5.0, 5.4], [2.05, 1.72, 1.44, 1.34, 1.32])
+    # Лямка лежит на середине ключицы, пройма плавно уходит под руку. С широкой лямкой у края плеча верх сидел коробкой, а руки
+    # казались приставленными («от рук как будто что-то не так к груди», владелец, 29.12).
+    strap = np.interp(y, [2.5, 3.6, 3.85, 4.02, 4.18, 4.36, 4.60, 4.85, 5.15, 5.45], [2.05, 1.85, 1.74, 1.61, 1.47, 1.34, 1.235, 1.185, 1.17, 1.19])
+    # Вырез меряем вбок, а не вверх: у лямки край почти отвесный, и по высоте он выходил рваным.
+    inner = np.where(back, np.interp(y, [4.80, 5.00, 5.07, 5.20, 5.45, 5.75], [-1.0, 0, 0.42, 0.68, 0.80, 0.83]), np.interp(y, [4.40, 4.58, 4.66, 4.82, 5.10, 5.42, 5.75], [-1.0, 0, 0.30, 0.54, 0.72, 0.81, 0.83]))
     # Детский комбинезон: из одного куска, без рукавов и застёжек, до колен. Ворот выше, чем у рубахи.
     high = np.where(back, np.interp(side, [0.0, 0.6, 0.92, 1.0], [5.25, 5.30, 5.7, 7]), np.interp(side, [0.0, 0.5, 0.90, 1.0], [5.02, 5.10, 5.7, 7]))
     # Пояс белья на бёдрах, ниже ремня: пупок открыт.
     linen = {"shorts": np.minimum.reduce([BELT_EDGES[0] - 0.02 - y, y + 2.02, 2.5 - side]),
-             "top": np.minimum.reduce([y - 2.86, neckline - y, armhole - side]),
+             "top": np.minimum.reduce([y - 2.86, side - inner, strap - side]),
              "suit": np.minimum.reduce([y + 2.95, high - y, np.where(y > 1.3, armhole + 0.06 - side, 2.7 - side)])}
     snug = drape(suit, skin, np.full(len(N), 0.5), 4, bodies)
     loose = drape(suit, skin, np.full(len(N), 0.85), 16, bodies)       # свободная ткань тело не обрисовывает
@@ -1229,8 +1255,10 @@ def muscle_places(points, arms):
     joint, elbow = np.array([1.93, 5.05, 0.20]), np.array([3.45, 2.95, 0.20])
     along = (np.stack([x, y, z], 1) - joint) @ (elbow - joint) / ((elbow - joint) @ (elbow - joint))
     arm = ramp(0.15, 0.70, arms)
-    cap = np.exp(-(np.linalg.norm((np.stack([x, y, z], 1) - joint) / [0.62, 0.75, 0.80], axis=1)) ** 4)   # дельта заходит и на туловище
-    shoulder = np.maximum(arm * (1 - ramp(0.24, 0.55, along)), 0.85 * cap)
+    # Дельта заходит и на туловище. Сзади она сходит на нет понемногу, до середины лопатки: иначе у слабых плеч лопатка нависала над рукой.
+    round_ = np.stack([np.where((x < joint[0]) & (z < 0.1), 1.05, 0.62), np.full(len(x), 0.85), np.full(len(x), 0.90)], 1)
+    cap = np.exp(-(np.linalg.norm((np.stack([x, y, z], 1) - joint) / round_, axis=1)) ** 3)
+    shoulder = np.maximum(arm * (1 - ramp(0.10, 0.72, along)), 0.85 * cap)     # дельта переходит в плечо понемногу, без ступеньки
     arm = arm * (1 - np.minimum(shoulder, 1))
     rest = np.clip(1 - arm - shoulder, 0, 1)
     ahead = ramp(0.10, 0.60, z)
@@ -1240,6 +1268,7 @@ def muscle_places(points, arms):
     seat = (1 - ahead) * ramp(1.55, 0.80, y) * ramp(-1.35, -0.55, y)
     legs = legs * (1 - seat)
     chest = ahead * ramp(3.35, 3.85, y) * (1 - neck)
+    chest = chest * (1 - 0.55 * (1 - ramp(0.0, 0.50, x)) * ramp(4.3, 4.9, y))       # у ключиц грудные сходятся полого, без щели
     back = (1 - ahead) * ramp(1.55, 2.30, y) * (1 - neck)
     core = np.clip(1 - neck - legs - seat - chest - back, 0, 1)
     trunk_ = np.stack([neck, chest, back, core, seat, legs], 1)
