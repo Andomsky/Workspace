@@ -22,7 +22,7 @@ struct Scene {
     sky_top: vec4f,    // w: во сколько раз радужка крупнее для своего глаза, у детей больше 1
     sky_bottom: vec4f, // w: насколько густы брови, у малышей меньше
     flesh: vec4f,      // костлявость старых рук, соски у взрослых мужчин, детский комбинезон, есть ли волосы на теле
-    pelt: array<vec4f, 2>, // волосы на теле: грудь, дорожка, живот, спина; руки, ноги, свой рисунок, белые брови альбиноса
+    pelt: array<vec4f, 2>, // волосы на теле: грудь, дорожка, живот, спина; руки, ноги, насколько голова запрокинута над согнутой спиной, белые брови альбиноса
     squint: vec4f,     // косоглазие: на сколько ещё повёрнут правый глаз и левый
     freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело, доля седины, щетина на лице
     // Витилиго (engine/src/marks.rs): предел, сторона, размах неровностей, сколько очагов; очаги; рисунок края.
@@ -837,7 +837,7 @@ fn pelt(p: vec3f, place: Place) -> vec4f {
     let x = abs(p.x);
     let front = smoothstep(0.30, 0.75, p.z);
     // У каждого рисунок свой: край зон гуляет.
-    let own = scene.pelt[1].z;
+    let own = scene.marks.z;
     let wander = 0.55 * (noise3(vec3f(p.xy * 2.4, own * 17.0)) - 0.5) + 0.25 * (noise3(vec3f(p.xy * 6.0, own * 31.0)) - 0.5);
     let torso = 1.0 - max(place.upper, max(place.forearm, place.hand));
     let pads = 1.15 - length(vec2f((x - 0.72) / 0.78, (p.y - 4.05) / 0.72));
@@ -855,6 +855,31 @@ fn pelt(p: vec3f, place: Place) -> vec4f {
     // На груди волосы ложатся к середине и вниз, на животе к дорожке, на руках и ногах вдоль и чуть наискось.
     let lie = select(place.axis * vec3f(1.0, -1.0, 1.0) + vec3f(0.35, 0.0, 0.2), vec3f(-sign(p.x) * 0.8, -0.75, 0.0), on_torso > 0.02);
     return vec4f(normalize(lie), max(on_torso, max(arms, legs)));
+}
+
+/// Рельеф старой шеи в десятках сантиметров: валик больше нуля, борозда меньше. От подбородка к ключицам кожа висит тяжами, на боку
+/// идут косые складки от угла челюсти назад и вниз, под затылком частые поперечные. У горбатого голова приподнята, и кожа там собрана.
+fn neck_folds(p: vec3f) -> f32 {
+    let own = 30.0 * scene.marks.z + 4.0 * step(0.0, p.x);                    // у каждого свои, и слева не как справа
+    let turn = atan2(abs(p.x), p.z - 0.20);                                   // 0 у горла, π сзади
+    let drift = noise3(p * vec3f(4.0, 2.2, 4.0) + own) - 0.5 + 0.3 * (noise3(p * vec3f(12.0, 7.0, 12.0) + own) - 0.5);
+    // Тяжи под подбородком сходятся, к ключицам расходятся веером. Самые заметные два посередине.
+    let u = (turn / mix(0.80, 1.30, clamp((6.34 - p.y) / 0.80, 0.0, 1.0)) + 0.16 * drift - 0.17) / 0.31;
+    let cord = pow(0.5 + 0.5 * cos(6.2832 * u), 1.6) - 0.35;
+    let mine = 0.55 + 0.45 * hash(vec2f(floor(u + 0.5), floor(own * 7.0)));
+    let throat = smoothstep(6.42, 6.26, p.y) * smoothstep(5.46, 5.70, p.y) * smoothstep(1.24, 1.06, p.z) * smoothstep(1.50, 1.10, turn);
+    // На трапеции и плечах кожа натянута: складки только на самом столбе шеи.
+    let column = smoothstep(0.92, 0.68, length(vec2f(p.x, p.z - 0.20)));
+    // Сколько от линии под челюстью вниз и сколько от края волос. Складки разной глубины и местами прерываются.
+    let low = p.y - 6.40 + 0.34 * (turn - 0.9) + 0.16 * drift;
+    let slant = smoothstep(0.80, 1.20, turn) * smoothstep(2.50, 1.90, turn) * smoothstep(0.02, -0.08, low) * smoothstep(-0.60, -0.30, low);
+    let under = p.y - 6.70 + 0.30 * (3.1416 - turn) + 0.09 * drift;
+    let nape = smoothstep(1.60, 2.15, turn) * smoothstep(0.04, -0.04, under) * smoothstep(-0.55, -0.25, under) * mix(0.30, 1.0, scene.pelt[1].z);
+    let line = vec2f(low / 0.150, under / 0.078) + 0.5;
+    let depth = 0.35 + 0.65 * vec2f(hash(vec2f(floor(line.x), floor(own * 7.0) + 2.0)), hash(vec2f(floor(line.y), floor(own * 7.0) + 5.0)));
+    let broken = smoothstep(0.30, 0.55, noise3(p * vec3f(3.1, 1.2, 3.1) + own + 11.0 * floor(line.y)));
+    let groove = -depth * exp(-pow((fract(line) - 0.5) / vec2f(0.17, 0.24), vec2f(2.0)));
+    return 0.024 * cord * mine * throat + (0.017 * groove.x * slant + 0.016 * groove.y * nape * (0.35 + 0.65 * broken)) * column;
 }
 
 /// Тело: цвет, а в w насколько кожа сухая и матовая. normal поправляет свет на складках.
@@ -992,23 +1017,25 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     if (face) {
         // У угла рта и у крыла носа кожа в сетке собрана в щель. У живого лица там мягкая ямка, а не чёрная чёрточка: свет
         // кладём, как на щеке рядом.
-        let pit = max(spot(side, vec2f(0.292, 6.752), vec2f(0.062, 0.050)) * (1.0 - smoothstep(0.30, 0.50, in.masks.x)), 0.75 * spot(side, vec2f(0.190, 6.985), vec2f(0.050, 0.075)));
+        // Черты лица заданы местом спереди: на той же высоте и так же далеко вбок есть и затылок, его не трогаем.
+        let front = smoothstep(0.15, 0.55, p.z);
+        let pit = front * max(spot(side, vec2f(0.292, 6.752), vec2f(0.062, 0.050)) * (1.0 - smoothstep(0.30, 0.50, in.masks.x)), 0.75 * spot(side, vec2f(0.190, 6.985), vec2f(0.050, 0.075)));
         open = mix(open, 1.0, pit);
         normal = normalize(mix(normal, normalize(vec3f(0.62 * sign(p.x), 0.02, 0.80)), 0.72 * pit));
         mouth = smoothstep(0.30, 0.50, in.masks.x);
         // Лоб, нос и верх щёк чуть жирнее, поэтому блестят сильнее остального лица.
         let oily = spot(p.xy, vec2f(0.0, 7.08), vec2f(0.11, 0.24)) + 0.7 * spot(p.xy, vec2f(0.0, 7.80), vec2f(0.34, 0.16)) + 0.5 * spot(side, vec2f(0.40, 7.14), vec2f(0.13, 0.09));
-        rough -= 0.10 * min(oily, 1.0);
+        rough -= 0.10 * front * min(oily, 1.0);
         // Соседние пиксели кожи чуть разного тона, иначе она выглядит литой.
         let tone_ = hash(floor(head_uv * SKIN_PIXELS) + 0.5);
         color *= 1.0 + 0.13 * (tone_ - 0.5) + 0.15 * (noise3(p * 6.0) - 0.5) + 0.10 * (noise3(p * 26.0) - 0.5);
         // Кровь под кожей лежит неровно: где-то розовее, где-то желтее.
         color *= mix(vec3f(0.97, 1.045, 1.03), vec3f(1.06, 0.89, 0.87), noise3(p * 13.0 + vec3f(5.0)));
-        let warm = scene.skin.w * (spot(side, vec2f(0.43, 7.02), vec2f(0.21, 0.16)) * 0.88 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.13, 0.11)) * 0.85
-                 + in.masks.z * 0.65 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.45 + spot(side, vec2f(0.29, 7.31), vec2f(0.15, 0.04)) * 0.45);
+        let warm = scene.skin.w * (in.masks.z * 0.65 + front * (spot(side, vec2f(0.43, 7.02), vec2f(0.21, 0.16)) * 0.88 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.13, 0.11)) * 0.85
+                 + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.45 + spot(side, vec2f(0.29, 7.31), vec2f(0.15, 0.04)) * 0.45));
         color *= mix(vec3f(1.0), vec3f(1.06, 0.60, 0.54), clamp(warm * 1.15, 0.0, 0.9));
         color *= mix(vec3f(1.0), vec3f(0.88, 0.76, 0.76), in.masks.y * 0.55);
-        color *= 1.0 - 0.10 * spot(side, vec2f(0.20, 7.28), vec2f(0.10, 0.05));
+        color *= 1.0 - 0.10 * front * spot(side, vec2f(0.20, 7.28), vec2f(0.10, 0.05));
         // Доля пути от линии рта (0) до края красной каймы (1). Край чуть неровный: кожа переходит
         // в губу не по линейке. Над верхней губой по краю идёт светлый валик.
         let reach = (1.0 - in.masks.x) * 2.0 + select(4.0, 0.0, p.z > 0.9);
@@ -1092,6 +1119,17 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         normal = normalize(mix(normal, bent, trunk) + bumped);
         rough += 0.12 * skin.w * trunk;
         mirror = mix(mirror, 0.024, trunk);
+    }
+    // Складки старой шеи. У полных кожа натянута жиром.
+    let hung = smoothstep(0.10, 0.95, 0.55 * scene.age.x + 0.45 * scene.age.y) * (1.0 - 0.8 * scene.boots.w);
+    if (hung > 0.01 && p.y > 5.4 && p.y < 6.8 && abs(p.x) < 1.1) {
+        let e = 0.011;
+        let out = normalize(vec3f(p.x, 0.0, p.z - 0.20));
+        let aside = vec3f(out.z, 0.0, -out.x);
+        let here = neck_folds(p) * hung;
+        let tilt = (aside * (neck_folds(p + aside * e) - neck_folds(p - aside * e)) + vec3f(0.0, neck_folds(p + vec3f(0.0, e, 0.0)) - neck_folds(p - vec3f(0.0, e, 0.0)), 0.0)) * hung / (2.0 * e);
+        normal = normalize(normal + on_skin(tilt, base_normal, rest_x, rest_y, world_x, world_y));
+        color *= mix(vec3f(1.0), vec3f(0.52, 0.39, 0.35), clamp(-here / 0.014, 0.0, 1.0) * 0.50) * (1.0 + 0.05 * clamp(here / 0.014, 0.0, 1.0));
     }
     if (!face) {
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, side_uv, false) * (1.0 - pale) * 0.55);

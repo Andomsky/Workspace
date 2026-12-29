@@ -3,6 +3,7 @@
 use crate::camera::Camera;
 use crate::hair::Cut;
 use crate::marks::CENTRES;
+use crate::pose;
 use crate::shape::{Shape, three};
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
@@ -237,7 +238,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         sky_bottom: with(linear(backdrop.bottom), smooth(0.0, 7.0, p.age) * 0.72 + 0.28),
         // Костлявость старых рук, соски (только у взрослых мужчин), комбинезон.
         flesh: [aging.shrink, (outfit == Outfit::Linen && p.sex == Sex::Male && p.age >= ADULT) as u8 as f32, (outfit == Outfit::Suit) as u8 as f32, (pelt != Pelt::default()) as u8 as f32],
-        pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, part(Slider::MolePlace), if albinism::kind(p) < 2 { albinism::amount(p) } else { 0.0 }]],
+        pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, ((pose::stoop(p) - 0.1) / 0.8).clamp(0.0, 1.0), if albinism::kind(p) < 2 { albinism::amount(p) } else { 0.0 }]],
         // Косоглазие: куда ещё повёрнуты правый и левый глаз.
         squint: { let [right, left] = squint::angles(p); [right[0].sin(), right[1].sin(), left[0].sin(), left[1].sin()] },
         freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), -0.036 * male * (1.0 - child)]] },

@@ -225,9 +225,12 @@ impl Shape {
         let Body { mut points, flesh, padding, kept } = grown(model, p);
         model.crease.iron(&mut points);
         if p.age > 30.0 {
+            let young = points.clone();
             grow_old(model, p, &padding, &mut points);
+            model.crease.sag_together(&young, &mut points);
             bony_hands(model, p, &mut points);
         }
+        model.crease.round_bag(&mut points, ((p.weight - 56.0) / 18.0).clamp(0.0, 1.0));
         model.seams.close_lips(&mut points);
         model.seams.part_lids(&mut points);
 
