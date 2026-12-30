@@ -141,9 +141,15 @@ impl Renderer {
         let scene = buffer("scene", size_of::<Scene>() as u64, wgpu::BufferUsages::UNIFORM);
         let bones = buffer("bones", (BONES * size_of::<Mat4>()) as u64, wgpu::BufferUsages::UNIFORM);
         let moving = buffer("moving", (count * size_of::<Moving>()) as u64, wgpu::BufferUsages::VERTEX);
+        // Внутренняя сторона бедра: у полных она шире штанины и вылезала между ног.
+        let mut inner = vec![0.0f32; count];
+        for &i in &model.triangles[model.part("skin").start as usize..model.part("skin").end as usize] {
+            let p = model.rest[i as usize];
+            inner[i as usize] = ((1.05 - p.x.abs()) / 0.35).clamp(0.0, 1.0) * ((0.35 - p.y) / 0.4).clamp(0.0, 1.0) * ((p.y + 3.0) / 0.8).clamp(0.0, 1.0);
+        }
         let fixed: Vec<Fixed> = (0..count).map(|i| Fixed {
             rest: model.rest[i].into(), bone: model.bone[i], weight: model.weight[i], masks: model.masks[i],
-            edge: model.edge[i], tangent: [model.cover[i][3] as f32 / 255.0, 0.0, 0.0], cover: { let [dressed, shorts, top, _] = model.cover[i]; [dressed, shorts, top, model.fat_places[i][0]] },
+            edge: model.edge[i], tangent: [model.cover[i][3] as f32 / 255.0, inner[i], 0.0], cover: { let [dressed, shorts, top, _] = model.cover[i]; [dressed, shorts, top, model.fat_places[i][0]] },
         }).collect();
         let fixed = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("fixed"), contents: bytemuck::cast_slice(&fixed), usage: wgpu::BufferUsages::VERTEX,

@@ -12,7 +12,9 @@ from scipy import ndimage
 from картинки import person, picture
 
 PEOPLE = [("female", 50, 100, {}), ("male", 72, 80, dict(belly=85)), ("male", 27, 95, {}), ("female", 25, 80, {}), ("male", 30, 40, {}), ("female", 27, 50, {}),
-          ("male", 85, 30, dict(stoop=90)), ("female", 75, 90, {}), ("male", 8, 50, {}), ("male", 45, 75, dict(belly=65)), ("female", 62, 65, dict(belly=70)), ("male", 18, 20, {})]
+          ("male", 85, 30, dict(stoop=90)), ("female", 75, 90, {}), ("male", 8, 50, {}), ("male", 45, 75, dict(belly=65)), ("female", 62, 65, dict(belly=70)), ("male", 18, 20, {}),
+          # Другие народы: у них своя ширина таза и ног. Без них проверка не увидела кожу между ног у полной азиатки (30.12).
+          ("female", 35, 92, dict(folk=1)), ("male", 45, 98, dict(folk=1)), ("female", 40, 88, dict(folk=0)), ("male", 33, 60, dict(folk=0))]
 MOVES = [("", 0), ("walk", 1.39), ("walk", 1.94), ("hop", 0.27), ("hop", 0.95)]
 TURNS = (0, 60, 180, 90, -45, 30, 150)
 BELOW = dict(pitch=-22, zoom=2.8, lift=-6)                       # снизу под подол: так владелец нашёл кожу между ног
@@ -20,8 +22,9 @@ W, H = 300, 420
 
 shots, names = [], []
 for sex, age, weight, more in PEOPLE:
+    folk = more.pop("folk", 2)
     for activity, time in MOVES:
-        someone = person(sex, age, 2, weight=weight, vitiligo=100, body_hair=0, **more) | {"clothes": [[20, 30, 60]] * 3}
+        someone = person(sex, age, folk, weight=weight, vitiligo=100, body_hair=0, **more) | {"clothes": [[20, 30, 60]] * 3}
         for where, look in (("", {}), (", снизу", BELOW)):
             yaw = TURNS[len(shots) % len(TURNS)]
             shots.append({"person": someone, "view": "body", "yaw": yaw, "activity": activity, "time": time, **look})

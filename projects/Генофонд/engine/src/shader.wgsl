@@ -148,7 +148,7 @@ fn yielded(v: Vertex, at: vec3f, turned_to: vec3f) -> Yielded {
 /// «Ткань невидимости». Тело под одеждой целое, но закрытую кожу отодвигаем вдоль луча зрения
 /// на 3 см. На экране она остаётся на том же месте, а если вылезет сквозь ткань, ткань окажется
 /// ближе и закроет её. На контуре фигуры ткани за кожей нет, поэтому там кожу ещё и поджимаем
-/// внутрь на 6 мм, а большой живот на 2 см: на крутом изгибе ткань срезает угол сильнее.
+/// внутрь на 6 мм, а большой живот и полные бёдра между ног на 2 см: на крутом изгибе ткань срезает угол сильнее.
 /// Где ткань разошлась, кожа видна как обычно. closed_normal.w: большой живот тянет кожу вниз мимо пояса
 /// белья, 1 она свисает поверх него и открыта, −1 ушла под ткань и уже поджата.
 fn hidden(v: Vertex) -> f32 {
@@ -156,7 +156,7 @@ fn hidden(v: Vertex) -> f32 {
 }
 
 fn tucked(v: Vertex) -> vec3f {
-    return v.position + v.closing * shifted(v) - turned(v) * hidden(v) * (0.06 + 0.14 * v.cover.w * scene.boots.w) * (1.0 + min(v.closed_normal.w, 0.0));
+    return v.position + v.closing * shifted(v) - turned(v) * hidden(v) * (0.06 + 0.14 * max(v.cover.w, v.tangent.y * scene.shirt.w) * scene.boots.w) * (1.0 + min(v.closed_normal.w, 0.0));
 }
 
 /// Второе положение точки: у века закрытый глаз, у туловища кожа под подпоясанной туникой.
@@ -585,12 +585,15 @@ const SHEET = vec2f(386.0, 216.0);
 const TRUNK_COLUMNS = 166.0;
 
 /// Высота рельефа в этом месте карты, в сантиметрах с точностью до половины, и насколько соседи справа и сверху выше
-/// соседей слева и снизу.
-fn under_skin(at: vec2f, seen: vec2f) -> vec3f {
+/// соседей слева и снизу. sides: дальше этих столбцов лежит уже другой кусок карты. Соседа оттуда брать нельзя: на стыке развёртки, спереди
+/// на плече, проступала светлая полоска.
+fn under_skin(at: vec2f, seen: vec2f, sides: vec2f) -> vec3f {
     let uv = at / SHEET;
     let e = 1.0 / SHEET;
     let here = dot(textureSampleLevel(anatomy_map, wrinkle_sampler, uv, 0.0).rg * 2.0 - 1.004, seen);
-    let aside = textureSampleLevel(anatomy_map, wrinkle_sampler, uv + vec2f(e.x, 0.0), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, uv - vec2f(e.x, 0.0), 0.0).rg;
+    let near = vec2f(min(1.0, at.x - sides.x), min(1.0, sides.y - at.x));
+    let aside = (textureSampleLevel(anatomy_map, wrinkle_sampler, uv + vec2f(near.y * e.x, 0.0), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, uv - vec2f(near.x * e.x, 0.0), 0.0).rg)
+        * 2.0 / max(near.x + near.y, 0.1);
     let up = textureSampleLevel(anatomy_map, wrinkle_sampler, uv + vec2f(0.0, e.y), 0.0).rg - textureSampleLevel(anatomy_map, wrinkle_sampler, uv - vec2f(0.0, e.y), 0.0).rg;
     return vec3f(here, dot(aside, seen), dot(up, seen));
 }
@@ -628,7 +631,7 @@ fn carved(p: vec3f, seen: vec2f) -> vec4f {
         // Начало куска карты, сколько в нём столбцов, откуда и на сколько сантиметров он тянется вдоль кости.
         let piece = select(vec4f(265.0, 120.0, -37.0, 78.0), vec4f(167.0, 96.0, -28.0, 55.0), arm);
         let row = clamp((far * bone.rate - piece.z) / piece.w * SHEET.y, 0.5, SHEET.y - 0.5);
-        here = under_skin(vec2f(piece.x + fract(turn / 6.28319 + 1.0) * piece.y, row), seen);
+        here = under_skin(vec2f(piece.x + fract(turn / 6.28319 + 1.0) * piece.y, row), seen, vec2f(piece.x - 0.5, piece.x + piece.y + 0.5));
         slope = here.yz * vec2f(piece.y / (125.66 * max(length(across), select(0.15, 0.40, arm))), SHEET.y / (2.0 * piece.w)) * select(1.0, 0.75, arm);
         aside = bone.front * cos(turn) - bone.out * sin(turn);
         up = bone.along;
@@ -636,7 +639,7 @@ fn carved(p: vec3f, seen: vec2f) -> vec4f {
         let turn = atan2(q.x, q.z - 0.30);
         // У самой руки своя развёртка: к её границе рельеф туловища сходит на нет.
         let apart = smoothstep(0.04, 0.48, 1.874 - dot(q, vec3f(0.992, 0.030, 0.126)));
-        here = apart * under_skin(vec2f(clamp(turn / 3.14159 * TRUNK_COLUMNS, 1.0, TRUNK_COLUMNS - 1.5), (q.y - 0.40) / 5.40 * SHEET.y), seen);
+        here = apart * under_skin(vec2f(clamp(turn / 3.14159 * TRUNK_COLUMNS, 1.0, TRUNK_COLUMNS - 1.5), (q.y - 0.40) / 5.40 * SHEET.y), seen, vec2f(0.0, TRUNK_COLUMNS));
         // Высота в сантиметрах это rg * 2 * 0,5, а между соседними отсчётами полсантиметра.
         slope = here.yz * 2.0 * smoothstep(0.40, 0.70, q.y);
         aside = vec3f(cos(turn), 0.0, -sin(turn));
@@ -750,7 +753,7 @@ struct Place {
 
 /// Расстояние до ближайшей костяшки: четыре у основания пальцев, четыре посередине.
 fn knuckles(q: vec3f) -> f32 {
-    var joints = array(vec3f(4.91, 1.57, 2.77), vec3f(5.07, 1.47, 2.60), vec3f(5.14, 1.39, 2.43), vec3f(5.16, 1.30, 2.24),
+    var joints = array(vec3f(4.90, 1.72, 2.58), vec3f(5.02, 1.65, 2.45), vec3f(5.07, 1.57, 2.31), vec3f(5.10, 1.47, 2.16),
                        vec3f(4.94, 1.42, 2.98), vec3f(5.14, 1.21, 2.80), vec3f(5.23, 1.15, 2.57), vec3f(5.22, 1.12, 2.32));
     var near = 9.0;
     for (var i = 0; i < 8; i++) { near = min(near, distance(q, joints[i])); }
@@ -806,6 +809,75 @@ fn arm_lines(q: vec3f, loose: f32) -> f32 {
     return line;
 }
 
+/// Сухожилия от запястья к костяшкам и от подъёма к пальцам ног: высота кожи над ними в десятках сантиметров, между ними впадины. Видны у
+/// худых и старых, у остальных едва заметны.
+fn cords(q: vec3f, foot: bool) -> f32 {
+    var ends = array(vec3f(4.90, 1.72, 2.58), vec3f(5.02, 1.65, 2.45), vec3f(5.07, 1.57, 2.31), vec3f(5.10, 1.47, 2.16), vec3f(9.0),
+                     vec3f(1.55, -7.86, 1.50), vec3f(1.75, -7.86, 1.50), vec3f(1.91, -7.88, 1.45), vec3f(2.04, -7.89, 1.36), vec3f(2.14, -7.90, 1.28));
+    let start = select(WRIST + HAND_BACK * 0.17, vec3f(1.70, -7.28, 0.60), foot);
+    let first = select(0, 5, foot);
+    var near = vec2f(9.0);
+    var along = 0.0;
+    for (var i = 0; i < 5; i++) {
+        let way = ends[first + i] - start;
+        let t = clamp(dot(q - start, way) / dot(way, way), 0.0, 1.0);
+        let off = distance(q, start + way * t);
+        if (off < near.x) { near = vec2f(off, near.x); along = t; } else { near.y = min(near.y, off); }
+    }
+    // Гребень над сухожилием и впадина посередине между двумя соседними.
+    let ridge = exp(-pow(near.x / select(0.026, 0.020, foot), 2.0));
+    let hollow = smoothstep(0.40, 0.95, near.x / max(near.y, 0.001)) * smoothstep(0.10, 0.05, near.x);
+    return (0.011 * ridge - 0.013 * hollow) * smoothstep(0.12, 0.45, along) * (1.0 - 0.7 * smoothstep(0.86, 1.0, along));
+}
+
+/// Линии ладони (жизни, ума, сердца) и сгибы пальцев: 1 на самой линии. Кожа там всегда складывается в одном месте.
+fn palm_lines(q: vec3f) -> f32 {
+    var bends = array(vec3f(4.581, 1.629, 2.510), vec3f(4.576, 1.621, 2.366), vec3f(4.593, 1.633, 2.245), vec3f(4.552, 1.699, 2.101), vec3f(4.513, 1.813, 2.004),
+                      vec3f(4.581, 1.629, 2.510), vec3f(4.675, 1.586, 2.394), vec3f(4.794, 1.530, 2.238), vec3f(4.777, 1.475, 2.021),
+                      vec3f(4.761, 1.479, 2.556), vec3f(4.792, 1.500, 2.431), vec3f(4.878, 1.414, 2.295), vec3f(4.933, 1.317, 2.106));
+    var line = 0.0;
+    for (var i = 0; i < 12; i++) {
+        if (i == 4 || i == 8) { continue; }
+        let way = bends[i + 1] - bends[i];
+        let t = clamp(dot(q - bends[i], way) / dot(way, way), 0.0, 1.0);
+        // Глубину места не сравниваем: ладонь то толще, то тоньше.
+        let off = q - bends[i] - way * t;
+        line = max(line, smoothstep(0.016, 0.009, length(off - HAND_BACK * dot(off, HAND_BACK))));
+    }
+    var joints = array(vec3f(4.944, 1.424, 2.976), vec3f(5.141, 1.211, 2.799), vec3f(5.234, 1.150, 2.570), vec3f(5.216, 1.118, 2.316),
+                       vec3f(4.938, 1.265, 3.136), vec3f(5.166, 1.000, 2.967), vec3f(5.276, 0.945, 2.693), vec3f(5.232, 0.977, 2.371));
+    for (var i = 0; i < 4; i++) {
+        let way = normalize(joints[i + 4] - joints[i]);
+        let near = min(max(abs(dot(q - joints[i], way)) - 0.0105, distance(q, joints[i]) - 0.13), max(abs(dot(q - joints[i + 4], way)) - 0.0105, distance(q, joints[i + 4]) - 0.11));
+        line = max(line, 0.8 * step(near, 0.0));
+    }
+    return line;
+}
+
+/// Ноготь: x поперёк, y вдоль него (−1 у корня, 1 у края), z: 1 рядом с ногтем, w: который по счёту.
+fn nail(q: vec3f) -> vec4f {
+    let foot = q.y < -7.0;
+    if (select(q.y > 1.9 || q.x < 4.0 || q.z < 2.2, q.z < 1.45, foot)) { return vec4f(9.0, 9.0, 0.0, 0.0); }
+    var at = array(vec3f(4.274, 1.543, 2.994), vec3f(4.931, 1.122, 3.282), vec3f(5.189, 0.855, 3.099), vec3f(5.326, 0.758, 2.802), vec3f(5.266, 0.830, 2.443),
+                   vec3f(1.573, -7.985, 1.905), vec3f(1.770, -8.005, 1.930), vec3f(1.911, -7.995, 1.845), vec3f(2.052, -7.985, 1.730), vec3f(2.178, -7.995, 1.575));
+    var along = array(vec3f(-0.132, -0.729, 0.672), vec3f(-0.171, -0.765, 0.621), vec3f(0.065, -0.809, 0.584), vec3f(0.023, -0.921, 0.388), vec3f(0.024, -0.953, 0.301),
+                      vec3f(0.050, -0.400, 0.915), vec3f(0.060, -0.450, 0.891), vec3f(0.077, -0.364, 0.928), vec3f(0.090, -0.400, 0.912), vec3f(0.090, -0.330, 0.940));
+    var up = array(vec3f(-0.426, 0.654, 0.625), vec3f(0.689, 0.357, 0.630), vec3f(0.862, 0.340, 0.376), vec3f(0.878, 0.205, 0.434), vec3f(0.898, 0.153, 0.413),
+                   vec3f(-0.10, 0.910, 0.400), vec3f(-0.10, 0.885, 0.450), vec3f(-0.12, 0.920, 0.370), vec3f(-0.12, 0.905, 0.410), vec3f(-0.10, 0.940, 0.330));
+    var half = array(vec2f(0.078, 0.076), vec2f(0.058, 0.064), vec2f(0.060, 0.066), vec2f(0.056, 0.062), vec2f(0.046, 0.052),
+                     vec2f(0.076, 0.066), vec2f(0.043, 0.041), vec2f(0.039, 0.037), vec2f(0.036, 0.034), vec2f(0.032, 0.029));
+    let first = select(0, 5, foot);
+    for (var i = 0; i < 5; i++) {
+        let k = first + i;
+        let d = q - at[k];
+        if (dot(d, d) < 0.03 && dot(d, up[k]) > -0.055) {
+            let v = vec2f(dot(d, normalize(cross(along[k], up[k]))), dot(d, along[k])) / half[k];
+            if (max(abs(v.x), abs(v.y)) < 1.5) { return vec4f(v, 1.0, f32(k)); }
+        }
+    }
+    return vec4f(9.0, 9.0, 0.0, 0.0);
+}
+
 /// Тонкие извилистые линии поперёк оси: 1 на самой линии. wide и tall: как часто меняется рисунок
 /// вдоль линии и поперёк неё.
 fn crease(p: vec3f, axis: vec3f, wide: f32, tall: f32) -> f32 {
@@ -832,6 +904,15 @@ fn bristle(p: vec3f, way: vec3f, long: f32, share: f32, seed: f32) -> f32 {
     return step(own, share) * step(fract(along), 0.40 + 0.55 * hash(vec2f(cell + seed, column.x + 3.0)));
 }
 
+/// То же на руке и ноге, развёрнутых в лист: x вокруг кости, y вдоль неё. Столбики в пространстве ложились здесь на кожу плашмя, и вместо
+/// волосков выходили пятна.
+fn limb_hairs(sheet: vec2f, way: vec2f, long: f32, share: f32, seed: f32) -> f32 {
+    let column = floor(dot(sheet, vec2f(way.y, -way.x)) * SKIN_PIXELS);
+    let along = dot(sheet, way) / long + hash(vec2f(column, seed)) * 7.0;
+    let own = hash(vec2f(column * 1.7 + seed, floor(along)));
+    return step(own, share) * step(fract(along), 0.40 + 0.55 * hash(vec2f(floor(along) + seed, column + 3.0)));
+}
+
 /// Насколько густо растут волосы в этой точке тела, 0..1, и в какую сторону лежат.
 fn pelt(p: vec3f, place: Place) -> vec4f {
     let x = abs(p.x);
@@ -852,7 +933,7 @@ fn pelt(p: vec3f, place: Place) -> vec4f {
     let arms = scene.pelt[1].x * (0.95 * place.forearm + 0.35 * place.upper + 0.18 * place.hand * step(distance(vec3f(x, p.yz), WRIST), 0.55));
     let legs = scene.pelt[1].y * mix(0.45 * smoothstep(0.6, -1.2, p.y), 1.0, place.shin) * (1.0 - place.foot) * smoothstep(0.25, 0.60, 1.0 - 0.5 * place.fold + wander);
     let on_torso = max(max(chest, trail), max(belly, back)) * torso;
-    // На груди волосы ложатся к середине и вниз, на животе к дорожке, на руках и ногах вдоль и чуть наискось.
+    // На груди волосы ложатся к середине и вниз, на животе к дорожке, на бёдрах вниз. Рука и голень: limb_hairs.
     let lie = select(place.axis * vec3f(1.0, -1.0, 1.0) + vec3f(0.35, 0.0, 0.2), vec3f(-sign(p.x) * 0.8, -0.75, 0.0), on_torso > 0.02);
     return vec4f(normalize(lie), max(on_torso, max(arms, legs)));
 }
@@ -925,7 +1006,7 @@ fn body_skin(p: vec3f, at: vec2f, base: vec3f, normal: ptr<function, vec3f>) -> 
         color *= mix(vec3f(1.0), vec3f(0.66, 0.74, 0.84), vein * back * bony);
         // Тыльная сторона ладони: сухожилия светлее, между ними впадины.
         if (place.hand > 0.1) {
-            var tips = array(vec3f(4.91, 1.57, 2.77), vec3f(5.07, 1.47, 2.60), vec3f(5.14, 1.39, 2.43), vec3f(5.16, 1.30, 2.24));
+            var tips = array(vec3f(4.90, 1.72, 2.58), vec3f(5.02, 1.65, 2.45), vec3f(5.07, 1.57, 2.31), vec3f(5.10, 1.47, 2.16));
             var near = 9.0;
             var along = 0.0;
             for (var i = 0; i < 4; i++) {
@@ -947,11 +1028,28 @@ fn body_skin(p: vec3f, at: vec2f, base: vec3f, normal: ptr<function, vec3f>) -> 
             // Волоски лежат вразнобой: большинство по росту, остальные вниз и наискось.
             let down = normalize(vec3f(0.30 * sign(p.x), -1.0, 0.0) * 0.75 + grown.xyz * 0.25);
             let slant = normalize(grown.xyz + 0.9 * cross(grown.xyz, vec3f(0.21, 0.13, 0.97)));
-            let main = bristle(p, grown.xyz, 0.13, 0.42 * grown.w, 1.0);
-            let other = max(bristle(p, down, 0.11, 0.30 * grown.w, 5.0), bristle(p, slant, 0.09, 0.20 * grown.w, 9.0));
+            var main = 0.0;
+            var other = 0.0;
+            let arm = max(place.forearm, max(place.upper, place.hand)) > 0.5;
+            let limb = arm || q.y < 0.30;
+            if (limb) {
+                // На предплечье волосы лежат к кисти и к мизинцу, на ноге вниз. Они тоньше, чем на груди: штрихи короче и бледнее, иначе
+                // похожи на царапины.
+                var bone = SHANK;
+                var round = 0.50;
+                if (arm) { bone = FOREARM; round = 0.40; } else if (q.y > KNEE.y) { bone = THIGH; round = 0.72; }
+                let d = q - bone.joint;
+                let sheet = vec2f(atan2(dot(d, bone.front), dot(d, bone.out)) * round, dot(d, bone.along));
+                let lean = select(0.22, -0.48, arm);
+                main = limb_hairs(sheet, normalize(vec2f(lean, 1.0)), 0.12, 0.34 * grown.w, 1.0);
+                other = max(limb_hairs(sheet, normalize(vec2f(lean * 0.3, 1.0)), 0.10, 0.22 * grown.w, 5.0), limb_hairs(sheet, normalize(vec2f(lean * 2.0, 1.0)), 0.09, 0.16 * grown.w, 9.0));
+            } else {
+                main = bristle(p, grown.xyz, 0.13, 0.42 * grown.w, 1.0);
+                other = max(bristle(p, down, 0.11, 0.30 * grown.w, 5.0), bristle(p, slant, 0.09, 0.20 * grown.w, 9.0));
+            }
             // Кожа под густыми волосами чуть темнее: видны корни.
             color *= mix(vec3f(1.0), vec3f(0.86, 0.82, 0.80), grown.w * 0.7);
-            color = mix(color, scene.hair.rgb * 0.50 + color * 0.12, max(main, other * 0.85) * (0.20 + 0.60 * smoothstep(0.03, 0.55, grown.w)));
+            color = mix(color, scene.hair.rgb * 0.50 + color * 0.12, max(main, other * 0.85) * (0.20 + 0.60 * smoothstep(0.03, 0.55, grown.w)) * select(1.0, 0.70, limb));
         }
     }
     if (p.z > 0.8 && abs(p.y - NAVEL) < 0.25 && q.x < 0.25) {
@@ -988,7 +1086,10 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let fine = to_texel(head_uv * EYE_PIXELS);
     let on_mouth = head && raw.masks.x > 0.36 && raw.rest.z > 0.9;
     let on_brow = head && abs(raw.rest.y - 7.60) < 0.20 && abs(raw.rest.x) < 0.62 && raw.rest.z > 0.75;
-    let in = snapped(raw, select(coarse, fine, on_mouth || on_brow));
+    // Ногти тоже мелкие: на пальцах ног в двух миллиметрах от них остались бы клочки.
+    let on_nail = nail(vec3f(abs(raw.rest.x), raw.rest.yz)).z > 0.5;
+    let finest = to_texel(side_uv * EYE_PIXELS);
+    let in = snapped(raw, select(select(coarse, fine, on_mouth || on_brow), finest, on_nail));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     // Без пигмента кожа молочно-белая, чуть розовая: одинаковая у людей любого тона.
@@ -1133,6 +1234,35 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     }
     if (!face) {
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, side_uv, false) * (1.0 - pale) * 0.55);
+    }
+    // Кисти и стопы: сухожилия под кожей и ногти.
+    let q = vec3f(abs(p.x), p.yz);
+    if ((q.x > 4.2 && q.y > 0.3 && q.y < 2.2) || (q.y < -7.15 && q.z > 0.5)) {
+        let foot = q.y < 0.0;
+        let bony = clamp(0.16 + 0.85 * scene.flesh.x + 0.45 * scene.age.w, 0.0, 1.25) * (1.0 - 0.9 * scene.boots.w);
+        let above = select(smoothstep(0.02, 0.10, dot(q - WRIST, HAND_BACK)), smoothstep(-8.02, -7.95, q.y), foot);
+        let e = 0.009;
+        let here = cords(q, foot);
+        let mirrored = vec3f(sign(p.x), 1.0, 1.0);
+        let slope = vec3f(cords(q + vec3f(e, 0.0, 0.0), foot), cords(q + vec3f(0.0, e, 0.0), foot), cords(q + vec3f(0.0, 0.0, e), foot)) - here;
+        normal = normalize(normal + on_skin(slope / e * mirrored * bony * above, base_normal, rest_x, rest_y, world_x, world_y));
+        if (!foot && dot(q - WRIST, HAND_BACK) < 0.02) {
+            color *= mix(vec3f(1.0), vec3f(0.76, 0.60, 0.55), palm_lines(q) * (1.0 - above) * (0.75 + 0.25 * min(scene.age.y, 1.0)));
+        }
+        let n = nail(q);
+        if (n.z > 0.5) {
+            let r = pow(pow(abs(n.x), 3.4) + pow(abs(n.y), 3.4), 1.0 / 3.4);
+            // Пластинка чуть светлее и розовее кожи, край отрос светлой полоской, у корня луночка, вокруг тень валика.
+            let old = clamp(scene.age.y, 0.0, 1.0);
+            var plate = mix(color, mix(vec3f(0.50, 0.33, 0.28), vec3f(0.80, 0.56, 0.48), fair), 0.42);
+            plate = mix(plate, vec3f(0.74, 0.62, 0.42), 0.45 * old);
+            plate *= 1.0 + 0.10 * step(n.y, -0.42) * step(abs(n.x), 0.62) - 0.08 * old * step(0.5, fract(n.x * 2.5));
+            plate = mix(plate, mix(vec3f(0.62, 0.50, 0.40), vec3f(0.86, 0.78, 0.66), fair), 0.60 * step(0.70, n.y));
+            let on = step(r, 1.0);
+            color = mix(color * mix(1.0, 0.74, step(r, 1.42) * step(n.y, 0.75)), plate, on);
+            mirror = mix(mirror, 0.045, on);
+            rough = mix(rough, mix(0.36, 0.60, old), on);
+        }
     }
     let mole = moles(p);
     color *= mix(vec3f(1.0), vec3f(0.46, 0.33, 0.28), mole);

@@ -377,6 +377,11 @@ class Arm:
         self.z = at[:, 2] * np.where(at[:, 2] < 0, BONES["arm"][0] / upper, BONES["arm"][1] / self.frame.fore)
         self.flat = at[:, :2]
 
+    def outward(self, moves):
+        """Насколько эти сдвиги точек уводят кожу от кости, в сантиметрах."""
+        flat = np.einsum("nij,nj->ni", self.frame.turn, moves[self.ids] @ self.frame.axes.T)[:, :2] / self.cm
+        return (flat * self.flat).sum(1) / np.maximum(np.hypot(*self.flat.T), 1e-6)
+
     def moved(self, out):
         """Сдвиг кожи от кости, в сантиметрах -> сдвиги всех точек, слева и справа."""
         return self.frame.back(np.c_[self.flat / np.maximum(np.hypot(*self.flat.T), 1e-6)[:, None] * out[:, None], np.zeros(len(out))])
@@ -454,6 +459,10 @@ def dressed(points, neutral, sex, old, thin, strong, fat):
             # Дельта у сильных круглее сбоку, но не шаром: плечо человека труда, а не культуриста («сильный выступ плеч», владелец, 29.12).
             # К локтю она сходит плавно, а рельеф у самого плеча мягче.
             power = power - 0.45 * muscles * (1 - ramp(-21.0, -11.0, z)) + (0.12 if sex == "female" else 0.18) * np.exp(-(((angle + 180) % 360 - 180) / 60) ** 2 - ((z + 17) / 8.0) ** 2)
+            # Сзади и у подмышки над серединой плеча остаётся форма MakeHuman, а там трицепс стоял шаром и обрывался уступом. Дальше нашей
+            # толщины мышц он больше не выпирает (30.12).
+            spare = np.maximum(tube.outward(strong) - np.maximum(power, 0) - 0.12, 0)
+            strong = strong - tube.moved(spare * ramp(-29.0, -23.0, z) * ramp(0.35, 0.85, trunk._arms[tube.ids]))
         if limb == "leg":
             # Ляжки по обмерам: у полных MakeHuman недодаёт до пяти сантиметров обхвата, у худых забирал три лишних. Снаружи не
             # добавляем: там линию бёдер ведёт trunk.hip_line.

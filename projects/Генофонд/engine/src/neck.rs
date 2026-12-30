@@ -53,7 +53,7 @@ mod tests {
     fn sides(model: &Model, p: &Person) -> [f32; 3] {
         let shape = Shape::new(model, p);
         let bones = pose::bones(model, &shape, Motion { stoop: pose::stoop(p), ..Default::default() });
-        let tall = shape.points.iter().map(|q| q.y).fold(0.0, f32::max);
+        let tall = shape.points.iter().map(|q| q.y).fold(0.0, f32::max) - shape.barefoot;
         model.neck.marks.map(|pair| { let [low, high] = pair.map(|i| shape.stand(model, &bones, i as usize)); low.distance(high) / tall })
     }
 

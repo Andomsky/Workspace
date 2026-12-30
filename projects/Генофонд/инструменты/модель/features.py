@@ -9,6 +9,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 import face
+import hands
 import makehuman as mh
 from trunk import BODY, ramp
 
@@ -30,7 +31,7 @@ class Head:
         # Насколько точка принадлежит уху: само ухо целиком, а кожа вокруг него тянется следом.
         self.ear = [np.exp(-(cKDTree(neutral[ids]).query(neutral)[0] / 0.07) ** 2) for ids in self.ears]
 
-        bones, table = mh.rig()
+        bones, table = hands.rig()
         self.order, self.table = [b[0] for b in bones], table
         self.joints = {name: (neutral[list(head)].mean(0), neutral[list(tail)].mean(0)) for name, _, head, tail in bones}
         # У выкройки одежды весов нет, берём у ближайшей кожи.

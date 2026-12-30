@@ -84,7 +84,7 @@ def coarse():
         m.line([(-0.13, y + 0.012), (0, y - 0.006), (0.13, y + 0.012)], 0.0105, k, 0.004)
     for s in (-1, 1):
         # Лучи от внешнего уголка глаза, нижние переходят в дуги щёк.
-        for angle in np.linspace(62, -58, 11):
+        for angle in np.linspace(60, -56, 8):
             r = np.radians(angle + j(3))
             start = np.array([0.50, 7.375]) + 0.045 * np.array([np.cos(r), np.sin(r)])
             reach = rng.uniform(0.24, 0.40) * (1.15 if angle < 10 else 0.9)
@@ -103,19 +103,20 @@ def coarse():
         for i in range(3):
             a = np.linspace(0.14, 0.47, 7)
             m.line(np.stack([s * a, 7.462 + 0.022 * i + 0.030 * np.sin((a - 0.14) / 0.33 * np.pi)], 1), 0.0075, 0.55 - 0.1 * i, 0.003)
-        # Щёки: длинные дуги от скулы вниз и вперёд к челюсти.
-        for i, a0 in enumerate(np.linspace(0.40, 1.12, 13)):
+        # Щёки: длинные дуги от скулы вниз и вперёд к челюсти. Чаще, чем через сантиметр, нельзя: в пикселе два миллиметра, и частые
+        # линии сливались в ямки.
+        for i, a0 in enumerate(np.linspace(0.42, 1.10, 8)):
             y0, y1 = 7.12 - 0.16 * abs(a0 - 0.62) + j(0.05), 6.36 + 0.10 * (a0 - 0.4) + j(0.05)
             a1 = 0.30 + 0.62 * (a0 - 0.40)
             y = np.linspace(y0, y1, 8)
             t = (y0 - y) / (y0 - y1)
             a = a0 + (a1 - a0) * t ** 1.5 + 0.075 * np.sin(t * np.pi)
-            m.line(np.stack([s * a, y], 1), 0.0120, rng.uniform(0.65, 1.0), 0.010, 1.2)
+            m.line(np.stack([s * a, y], 1), 0.0140, rng.uniform(0.65, 1.0), 0.010, 0.7)
         # Поперечные линии щёк: вместе с дугами дают ячейки, как у растрескавшейся глины.
-        for _ in range(26):
+        for _ in range(11):
             a, y = rng.uniform(0.42, 1.05), rng.uniform(6.42, 7.08)
             r = np.radians(rng.uniform(-38, 22))
-            d = rng.uniform(0.05, 0.13) * np.array([np.cos(r), np.sin(r)])
+            d = rng.uniform(0.08, 0.17) * np.array([np.cos(r), np.sin(r)])
             m.line([(s * (a - d[0]), y - d[1]), (s * a, y + 0.01), (s * (a + d[0]), y + d[1])], 0.0095, rng.uniform(0.45, 0.8), 0.006)
         # От крыла носа к углу рта и дальше к подбородку.
         m.line([(s * 0.165, 7.05), (s * 0.235, 6.95), (s * 0.300, 6.82), (s * 0.335, 6.68), (s * 0.330, 6.56)], 0.0190, 1.0, 0.004, 0.6)
@@ -151,7 +152,7 @@ def cracks():
     for angle, share in turns:
         u = (a * np.cos(angle) + (y - 6.9) * np.sin(angle)) / 1.8
         v = -a * np.sin(angle) + (y - 6.9) * np.cos(angle)
-        for size, strength in ((0.080, 1.0), (0.040, 0.55)):
+        for size, strength in ((0.105, 1.0), (0.060, 0.45)):
             p = np.stack([u + 0.16 * size * np.sin(v * 47 + u * 9), v + 0.16 * size * np.sin(u * 53 - v * 11)], -1).reshape(-1, 2)
             low, high = p.min(0), p.max(0)
             seeds = rng.uniform(low, high, (int(np.prod((high - low) / size)), 2))

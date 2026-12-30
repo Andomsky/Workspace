@@ -30,7 +30,9 @@ from scipy.spatial import cKDTree
 import anatomy
 import face
 import features
+import feet
 import hair
+import hands
 import makehuman as mh
 import muscles
 import shade
@@ -332,10 +334,12 @@ def bodies():
     for age in ("young", "old"):
         shapes[f"fat-female-{age}"] += chest[:, None] * (shapes[f"fat-male-{age}"] - shapes[f"fat-female-{age}"])
     # Длину и обхват рук нейтрального тела не трогаем: на него опираются выкройка, волосы на теле и текстуры кистей.
-    socket = sockets(here)
+    socket = sockets(here) + feet.ball(here)
     relief = anatomy.Anatomy(here[trunk.BODY]).heights(here)
     body_only = (1 - ramp(5.75, 6.25, here[:, 1]))[:, None]       # лицо и череп у народов свои, их скелет меняет только тело
-    for (sex, age), delta in full.items():
+    # Первым идёт молодой мужчина: с него лепим ступню, а остальным она достаётся в их размере.
+    for sex, age in sorted(full, key=lambda k: k != ("male", "young")):
+        delta = full[sex, age]
         delta = delta + skeleton.human(mh.BASE + delta, here, sex, age)
         delta = delta + cached(f"limbs-{sex}-{age}", [Path(human_limbs.__globals__["__file__"]).read_bytes(), delta.tobytes()], lambda: human_limbs(mh.BASE + delta, sex, age))
         if age in ("young", "old"):
@@ -358,6 +362,11 @@ def bodies():
             # складка, а у сильных стоял выступ. Сильная дельта ещё и вдвое тоньше, чем у MakeHuman: у него она как у культуриста.
             forms = [rounded_shoulder(here, f, 0.45 if k == 1 else 0.0) for k, f in enumerate(forms)]
             shapes |= dict(zip(names, forms))
+        if (sex, age) == ("male", "young"):
+            foot = feet.Foot(mh.BASE + delta)
+        delta = delta + followed(here, hands.human(mh.BASE + delta, sex, age))
+        if age != "baby":                                 # у годовалых стопа пухлая и плоская, такой она и должна быть
+            delta = delta + followed(here, feet.human(mh.BASE + delta, sex, age, foot)[0])
         # Народы: голова своя, скелет по обмерам. Европейская голова остаётся как была, под неё подгоняем ширину и длину
         # черепа двух других, а основа это среднее всех трёх.
         own = {kind: skeleton.head_only(mh.BASE + full[sex, age], shapes[f"{kind}-{sex}-{age}"]) * (1 - body_only) for kind in TYPES[:2]}
@@ -372,12 +381,21 @@ def bodies():
         delta = delta + middle
         for _ in range(2 if age in ("young", "old") else 0):      # с первого раза не хватает 5 мм
             delta = delta + skeleton.neck_base(mh.BASE + delta, here, sex)
+        if age == "baby":                                 # остальным этот сустав уже поставила feet.human
+            delta = delta + feet.ball(mh.BASE + delta)
         shapes[f"base-{sex}-{age}"] = delta + sockets(mh.BASE + delta) - neutral - socket
         # Жир прячет кости локтя, запястья и колена, у худых они торчат сильнее.
         shapes[f"fat-{sex}-{age}"] -= 0.55 * bony(mh.BASE + delta, age)
         if age in ("young", "old"):
             for form in ("fat", "muscle", "thin"):
                 shapes[f"{form}-{sex}-{age}"] *= living(here, sex, form, wrists)[:, None]
+            # Кисти и ступни полнеют, худеют и крепнут по-своему: слоями под кожей, а не регулировками MakeHuman.
+            body = mh.BASE + delta
+            shapes[f"fat-{sex}-{age}"] *= feet.slim_ankle(body, sex)[:, None]
+            ours = np.maximum(hands.share(body), feet.human(body, sex, age, foot)[1])
+            ours = np.where(SKIN_ONLY, ours, followed(here, np.repeat(ours[:, None] * SKIN_ONLY[:, None], 3, 1))[:, 0])
+            for form, *own in zip(("thin", "muscle", "fat"), hands.layers(body, sex), feet.layers(body, sex, foot)):
+                shapes[f"{form}-{sex}-{age}"] = shapes[f"{form}-{sex}-{age}"] * (1 - ours)[:, None] + followed(here, sum(own))
             # Грудь у полных: MakeHuman наращивает её вперёд на 3–5 см больше, чем у живых того же веса, и она торчала дальше
             # живота. У худых жир уходит и с груди. У полных женщин она ещё и тяжелее, вершина ниже.
             turn, y = trunk.chart(here)
@@ -397,6 +415,15 @@ def bodies():
         if age in ("baby", "child"):                      # у взрослых худоба сама открывает кость: см. muscles.py
             shapes[f"thin-{sex}-{age}"] += 0.40 * bony(mh.BASE + delta, age)
     return here, socket, shapes, corners
+
+
+SKIN_ONLY = np.isin(np.arange(len(mh.BASE)), trunk.BODY[trunk.BODY < 13380])
+
+
+def followed(here, moves):
+    """Сдвиги кожи и суставов -> сдвиги всех точек: выкройка сапог и рукавов идёт за ближайшей кожей."""
+    known = SKIN_ONLY | (np.abs(moves).sum(1) > 0)
+    return np.where(known[:, None], moves, trunk.spread(here, moves, SKIN_ONLY))
 
 
 def rounded_shoulder(here, form, less):
@@ -534,6 +561,65 @@ def smooth_split(quads, shapes):
     one = np.where(first[:, None], np.stack([a, b, c], 1), np.stack([b, c, d], 1))
     two = np.where(first[:, None], np.stack([a, c, d], 1), np.stack([b, d, a], 1))
     return np.vstack([one, two])
+
+
+def calm(tris, shapes):
+    """Поворачивает рёбра там, где поверхность от этого ломается меньше, сразу у всех форм. Упрощение оставляло на кистях и ступнях
+    узкие треугольники ребром к соседям: на гладкой подошве стоял вертикальный уступ."""
+    tris, P, own = np.asarray(tris).copy(), np.stack(shapes, 1), {}
+
+    def normal(t):
+        n = np.cross(P[t[1]] - P[t[0]], P[t[2]] - P[t[0]])
+        return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+
+    def wide(t):
+        """Высота к самому длинному ребру: у узкого треугольника почти ноль."""
+        a = P[t]
+        long = np.max([np.linalg.norm(a[k] - a[k - 1], axis=1) for k in range(3)], axis=0)
+        return (np.linalg.norm(np.cross(a[1] - a[0], a[2] - a[0]), axis=1) / np.maximum(long ** 2, 1e-12)).min()
+
+    bend = lambda n, m: float((1 - (n * m).sum(1)).clip(0).mean())
+    N = [normal(t) for t in tris]
+    for i, t in enumerate(tris):
+        for k in range(3):
+            own[t[k], t[(k + 1) % 3]] = i
+    third = lambda i, a, b: next(v for v in tris[i] if v not in (a, b))
+    for _ in range(12):
+        gains, busy, turned = [], set(), 0
+        for a, b in [e for e in own if e[0] < e[1] and (e[1], e[0]) in own]:
+            i, j = own[a, b], own[b, a]
+            c, d = third(i, a, b), third(j, a, b)
+            if (c, d) in own or (d, c) in own:
+                continue
+            one, two = np.array([a, d, c]), np.array([d, b, c])
+            if min(wide(one), wide(two)) < min(0.05, wide(tris[i]), wide(tris[j])):
+                continue
+            around = [N[k] if k is not None else None for k in (own.get(e) for e in ((c, b), (a, c), (d, a), (b, d)))]
+            m1, m2 = normal(one), normal(two)
+            cost = lambda n, m, sides: 2 * bend(n, m) + sum(bend(s, o) for s, o in zip(sides, around) if o is not None)
+            gain = cost(N[i], N[j], (N[i], N[i], N[j], N[j])) - cost(m1, m2, (m2, m1, m1, m2))
+            if gain > 0.004:
+                gains.append((gain, a, b))
+        for _, a, b in sorted(gains, reverse=True):
+            i, j = own.get((a, b)), own.get((b, a))
+            if i is None or j is None:
+                continue
+            c, d = third(i, a, b), third(j, a, b)
+            if {a, b, c, d} & busy or (c, d) in own or (d, c) in own:
+                continue
+            for q, new in ((i, [a, d, c]), (j, [d, b, c])):
+                for k in range(3):
+                    own.pop((tris[q][k], tris[q][(k + 1) % 3]), None)
+                tris[q] = new
+                N[q] = normal(tris[q])
+            for q in (i, j):
+                for k in range(3):
+                    own[tris[q][k], tris[q][(k + 1) % 3]] = q
+            busy |= {a, b, c, d}
+            turned += 1
+        if not turned:
+            break
+    return tris
 
 
 def flip_slivers(tris, points):
@@ -720,7 +806,7 @@ def build_mesh(neutral, shapes):
     bodies = [N] + [N + shapes[k] for k in ("fat-male-young", "base-male-old", "base-female-child", "base-female-young", "fat-female-young")]
     bodies += [N + 0.9 * shapes["fat-male-old"], pot_belly(N)]
     own = N + shapes["base-male-young"]
-    bodies += [own + 0.72 * shapes["thin-male-young"], own + shapes["muscle-male-young"]]
+    bodies += [own, own + 0.72 * shapes["thin-male-young"], own + shapes["muscle-male-young"]]
 
     # Голова целиком. Изнанку век берём только у самого края, рот полностью: он тёмный внутри,
     # иначе между губами виден фон.
@@ -774,7 +860,7 @@ def build_mesh(neutral, shapes):
     # Частые мелкие кольца на груди не нужны, их упрощаем.
     chest = (grown[0][:, 1] > -0.3) & (np.linalg.norm(np.abs(grown[0]) - [1.02, 3.88, 1.42], axis=1) > 0.17)
     held = needed(grown[0]) | ringed | chest
-    for name, ratio, extra in (("body", 0.30, 1100), ("hand.L", 0.34, 0), ("foot.L", 0.13, 0)):
+    for name, ratio, extra in (("body", 0.30, 1100), ("hand.L", 0.55, 0), ("foot.L", 0.50, 0)):
         faces = body[(kind == name) & left]
         tris, whole = triangles(faces), np.zeros(len(faces), bool)
         if name == "body":
@@ -783,7 +869,7 @@ def build_mesh(neutral, shapes):
             ours = {tuple(sorted(np.delete(f, k))) for f in faces[whole] for k in range(4)}
             tris = np.array([t for t in trunk if tuple(sorted(t)) not in ours])
         half = reduce(tris, grown, 2 * (~whole).sum() * ratio + extra, held)
-        half = np.vstack([half, smooth_split(faces[whole], bodies)]) if whole.any() else half
+        half = np.vstack([half, smooth_split(faces[whole], bodies)]) if whole.any() else calm(half, grown)
         parts += [half, flip[half][:, ::-1]]
     used, local = np.unique(np.vstack(parts), return_inverse=True)
     mesh.skin_place = {int(v): mesh.count + k for k, v in enumerate(used)}
@@ -1480,7 +1566,7 @@ def even_neck(neutral, table, order):
 def main():
     neutral, shapes = whole_shapes()
     mesh = build_mesh(neutral, shapes)
-    bones, table = mh.rig()
+    bones, table = hands.rig()
     bones, table = two_necks(neutral, bones, even_neck(neutral, table, [b[0] for b in bones]))
     # Кости предплечья перекручиваются: у локтя оно ещё не повёрнуто, у запястья повёрнуто вместе с кистью.
     # Для этого у него вторая кость на том же месте, и вес понемногу переходит на неё. Так же и плечо: дельта держится

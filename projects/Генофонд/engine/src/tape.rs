@@ -257,6 +257,48 @@ mod tests {
         }
     }
 
+    /// Кисть и ступня как у живых людей того же роста и веса (ANSUR II, 6068 человек), и палец гнётся в костяшке, а не в перепонке, как
+    /// было в MakeHuman. Подъём на середине ступни не ниже людского: раньше женская стопа была плоской, как ласта.
+    #[test]
+    fn hands_and_feet_match_living_people() {
+        let model = Model::load();
+        let skin = model.part("skin");
+        let mut ids = model.triangles[skin.start as usize..skin.end as usize].to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        let own = |i: usize, name: &str| model.bone[i].iter().zip(model.weight[i]).filter(|(b, _)| model.bones[**b as usize].name.starts_with(name)).map(|(_, w)| w as f32 / 255.0).sum::<f32>();
+        // Кисть, ладонь у костяшек, ступня, её ширина и подъём, в сантиметрах при росте 177 и 164.
+        for (sex, tall, want) in [(Sex::Male, 177.0, [19.3, 8.7, 27.0, 10.0, 6.9]), (Sex::Female, 164.0, [17.9, 7.7, 24.4, 9.0, 6.2])] {
+            for age in [26.0, 70.0] {
+                let shape = Shape::new(&model, &Person { sex, age, weight: 47.0, ..Default::default() });
+                let joint = |name: &str, end: usize| shape.points[model.joints + 2 * model.bone_index(name) + end];
+                let top = ids.iter().map(|&i| shape.points[i as usize].y).fold(f32::MIN, f32::max);
+                let cm = tall / (top - shape.barefoot);
+                let (wrist, knuckle) = (joint("hand_l", 0), joint("middle_01_l", 0));
+                let hand = wrist.distance(knuckle) + [1, 2, 3].map(|k| joint(&format!("middle_0{k}_l"), 0).distance(joint(&format!("middle_0{k}_l"), 1))).iter().sum::<f32>();
+                let bend = wrist.distance(knuckle) / hand;
+                assert!((0.42..0.50).contains(&bend), "{sex:?} {age}: средний палец гнётся на {bend:.2} длины кисти, а костяшка на 0,45");
+                let along = (knuckle - wrist).normalize();
+                let across = { let a = joint("index_01_l", 0) - joint("pinky_01_l", 0); (a - along * a.dot(along)).normalize() };
+                let palm: Vec<f32> = ids.iter().map(|&i| i as usize).filter(|&i| model.rest[i].x > 0.0 && own(i, "hand") + own(i, "index") + own(i, "middle") + own(i, "ring") + own(i, "pinky") > 0.9)
+                    .map(|i| shape.points[i] - wrist).filter(|q| (q.dot(along) - knuckle.distance(wrist) + 0.02).abs() < 0.06).map(|q| q.dot(across)).collect();
+                let foot: Vec<Vec3> = ids.iter().map(|&i| i as usize).filter(|&i| model.rest[i].y < -7.2 && model.rest[i].x > 0.0).map(|i| shape.points[i]).collect();
+                let range = |v: &[f32]| v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min);
+                let heel = foot.iter().map(|q| q.z).fold(f32::MAX, f32::min);
+                let long = foot.iter().map(|q| q.z).fold(f32::MIN, f32::max) - heel;
+                let at = |from: f32, to: f32| foot.iter().filter(|q| (heel + from * long..heel + to * long).contains(&q.z)).copied().collect::<Vec<_>>();
+                let wide = range(&at(0.6, 0.85).iter().map(|q| q.x).collect::<Vec<_>>());
+                let rise = at(0.495, 0.56).iter().map(|q| q.y - shape.barefoot).fold(f32::MIN, f32::max);
+                let toes = at(0.93, 1.0).iter().map(|q| q.y - shape.barefoot).fold(f32::MAX, f32::min) * cm;
+                assert!(toes < 0.6, "{sex:?} {age}: пальцы ног висят над полом на {toes:.1} см");
+                for ((name, have), want) in ["кисть", "ладонь", "ступня", "ширина ступни", "подъём"].iter().zip([hand, range(&palm), long, wide, rise]).zip(want) {
+                    let have = have * cm;
+                    assert!((have / want - 1.0).abs() < 0.07, "{sex:?} {age}: {name} {have:.1} см, а у живых {want}");
+                }
+            }
+        }
+    }
+
     /// Обычные жители разные ровно настолько, насколько разные живые люди.
     #[test]
     fn villagers_differ_as_much_as_living_people() {
