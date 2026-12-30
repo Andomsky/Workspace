@@ -1,10 +1,35 @@
 //! Свои элементы: ползунок с числом, кнопки-метки, значки.
 
+use crate::phone;
 use crate::theme::{self, ACCENT, INK, LINE, MUTED, ON_ACCENT, RAISED};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 /// Число, которое сейчас вводят с клавиатуры.
 pub type Typing = Option<(Id, String)>;
+
+/// Поле ввода на `lines` строк. На телефоне его рисуем сами, а пишут в настоящем поле страницы: см. `phone`.
+pub fn field(ui: &mut Ui, id: Id, text: &mut String, hint: &str, lines: usize, width: f32) -> Response {
+    if !phone::here(ui) {
+        let edit = if lines > 1 { egui::TextEdit::multiline(text).desired_rows(lines) } else { egui::TextEdit::singleline(text).margin(vec2(12.0, 9.0)) };
+        return ui.add(edit.id(id).hint_text(hint).desired_width(width));
+    }
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width.min(ui.available_width()), 22.0 * lines as f32 + 18.0), Sense::click());
+    ui.painter().rect(rect, CornerRadius::same(8), RAISED, Stroke::new(1.0, LINE), StrokeKind::Inside);
+    let empty = text.is_empty();
+    let mut job = egui::text::LayoutJob::simple(if empty { hint.into() } else { text.clone() }, theme::text(15.0), if empty { MUTED } else { INK }, rect.width() - 24.0);
+    job.wrap.max_rows = lines;
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(pos2(rect.left() + 12.0, if lines > 1 { rect.top() + 9.0 } else { rect.center().y - galley.size().y / 2.0 }), galley, INK);
+    if response.clicked() {
+        phone::open(id, hint, text, if lines > 1 { phone::Kind::Text } else { phone::Kind::Line });
+    }
+    if let Some((new, _)) = phone::typed(id) {
+        *text = new;
+        response.mark_changed();
+    }
+    response.widget_info(|| egui::WidgetInfo::text_edit(true, "", text.as_str(), hint));
+    response
+}
 
 /// Кнопка-метка. Выбранная закрашена.
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
@@ -151,32 +176,14 @@ pub fn row(ui: &mut Ui, id: Id, value: f32, row: Row, typing: &mut Typing) -> Op
 
     // Число: нажал и вписал.
     let edit = id.with("number");
-    if typing.as_ref().is_some_and(|t| t.0 == edit) {
-        let text = &mut typing.as_mut().unwrap().1;
-        let mut entry = |ui: &mut Ui, size: egui::Vec2| {
-            ui.add_sized(size, egui::TextEdit::singleline(text).font(theme::text(16.0)).align(Align2::CENTER_CENTER).margin(vec2(6.0, 4.0)))
-        };
-        let (field, done) = if ui.input(|i| i.has_touch_screen()) {
-            // Нижнюю половину экрана закроет клавиатура, поэтому поле показываем сверху.
-            egui::Area::new(edit.with("card")).order(egui::Order::Foreground).anchor(Align2::CENTER_TOP, vec2(0.0, 62.0)).show(ui.ctx(), |ui| {
-                egui::Frame::new().fill(theme::PANEL).stroke(Stroke::new(1.0, LINE)).corner_radius(14).inner_margin(12).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(row.label);
-                        let field = entry(ui, vec2(84.0, 40.0));
-                        ui.label(row.suffix.trim());
-                        (field, ui.button("Готово").clicked())
-                    }).inner
-                }).inner
-            }).inner
-        } else {
-            (entry(&mut ui.new_child(egui::UiBuilder::new().max_rect(number)), number.size()), false)
-        };
-        if field.lost_focus() || done {
-            if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && let Ok(v) = text.trim().replace(',', ".").parse::<f32>() && v.is_finite() {
+    let read = |text: &str| text.trim().replace(',', ".").parse::<f32>().ok().filter(|v| v.is_finite());
+    if let Some((_, text)) = typing.as_mut().filter(|t| t.0 == edit) {
+        let field = ui.new_child(egui::UiBuilder::new().max_rect(number)).add_sized(number.size(), egui::TextEdit::singleline(text).font(theme::text(16.0)).align(Align2::CENTER_CENTER).margin(vec2(6.0, 4.0)));
+        if field.lost_focus() {
+            if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && let Some(v) = read(text) {
                 change = Some(Change::Typed(v));
             }
             *typing = None;
-            crate::digits(false);
         } else {
             field.request_focus();
         }
@@ -186,8 +193,16 @@ pub fn row(ui: &mut Ui, id: Id, value: f32, row: Row, typing: &mut Typing) -> Op
         let label = format!("{}{}", shown.round(), row.suffix);
         ui.painter().text(number.center(), Align2::CENTER_CENTER, &label, theme::bold(14.5), INK);
         if r.clicked() {
-            *typing = Some((edit, format!("{}", shown.round())));
-            crate::digits(true);
+            if phone::here(ui) {
+                let unit = row.suffix.trim();
+                let label = if unit.is_empty() { row.label.to_string() } else { format!("{}, {unit}", row.label) };
+                phone::open(edit, &label, &format!("{}", shown.round()), phone::Kind::Number);
+            } else {
+                *typing = Some((edit, format!("{}", shown.round())));
+            }
+        }
+        if let Some((text, true)) = phone::typed(edit) && let Some(v) = read(&text) {
+            change = Some(Change::Typed(v));
         }
     }
 

@@ -386,7 +386,7 @@ impl App {
                 }
             }
             if self.saved.precise {
-                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Найти ползунок").desired_width(f32::INFINITY).margin(vec2(12.0, 9.0)));
+                widgets::field(ui, Id::unique("search"), &mut self.search, "Найти ползунок", 1, f32::INFINITY);
             }
         }); }
         egui::ScrollArea::vertical().id_salt(("panel", self.tab)).auto_shrink(false).show(ui, |ui| {

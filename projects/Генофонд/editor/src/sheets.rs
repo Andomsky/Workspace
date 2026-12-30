@@ -1,6 +1,7 @@
 //! Окна поверх редактора: история, персонажи, новый ген.
 
 use crate::app::{App, Sweep, heading, note, plural};
+use crate::phone;
 use crate::theme::{self, INK, MUTED, PANEL};
 use crate::widgets::{self, Change, Icon, Row};
 use eframe::egui::{self, Align2, Id, Ui, vec2};
@@ -102,8 +103,8 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.label("Имя");
             ui.horizontal(|ui| {
-                let field = egui::TextEdit::singleline(&mut self.saved.person.name).desired_width(ui.available_width() - 120.0).margin(vec2(12.0, 9.0));
-                ui.add(field);
+                let width = ui.available_width() - 120.0;
+                widgets::field(ui, Id::unique("person name"), &mut self.saved.person.name, "Имя персонажа", 1, width);
                 if ui.button("Сохранить").clicked() {
                     let person = self.saved.person.clone();
                     match self.saved.people.iter_mut().find(|p| p.name == person.name) {
@@ -138,7 +139,7 @@ impl App {
                 ui.ctx().copy_text(code::encode(&self.saved.person));
                 self.say(ui.ctx(), "Код скопирован");
             }
-            ui.add(egui::TextEdit::multiline(&mut self.files.code).hint_text("Вставьте код сюда").desired_rows(2).desired_width(f32::INFINITY));
+            widgets::field(ui, Id::unique("person code"), &mut self.files.code, "Вставьте код сюда", 2, f32::INFINITY);
             if !self.files.code.trim().is_empty() && ui.button("Загрузить по коду").clicked() {
                 match code::decode(&self.files.code) {
                     Ok(p) => {
@@ -171,7 +172,7 @@ impl App {
                 ui.ctx().copy_text(self.saved.library.to_json());
                 self.say(ui.ctx(), "Гены скопированы");
             }
-            ui.add(egui::TextEdit::multiline(&mut self.files.genes).hint_text("Вставьте скопированные гены").desired_rows(2).desired_width(f32::INFINITY));
+            widgets::field(ui, Id::unique("gene code"), &mut self.files.genes, "Вставьте скопированные гены", 2, f32::INFINITY);
             if !self.files.genes.trim().is_empty() && ui.button("Добавить гены").clicked() {
                 match self.saved.library.import(&self.files.genes) {
                     Ok(n) => {
@@ -255,8 +256,8 @@ impl App {
         let part = *part;
         let base = if part.has_base() { " Вместе с основой народа, поэтому на другом человеке черта будет такой же." } else { "" };
         note(ui, &format!("Сохранит «{}» под одним именем.{base}", part.name()));
-        let field = ui.add(egui::TextEdit::singleline(name).hint_text(if part == Part::Training { "Имя типа" } else { "Имя гена" }).desired_width(f32::INFINITY).margin(vec2(12.0, 9.0)));
-        if name.is_empty() && !field.has_focus() {
+        let field = widgets::field(ui, Id::unique("gene name"), name, if part == Part::Training { "Имя типа" } else { "Имя гена" }, 1, f32::INFINITY);
+        if name.is_empty() && !field.has_focus() && !phone::here(ui) {
             field.request_focus();
         }
         let taken = self.saved.library.of(part).any(|g| g.name == name.trim());
