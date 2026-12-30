@@ -825,9 +825,11 @@ fn cords(q: vec3f, foot: bool) -> f32 {
         if (off < near.x) { near = vec2f(off, near.x); along = t; } else { near.y = min(near.y, off); }
     }
     // Гребень над сухожилием и впадина посередине между двумя соседними.
-    let ridge = exp(-pow(near.x / select(0.026, 0.020, foot), 2.0));
+    // Уже двух пикселей гребень рисовать нельзя: он распадался на пунктир, как стежки.
+    let ridge = exp(-pow(near.x / select(0.044, 0.034, foot), 2.0));
     let hollow = smoothstep(0.40, 0.95, near.x / max(near.y, 0.001)) * smoothstep(0.10, 0.05, near.x);
-    return (0.011 * ridge - 0.013 * hollow) * smoothstep(0.12, 0.45, along) * (1.0 - 0.7 * smoothstep(0.86, 1.0, along));
+    // У запястья сухожилия сходятся: там они сливаются, а не идут частоколом.
+    return (0.012 * ridge - 0.012 * hollow) * smoothstep(0.075, 0.135, near.x + near.y) * smoothstep(0.12, 0.45, along) * (1.0 - 0.7 * smoothstep(0.86, 1.0, along));
 }
 
 /// Линии ладони (жизни, ума, сердца) и сгибы пальцев: 1 на самой линии. Кожа там всегда складывается в одном месте.
@@ -1004,20 +1006,8 @@ fn body_skin(p: vec3f, at: vec2f, base: vec3f, normal: ptr<function, vec3f>) -> 
         let vein = smoothstep(0.90, 0.985, crease(p, side, 1.5, 7.5)) * (0.9 * place.hand + 0.45 * place.forearm + 0.55 * place.foot + 0.15 * place.shin);
         let back = mix(1.0, smoothstep(-0.03, 0.05, dot(q - WRIST, HAND_BACK)), place.hand);
         color *= mix(vec3f(1.0), vec3f(0.66, 0.74, 0.84), vein * back * bony);
-        // Тыльная сторона ладони: сухожилия светлее, между ними впадины.
+        // Складки кожи на костяшках. Сухожилия и впадины между ними: cords.
         if (place.hand > 0.1) {
-            var tips = array(vec3f(4.90, 1.72, 2.58), vec3f(5.02, 1.65, 2.45), vec3f(5.07, 1.57, 2.31), vec3f(5.10, 1.47, 2.16));
-            var near = 9.0;
-            var along = 0.0;
-            for (var i = 0; i < 4; i++) {
-                let way = tips[i] - WRIST;
-                let t = dot(q - WRIST, way) / dot(way, way);
-                let off = distance(q - HAND_BACK * dot(q - WRIST, HAND_BACK), WRIST + way * t);
-                if (off < near) { near = off; along = t; }
-            }
-            let hollow = smoothstep(0.028, 0.062, near) * smoothstep(0.15, 0.40, along) * (1.0 - smoothstep(0.88, 1.0, along)) * back;
-            color *= mix(vec3f(1.0), vec3f(0.62, 0.52, 0.48), hollow * min(bony, 1.0) * 0.75);
-            color *= mix(vec3f(1.0), vec3f(1.08, 1.05, 1.02), (1.0 - smoothstep(0.012, 0.030, near)) * back * min(bony, 1.0) * smoothstep(0.1, 0.3, along));
             color *= mix(vec3f(1.0), vec3f(0.72, 0.60, 0.55), place.knuckle * step(0.55, crease(p, place.axis, 2.0, 20.0)) * min(old, 1.0) * 0.7);
         }
         dry = min(old, 1.0);
@@ -1241,7 +1231,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let foot = q.y < 0.0;
         let bony = clamp(0.16 + 0.85 * scene.flesh.x + 0.45 * scene.age.w, 0.0, 1.25) * (1.0 - 0.9 * scene.boots.w);
         let above = select(smoothstep(0.02, 0.10, dot(q - WRIST, HAND_BACK)), smoothstep(-8.02, -7.95, q.y), foot);
-        let e = 0.009;
+        let e = 0.016;
         let here = cords(q, foot);
         let mirrored = vec3f(sign(p.x), 1.0, 1.0);
         let slope = vec3f(cords(q + vec3f(e, 0.0, 0.0), foot), cords(q + vec3f(0.0, e, 0.0), foot), cords(q + vec3f(0.0, 0.0, e), foot)) - here;

@@ -179,6 +179,21 @@ def arms():
     sheet("руки", shots, 8, (220, 400), names)
 
 
+def ends():
+    """Кисти и ступни крупно: костяшки, ногти, сухожилия, слои под кожей."""
+    bare = lambda *a, **k: person(*a, moles=0, freckles=0, **k)
+    people = [(bare("male", 30, 2, "crop", weight=45), "мужчина, 30 лет"), (bare("female", 28, 2, "bun", weight=42), "женщина, 28 лет"), (bare("male", 30, 0, "shortafro", weight=8), "худой"),
+              (bare("female", 35, 1, "bun", weight=92), "полная"), (bare("male", 82, 2, "crop", weight=30), "82 года")]
+    high = {"полная": 5, "женщина, 28 лет": 2}
+    shots, names = [], []
+    for yaw, zoom, lift, pan, pitch in ((90, 6.2, -10, -4, 0), (180, 6.2, -10, 27, 0), (-28, 4.4, -82, -4, 24)):
+        for who, name in people:
+            aside = pan + (5 if name == "полная" and yaw == 180 else 0)
+            shots.append({"person": who, "view": "body", "yaw": yaw, "zoom": zoom, "lift": lift + (high.get(name, 0) if yaw >= 0 else 0), "pan": aside, "pitch": pitch, "linen": True})
+            names.append(name if yaw == 90 else "")
+    sheet("кисти-и-ступни", shots, 5, (320, 300), names)
+
+
 def lips():
     shots, names = [], []
     for k, (name, values) in enumerate(templates("Mouth") + [("обычные мужские", {})]):
@@ -287,7 +302,7 @@ def crowd():
     sheet("случайные-люди-стало", [{"random": 300 + i, "people": k, "zoom": 0.86, "lift": -0.8, "yaw": 12} for k in (2, 1, 0) for i in range(9)], 9, (175, 205))
 
 
-ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "руки": arms, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
+ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "руки": arms, "кисти-и-ступни": ends, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
        "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd, "тело-по-слоям": layers, "альбинизм-и-косоглазие": rare}
 
 if __name__ == "__main__":
