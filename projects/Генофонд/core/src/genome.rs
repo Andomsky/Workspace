@@ -332,7 +332,7 @@ pub struct Dispute {
     pub back: Roll,
 }
 
-/// Вид черты, который был у предка, но ни одной его копии у родителей уже нет.
+/// Кусок черты, который предок отдаёт новорождённому сам, через голову родителя.
 pub struct Echo<'a> {
     pub part: Part,
     /// Гены этого предка.
@@ -357,8 +357,8 @@ const SHIFT: f32 = 0.05;
 /// стирает 9,5% разнообразия копии, и ровно столько же возвращает мутация, √(0,641 · (1 − 0,95² − 0,05²)). Поэтому народ не беднеет и не
 /// расползается. На ползунках это обычно в пределах 5 единиц, как и решил владелец.
 const MUTATION: f32 = 0.247;
-/// Ген не вымывается из рода совсем. Вид черты, который был у предка, но ни одной его копии у родителей уже нет, всё равно достаётся
-/// ребёнку с таким шансом (решение владельца, 02.01.2027). Это столько же, сколько обычным путём доходит через десять поколений: 1/1024.
+/// Ген не вымывается из рода совсем: вид черты, который был у предка, а у родителей ни одной его копии уже нет, достаётся ребёнку не реже
+/// (решение владельца, 02.01.2027). Это дно: чем ближе носитель, тем шанс больше, см. `lineage::elders`.
 pub const ECHO: f32 = 0.001;
 /// Какую часть разброса облысения даёт X-хромосома: 12% (Пирасту, 2017).
 const BALD_X: f32 = 0.35;
@@ -547,9 +547,8 @@ impl Genome {
         Genome::child_with(mother, mothers, father, fathers, &[], random, |_| {})
     }
 
-    /// То же, но ещё смотрим на род: `lost` это виды, которые в нём были и ни в одной копии родителей не остались. Каждый спор предков
-    /// попадает в `log`.
-    pub fn child_with(mother: &Genome, mothers: [i32; 2], father: &Genome, fathers: [i32; 2], lost: &[Echo], random: &mut Random, mut log: impl FnMut(Dispute)) -> Genome {
+    /// То же, но кое-что приходит прямо от предков: `elders` это куски, которые они отдают этому ребёнку. Каждый спор предков попадает в `log`.
+    pub fn child_with(mother: &Genome, mothers: [i32; 2], father: &Genome, fathers: [i32; 2], elders: &[Echo], random: &mut Random, mut log: impl FnMut(Dispute)) -> Genome {
         let (m, f) = (mother.give(Sex::Female, mothers, random, &mut log), father.give(Sex::Male, fathers, random, &mut log));
         let mut genome = Genome {
             pairs: m.alleles.into_iter().zip(f.alleles).map(|(a, b)| [a, b]).collect(),
@@ -557,38 +556,32 @@ impl Genome {
             broken: std::array::from_fn(|g| [m.broken[g], f.broken[g]]),
             bald: [m.bald, f.bald],
         };
-        for echo in lost {
-            if random.range(0.0, 1.0) < ECHO {
-                genome.recall(echo, random);
-            }
-        }
+        elders.iter().for_each(|echo| genome.recall(echo, random));
         genome
     }
 
-    /// Древний ген доходит через весь род и по дороге перемешивается: после n поколений от него остаётся кусок в n раз короче, остальное
-    /// в нём от предков противоположной линии. Поэтому у двух белых ребёнок не станет чёрным, но может выйти смуглым.
+    /// Чистым ген предка не приходит. Чем он дальше, тем короче уцелевший кусок: после n поколений один ген черты наверняка, а каждый из
+    /// остальных с шансом 1/n. И это одна копия из двух, вторая от другого родителя. Поэтому у двух белых с чёрным предком ребёнок не
+    /// станет чёрным, но может выйти смуглым.
     fn recall(&mut self, echo: &Echo, random: &mut Random) {
-        let (pure, copy) = (1.0 / echo.back.max(1) as f32, (random.next() % 2) as usize);
-        for ((locus, pair), old) in LOCI.iter().zip(&mut self.pairs).zip(&echo.genes.pairs).filter(|((l, _), _)| l.part == echo.part) {
-            let (old, other) = (&old[copy], pair[1 - echo.side].clone());
-            pair[echo.side] = Allele {
-                values: locus.sliders.iter().zip(old.values.iter().zip(&other.values)).map(|(s, (a, b))| {
-                    if is_kind(*s) { if random.range(0.0, 1.0) < pure { *a } else { *b } } else { b + pure * (a - b) }
-                }).collect(),
-                base: std::array::from_fn(|k| other.base[k] + pure * (old.base[k] - other.base[k])),
-                from: old.from,
-            };
+        let (left, copy) = (1.0 / echo.back.max(1) as f32, (random.next() % 2) as usize);
+        let ours: Vec<usize> = (0..LOCI.len()).filter(|k| LOCI[*k].part == echo.part).collect();
+        let sure = ours.get((random.next() % ours.len().max(1) as u64) as usize).copied();
+        for k in ours {
+            if Some(k) == sure || random.range(0.0, 1.0) < left {
+                self.pairs[k][echo.side] = echo.genes.pairs[k][copy].clone();
+            }
         }
-        // Крупные гены цвета не смешиваются: каждый либо уцелел в этом куске, либо нет.
+        // Крупные гены цвета лежат в других местах, и каждый уцелел или нет сам по себе.
         if matches!(echo.part, Part::SkinTone | Part::HairColor | Part::EyeColor) {
             for (own, old) in self.pigment.0.iter_mut().zip(echo.genes.pigment.0) {
-                if random.range(0.0, 1.0) < pure {
+                if random.range(0.0, 1.0) < left {
                     own[echo.side] = old[copy];
                 }
             }
         }
-        if echo.part == Part::Balding {
-            self.bald[echo.side] += pure * (echo.genes.bald[copy] - self.bald[echo.side]);
+        if echo.part == Part::Balding && random.range(0.0, 1.0) < left {
+            self.bald[echo.side] = echo.genes.bald[copy];
         }
     }
 }
@@ -824,36 +817,18 @@ mod tests {
         let mut random = Random::new(31);
         let (african, pale) = (settlers(20, pure(0), &mut random), settlers(60, pure(2), &mut random));
         let tone = |back: usize, random: &mut Random| {
-            let kids: Vec<f32> = (0..1200).map(|i| {
+            let kids: Vec<f32> = (0..1500).map(|i| {
                 let (m, f) = (&pale[i % 30], &pale[30 + (i / 30) % 30]);
-                let mut genes = Genome::child(&m.1, LEVEL, &f.1, LEVEL, random);
-                if back > 0 {
-                    genes.recall(&Echo { part: Part::SkinTone, genes: &african[i % 20].1, back, side: i % 2 }, random);
-                }
-                genes.grow(Sex::Female, 30.0, random).get(Slider::SkinTone)
+                let elders = [Echo { part: Part::SkinTone, genes: &african[i % 20].1, back, side: i % 2 }];
+                Genome::child_with(&m.1, LEVEL, &f.1, LEVEL, if back > 0 { &elders } else { &[] }, random, |_| {}).grow(Sex::Female, 30.0, random).get(Slider::SkinTone)
             }).collect();
             kids.iter().sum::<f32>() / kids.len() as f32
         };
         let (usual, black) = (tone(0, &mut random), african.iter().map(|o| o.0.get(Slider::SkinTone)).sum::<f32>() / 20.0);
-        let darker = [2, 3, 4, 8].map(|back| (usual - tone(back, &mut random)) / (usual - black));
-        println!("обычный тон {usual:.0}, у предка {black:.0}; ребёнок темнее на долю пути {darker:?}");
-        assert!(darker[0] < 0.40 && darker[0] > 0.10, "внук чёрного деда у двух белых: {darker:?}");
-        assert!(darker[0] > darker[1] && darker[1] > darker[2] && darker[2] > darker[3] && darker[3] > 0.0, "{darker:?}");
-    }
-
-    /// Ген не пропадает из рода совсем: вид, которого у родителей уже нет, приходит не реже одного раза на тысячу.
-    #[test]
-    fn a_lost_kind_still_comes_once_in_a_thousand() {
-        let mut random = Random::new(32);
-        let people = settlers(6, pure(2), &mut random);
-        let lost = [Part::Nose, Part::Eyes, Part::Face].map(|part| Echo { part, genes: &people[5].1, back: 4, side: 0 });
-        let count = 60_000;
-        let came = (0..count).filter(|_| {
-            let child = Genome::child_with(&people[0].1, LEVEL, &people[1].1, LEVEL, &lost, &mut random, |_| {});
-            child.pairs.iter().flatten().any(|a| a.from == people[5].1.pairs[0][0].from)
-        }).count();
-        let share = came as f32 / count as f32 / lost.len() as f32;
-        assert!((0.0008..0.0012).contains(&share), "древний ген приходит с шансом {:.3}%", share * 100.0);
+        let darker = [2, 3, 5, 10].map(|back| (usual - tone(back, &mut random)) / (usual - black));
+        println!("обычный тон {usual:.0}, у предка {black:.0}; ребёнок темнее на долю пути {darker:.2?}");
+        assert!(darker[0] < 0.50, "внук чёрного деда у двух белых: {darker:?}");
+        assert!(darker.windows(2).all(|w| w[0] > w[1]) && darker[3] > 0.05, "{darker:?}");
     }
 
     #[test]

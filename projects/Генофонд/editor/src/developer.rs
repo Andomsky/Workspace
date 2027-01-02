@@ -1,7 +1,7 @@
 //! Режим разработчика во вкладке «Семья»: каких детей ждать, чьи копии генов у человека, как спорили предки и что станет с народом
 //! через поколения. Всё считает ядро, здесь только показ.
 
-use crate::app::{App, note};
+use crate::app::{App, note, plural};
 use crate::theme::{self, ACCENT, INK, LINE, MUTED, RAISED};
 use crate::widgets;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Sense, Shape, Stroke, Ui, pos2, vec2};
@@ -10,6 +10,7 @@ use genofond_core::genome::{Dispute, LOCI};
 use genofond_core::random::Random;
 use genofond_core::stats::{self, Row, Summary};
 use genofond_core::{Family, Genome, Part, Person, Village, albinism, luck};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Цвета рядов и предков, всегда в этом порядке: соседние различимы и при цветовой слепоте.
 const SERIES: [Color32; 8] = [
@@ -21,6 +22,8 @@ const LABEL: f32 = 150.0;
 /// Сколько детей рождаем в уме и сколько поколений живёт деревня.
 const CHILDREN: usize = 400;
 const GENERATIONS: usize = 30;
+/// Сколько предков показывать в списке.
+const MOST_SHOWN: usize = 12;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Page {
@@ -37,14 +40,19 @@ struct Found {
     person: Person,
     genes: Genome,
     disputes: Option<Vec<Dispute>>,
+    /// Копии, которые пришли прямо от предка, через голову родителя: ген, сторона и чья копия.
+    direct: Vec<(usize, usize, Who)>,
 }
+
+/// У какой доли будущих детей есть хоть один ген этой черты от этого предка.
+type Sources = BTreeMap<Part, Vec<(Who, f32)>>;
 
 #[derive(Default)]
 pub struct Lab {
     page: Page,
     /// Какую строку сводки смотрим: волосы, глаза, нос и так далее.
     row: usize,
-    chances: Option<([Person; 2], Summary)>,
+    chances: Option<([Person; 2], Summary, Sources)>,
     found: Option<Found>,
     part: Option<Part>,
     /// Происхождение и размер деревни и сама деревня.
@@ -76,21 +84,47 @@ impl App {
         let both = [me, partner].map(|i| self.saved.family.people[&i].person.clone());
         if self.lab.chances.as_ref().is_none_or(|c| c.0 != both) {
             let Ok(children) = self.saved.family.chances(me, partner, CHILDREN, &mut Random::new(7)) else { return note(ui, "У этой пары детей быть не может.") };
-            self.lab.chances = Some((both, stats::of(&children)));
+            let summary = stats::of(children.iter().map(|(p, _)| p));
+            self.lab.chances = Some((both, summary, sources(children.iter().map(|(_, g)| g))));
         }
-        let Some((_, summary)) = &self.lab.chances else { return };
+        let Some((_, summary, sources)) = &self.lab.chances else { return };
         note(ui, &format!("Каких детей ждать этой паре: {CHILDREN} рождений в уме."));
         choose_row(ui, summary, &mut self.lab.row);
         bars(ui, &summary.rows[self.lab.row]);
         let tall = |k: usize| format!("{:.0} ± {:.0} см", summary.height[k].0, summary.height[k].1);
         note(ui, &format!("Рост дочерей {}, сыновей {}.", tall(0), tall(1)));
         note(ui, &format!("Редкое: {}.", rare(summary)));
+        let part = self.lab.part.unwrap_or(Part::Nose);
+        let whose = &sources[&part];
+        if whose.len() < 3 {
+            return;
+        }
+        ui.label(egui::RichText::new(format!("{}: чьи гены придут", part.name())).font(theme::bold(17.0)));
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let family = &self.saved.family;
+        for (id, share) in whose.iter().take(MOST_SHOWN) {
+            let who = if *id == me { "он сам" } else if *id == partner { "пара" } else { family.relation(me, *id).or_else(|| family.relation(partner, *id)).unwrap_or("предок") };
+            bar(ui, &format!("{}, {who}", name(family, *id)), *share, 1.0, SERIES[0]);
+        }
+        ui.spacing_mut().item_spacing.y = 14.0;
+        let rest = &whose[whose.len().min(MOST_SHOWN)..];
+        let more = rest.first().map_or(String::new(), |(_, most)| format!(" Ещё {} {}: у каждого не больше {}.", rest.len(), plural(rest.len(), "предок", "предка", "предков"), percent(*most)));
+        note(ui, &format!("У скольких детей будет хоть один ген этой черты от каждого предка. Чем дальше он в роду, тем реже, но меньше 0,1% шанс не бывает.{more}"));
+        note(ui, "Другая черта");
+        self.choose_part(ui);
+    }
+
+    fn choose_part(&mut self, ui: &mut Ui) {
+        let parts: Vec<(Part, &str)> = LOCI.chunks(4).map(|g| (g[0].part, g[0].part.name())).collect();
+        if let Some(other) = widgets::chips(ui, "gene part", &parts, Some(self.lab.part.unwrap_or(Part::Nose))) {
+            self.lab.part = Some(other);
+        }
     }
 
     fn find(&mut self, me: Who) {
         if self.lab.found.as_ref().is_none_or(|f| f.who != me || f.person != self.saved.person) {
-            let (genes, disputes) = (self.saved.family.genes(me), self.saved.family.disputes(me));
-            self.lab.found = Some(Found { who: me, person: self.saved.person.clone(), genes, disputes });
+            let (genes, disputes, direct) = (self.saved.family.genes(me), self.saved.family.disputes(me), self.saved.family.direct(me));
+            self.lab.found = Some(Found { who: me, person: self.saved.person.clone(), genes, disputes, direct });
         }
     }
 
@@ -172,15 +206,13 @@ impl App {
             let plus: [i32; 2] = std::array::from_fn(|k| elders.map_or(0, |e| luck::modifier(family.people[&e[k]].luck)));
             ui.spacing_mut().item_spacing.y = 4.0;
             for d in log.iter().filter(|d| d.side == side && LOCI[d.locus].part == part) {
-                dispute(ui, d, &who, plus);
+                let direct = found.direct.iter().find(|(locus, side, _)| (*locus, *side) == (d.locus, d.side)).map(|(_, _, id)| name(family, *id));
+                dispute(ui, d, &who, plus, direct);
             }
             ui.spacing_mut().item_spacing.y = 14.0;
         }
         note(ui, "Другая черта");
-        let parts: Vec<(Part, &str)> = LOCI.chunks(4).map(|g| (g[0].part, g[0].part.name())).collect();
-        if let Some(other) = widgets::chips(ui, "dispute part", &parts, Some(part)) {
-            self.lab.part = Some(other);
-        }
+        self.choose_part(ui);
     }
 
     /// Деревня на тридцать поколений вперёд: одно поколение за кадр, чтобы редактор не замирал.
@@ -227,21 +259,25 @@ fn mark(ui: &Ui, rect: egui::Rect, owners: &[Who], id: Who, family: &Family) {
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, letter, theme::bold(12.5), theme::PANEL);
 }
 
-fn dispute(ui: &mut Ui, d: &Dispute, who: &[String; 2], plus: [i32; 2]) {
+/// Один спор. `direct`: от кого копия пришла на самом деле, если дальний предок вмешался сам.
+fn dispute(ui: &mut Ui, d: &Dispute, who: &[String; 2], plus: [i32; 2], direct: Option<&str>) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
     ui.painter().rect_filled(rect, theme::ROUND, RAISED);
     let p = ui.painter();
     p.text(rect.left_top() + vec2(10.0, 5.0), Align2::LEFT_TOP, LOCI[d.locus].name(), theme::text(13.0), MUTED);
     let dice = |k: usize| { let roll = [d.roll.first, d.roll.second][k]; if plus[k] == 0 { roll.to_string() } else { format!("{roll}{:+}", plus[k]).replace('-', "−") } };
     let won = !d.roll.won as usize;
-    let style = |k: usize| if k == won { (theme::bold(14.5), INK) } else { (theme::text(14.5), MUTED) };
+    let style = |k: usize| if k == won && direct.is_none() { (theme::bold(14.5), INK) } else { (theme::text(14.5), MUTED) };
     let middle = rect.left() + rect.width() * 0.66;
     let (a, b) = (style(0), style(1));
     p.text(pos2(middle - 8.0, rect.top() + 4.0), Align2::RIGHT_TOP, format!("{}  {}", who[0], dice(0)), a.0, a.1);
     p.text(pos2(middle, rect.top() + 4.0), Align2::CENTER_TOP, ":", theme::text(14.5), MUTED);
     p.text(pos2(middle + 8.0, rect.top() + 4.0), Align2::LEFT_TOP, format!("{}  {}", dice(1), who[1]), b.0, b.1);
-    let back = format!("{}, второй бросок {} : {}, {}", who[1 - won], d.back.first, d.back.second, if d.back.won { "сдвиг 5%" } else { "без сдвига" });
-    p.text(pos2(rect.right() - 10.0, rect.bottom() - 4.0), Align2::RIGHT_BOTTOM, back, theme::text(12.0), if d.back.won { ACCENT } else { MUTED });
+    let back = direct.map_or_else(
+        || format!("{}, второй бросок {} : {}, {}", who[1 - won], d.back.first, d.back.second, if d.back.won { "сдвиг 5%" } else { "без сдвига" }),
+        |from| format!("этот ген пришёл прямо от предка: {from}"),
+    );
+    p.text(pos2(rect.right() - 10.0, rect.bottom() - 4.0), Align2::RIGHT_BOTTOM, back, theme::text(12.0), if d.back.won || direct.is_some() { ACCENT } else { MUTED });
 }
 
 fn height(s: &Summary) -> String {
@@ -266,14 +302,41 @@ fn bars(ui: &mut Ui, row: &Row) {
     let most = row.shares.first().map_or(1.0, |s| s.1).max(0.01);
     ui.spacing_mut().item_spacing.y = 4.0;
     for (name, share) in row.shares[..shown].iter().copied().chain((rest > 0.005).then_some(("остальные", rest))) {
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-        let (from, to) = (rect.left() + 140.0, rect.right() - 44.0);
-        ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, name, theme::text(14.0), INK);
-        let bar = egui::Rect::from_min_max(pos2(from, rect.center().y - 6.0), pos2(from + (to - from) * (share / most).min(1.0), rect.center().y + 6.0));
-        ui.painter().rect_filled(bar, CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 }, if name == "остальные" { LINE } else { SERIES[0] });
-        ui.painter().text(pos2(bar.right() + 6.0, rect.center().y), Align2::LEFT_CENTER, format!("{:.0}%", share * 100.0), theme::bold(13.5), INK);
+        bar(ui, name, share, most, if name == "остальные" { LINE } else { SERIES[0] });
     }
     ui.spacing_mut().item_spacing.y = 14.0;
+}
+
+/// Одна полоска: подпись, доля от самой длинной `most` и число.
+fn bar(ui: &mut Ui, name: &str, share: f32, most: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let (from, to) = (rect.left() + 140.0, rect.right() - 44.0);
+    let p = ui.painter();
+    let galley = p.layout_no_wrap(name.to_string(), theme::text(14.0), INK);
+    p.with_clip_rect(egui::Rect::from_min_max(rect.min, pos2(from - 4.0, rect.bottom()))).galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, INK);
+    let bar = egui::Rect::from_min_max(pos2(from, rect.center().y - 6.0), pos2(from + (to - from) * (share / most).min(1.0), rect.center().y + 6.0));
+    p.rect_filled(bar, CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 }, color);
+    p.text(pos2(bar.right() + 6.0, rect.center().y), Align2::LEFT_CENTER, percent(share), theme::bold(13.5), INK);
+}
+
+fn percent(share: f32) -> String {
+    if share < 0.0995 { format!("{:.1}%", share * 100.0).replace('.', ",") } else { format!("{:.0}%", share * 100.0) }
+}
+
+/// Чьи гены есть у этих детей: по каждой черте, от самых частых предков к редким.
+fn sources<'a>(children: impl Iterator<Item = &'a Genome>) -> Sources {
+    let (mut counts, mut all): (BTreeMap<(Part, Who), usize>, usize) = Default::default();
+    for genes in children {
+        all += 1;
+        for (loci, pairs) in LOCI.chunks(4).zip(genes.pairs.chunks(4)) {
+            let owners: BTreeSet<Who> = pairs.iter().flatten().map(|a| a.from).collect();
+            owners.into_iter().for_each(|id| *counts.entry((loci[0].part, id)).or_default() += 1);
+        }
+    }
+    let mut out = Sources::new();
+    counts.into_iter().for_each(|((part, id), n)| out.entry(part).or_default().push((id, n as f32 / all.max(1) as f32)));
+    out.values_mut().for_each(|list| list.sort_by(|a, b| b.1.total_cmp(&a.1)));
+    out
 }
 
 /// Доли по поколениям линиями. Ведём пальцем или мышью: подписи показывают числа этого поколения.

@@ -401,7 +401,7 @@ impl App {
         }
         ui.spacing_mut().item_spacing.y = 14.0;
         for (part, who) in &found.ancient {
-            note(ui, &format!("Древний ген: {}. Это от предка по имени {}, у родителей его уже не было. Так бывает раз на тысячу рождений, и доходит он ослабленным.", part.name().to_lowercase(), self.saved.family.people.get(who).map_or("", |r| r.person.name.as_str())));
+            note(ui, &format!("Древний ген: {}. Он от предка по имени {}, у родителей его уже не было.", part.name().to_lowercase(), self.saved.family.people.get(who).map_or("", |r| r.person.name.as_str())));
         }
         note(ui, "Нажмите на строку, и предок встанет рядом для сравнения.");
         self.likeness = Some(found);

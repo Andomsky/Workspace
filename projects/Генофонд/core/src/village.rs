@@ -2,8 +2,8 @@
 //! самого или на его родителя другого пола, и никогда близкую родню. У кого сколько детей, решает случай, а всего людей остаётся
 //! столько же. Ничего, кроме этого, на черты не давит: так видно, что делают сами гены.
 
-use crate::genome::{self, Echo, Genome};
-use crate::lineage::{self, Kinds, Lineage, Lost};
+use crate::genome::{self, ECHO, Echo, Genome};
+use crate::lineage::{self, Elder, Kinds, Lineage};
 use crate::luck;
 use crate::person::{Person, Sex};
 use crate::random::Random;
@@ -22,8 +22,8 @@ struct Villager {
 
 pub struct Village {
     people: Vec<Villager>,
-    /// Родители нынешних жителей: на них похож тот, кто нравится.
-    before: Vec<Person>,
+    /// Прошлые поколения, последнее в конце: родители нынешних жителей, дальше их деды. Родословную здесь уже не держим.
+    past: Vec<Vec<Villager>>,
     /// Стартовые жители: виды их черт и гены. От них пошли все копии, и древний ген берут тоже у них.
     founders: Vec<(Kinds, Genome)>,
     /// Сводка каждого поколения. Первая: стартовые жители.
@@ -34,6 +34,8 @@ pub struct Village {
 /// живых: рост у них связан на 0,23 (Стулп и др., 2017, 43 страны), остальное слабее.
 pub const MEET: usize = 6;
 pub const WHIM: f32 = 0.30;
+/// Сколько прошлых поколений помнить. Предок из более далёкого отдаёт что-то сам реже раза на тысячу, а это уже дно, `genome::ECHO`.
+const DEEP: usize = 4;
 
 impl Village {
     /// Новая деревня из стартовых жителей с такими предками.
@@ -47,7 +49,7 @@ impl Village {
             Villager { genes, look, luck: luck::at_birth(random), parents: None, elders: [luck::USUAL; 2], line }
         }).collect();
         let first = stats::of(people.iter().map(|v| &v.look));
-        Village { people, before: vec![], founders, history: vec![first] }
+        Village { people, past: vec![], founders, history: vec![first] }
     }
 
     pub fn people(&self) -> impl Iterator<Item = &Person> {
@@ -61,7 +63,7 @@ impl Village {
             return;
         }
         // Что было в роду каждой пары, а копий уже нет.
-        let lost: Vec<(Lineage, Vec<Lost>)> = couples.iter().map(|[m, f]| {
+        let lost: Vec<(Lineage, Vec<Elder<u32>>)> = couples.iter().map(|[m, f]| {
             let [m, f] = [&self.people[*m], &self.people[*f]];
             (Lineage::child(&m.line, &f.line), Lineage::lost([(&m.line, &m.genes), (&f.line, &f.genes)], |who| self.founders.get(who as usize).map(|f| &f.0)))
         }).collect();
@@ -69,13 +71,25 @@ impl Village {
             let pair = (random.next() % couples.len() as u64) as usize;
             let ([m, f], (line, lost)) = (couples[pair], &lost[pair]);
             let (mother, father) = (&self.people[m], &self.people[f]);
-            let ancient: Vec<Echo> = lost.iter().map(|l| Echo { part: l.part, genes: &self.founders[l.who as usize].1, back: l.back, side: l.side }).collect();
-            let genes = Genome::child_with(&mother.genes, mother.elders, &father.genes, father.elders, &ancient, random, |_| {});
+            let elders = lineage::elders([(0, m), (0, f)], |(ago, i)| self.who(ago, i).parents.filter(|_| ago < self.past.len()).map(|p| p.map(|i| (ago + 1, i))), random);
+            let mut pieces: Vec<Echo> = elders.iter().map(|e| Echo { part: e.part, genes: &self.who(e.who.0, e.who.1).genes, back: e.back, side: e.side }).collect();
+            pieces.extend(lost.iter().filter(|_| random.range(0.0, 1.0) < ECHO).map(|e| Echo { part: e.part, genes: &self.founders[e.who as usize].1, back: e.back, side: e.side }));
+            let genes = Genome::child_with(&mother.genes, mother.elders, &father.genes, father.elders, &pieces, random, |_| {});
             let sex = *random.pick(&[Sex::Female, Sex::Male]);
             Villager { look: genes.grow(sex, 30.0, random), genes, luck: luck::at_birth(random), parents: Some([m, f]), elders: [mother.luck, father.luck], line: line.clone() }
         }).collect();
-        self.before = std::mem::replace(&mut self.people, born).into_iter().map(|v| v.look).collect();
+        let mut gone = std::mem::replace(&mut self.people, born);
+        gone.iter_mut().for_each(|v| v.line = Lineage::default());
+        self.past.push(gone);
+        if self.past.len() > DEEP {
+            self.past.remove(0);
+        }
         self.history.push(stats::of(self.people.iter().map(|v| &v.look)));
+    }
+
+    /// Житель столько поколений назад. Ноль: нынешнее поколение.
+    fn who(&self, ago: usize, i: usize) -> &Villager {
+        if ago == 0 { &self.people[i] } else { &self.past[self.past.len() - ago][i] }
     }
 
     /// Пары: каждый с одним. Родным братьям и сёстрам, в том числе сводным, ищем другую пару.
@@ -110,7 +124,7 @@ impl Village {
     fn taste(&self, who: usize, random: &mut Random) -> &Person {
         let me = &self.people[who];
         match me.parents {
-            Some(parents) if random.next() % 2 == 0 => &self.before[parents[(me.look.sex == Sex::Female) as usize]],
+            Some(parents) if random.next() % 2 == 0 => &self.who(1, parents[(me.look.sex == Sex::Female) as usize]).look,
             _ => &me.look,
         }
     }

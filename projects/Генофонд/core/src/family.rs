@@ -2,8 +2,8 @@
 //! детей, это просто несколько отдельных семей.
 
 use crate::code;
-use crate::genome::{self, Dispute, Echo, Genome, LOCI};
-use crate::lineage::{self, Kinds, Lineage, Lost};
+use crate::genome::{self, Dispute, ECHO, Echo, Genome, LOCI};
+use crate::lineage::{self, Elder, Kinds, Lineage};
 use crate::luck;
 use crate::names;
 use crate::parts::Part;
@@ -267,9 +267,8 @@ impl Family {
 
     /// Рождение: обычно один ребёнок, изредка двойня. Возвращает номера детей. `age`: в каком возрасте их показать.
     pub fn born(&mut self, a: Id, b: Id, age: f32, random: &mut Random) -> Result<Vec<Id>, Refusal> {
-        let parents @ [mother, father] = self.couple(a, b)?;
-        let (hers, his, share) = (self.genes(mother), self.genes(father), self.people[&mother].person.ancestry);
-        let ancient = self.ancient_genes(parents);
+        let parents = self.couple(a, b)?;
+        let (roots, share) = (self.roots(parents), self.people[&parents[0]].person.ancestry);
         let twins = random.range(0.0, 1.0);
         let identical = twins < IDENTICAL;
         let fraternal = !identical && twins < IDENTICAL + FRATERNAL.iter().zip(share).map(|(f, s)| f * s).sum::<f32>();
@@ -278,7 +277,7 @@ impl Family {
             let twin = kids.first().copied().filter(|_| identical);
             // Близнецы складываются из одного зерна, поэтому и гены, и пол у них одни.
             let seed = twin.map_or_else(|| random.next() as u32, |first| self.people[&first].seed);
-            let (genes, sex) = conceive(seed, &hers, self.elders(mother), &his, self.elders(father), &ancient, |_| {});
+            let (genes, sex) = roots.conceive(seed, |_| {});
             let mut person = genes.grow(sex, age, random);
             person.moles = self.moles(parents, random);
             random.live(&mut person);
@@ -293,8 +292,8 @@ impl Family {
         Ok(kids)
     }
 
-    /// Виды черт, которые были в роду этой пары, но ни у матери, ни у отца таких копий уже нет, и гены последнего носителя.
-    fn ancient_genes(&mut self, parents @ [mother, father]: [Id; 2]) -> Vec<(Lost, Genome)> {
+    /// Гены всего рода этой пары: от всех них новорождённому что-то может достаться.
+    fn roots(&mut self, parents @ [mother, father]: [Id; 2]) -> Roots {
         let all: BTreeSet<Id> = parents.iter().flat_map(|p| self.ancestors(*p).into_keys().chain([*p])).collect();
         let genes: BTreeMap<Id, Genome> = all.iter().map(|i| (*i, self.genes(*i))).collect();
         let kinds: BTreeMap<Id, Kinds> = all.iter().map(|i| (*i, lineage::kinds(&self.people[i].person))).collect();
@@ -311,40 +310,47 @@ impl Family {
             lines.insert(*id, line);
         }
         let lost = Lineage::lost([(&lines[&mother], &genes[&mother]), (&lines[&father], &genes[&father])], |who| kinds.get(&who));
-        lost.into_iter().map(|l| (l, genes[&l.who].clone())).collect()
+        Roots { parents, luck: parents.map(|i| self.elders(i)), above: all.iter().map(|i| (*i, self.people[i].parents)).collect(), genes, lost }
     }
 
-    /// Древние гены: какие части внешности достались человеку от предка, хотя у его родителей таких копий уже не было.
+    /// Копии, которые пришли человеку прямо от предка, через голову родителя: номер гена, сторона (0 матери, 1 отца) и чья это копия.
+    pub fn direct(&mut self, id: Id) -> Vec<(usize, usize, Id)> {
+        let Some(parents) = self.parents(id) else { return vec![] };
+        let (own, both) = (self.genes(id), parents.map(|i| self.genes(i)));
+        own.pairs.iter().enumerate().flat_map(|(k, pair)| [(k, 0, pair[0].from), (k, 1, pair[1].from)])
+            .filter(|(k, side, from)| *from != id && both[*side].pairs[*k].iter().all(|a| a.from != *from)).collect()
+    }
+
+    /// Древние гены: какие части внешности достались человеку от предка, хотя ни у матери, ни у отца ни одной такой копии уже не было.
     pub fn ancient(&mut self, id: Id) -> Vec<(Part, Id)> {
         let Some(parents) = self.parents(id) else { return vec![] };
-        let (own, [hers, his]) = (self.genes(id), parents.map(|i| self.genes(i)));
-        let mut out: Vec<(Part, Id)> = vec![];
-        for (k, (locus, pair)) in LOCI.iter().zip(&own.pairs).enumerate() {
-            let known = |who: Id| who == id || [&hers.pairs[k], &his.pairs[k]].into_iter().flatten().any(|a| a.from == who);
-            out.extend(pair.iter().filter(|a| !known(a.from)).map(|a| (locus.part, a.from)));
-        }
+        let both = parents.map(|i| self.genes(i));
+        let mut out: Vec<(Part, Id)> = self.direct(id).into_iter().map(|(k, _, from)| (LOCI[k].part, from)).filter(|(part, from)| {
+            !LOCI.iter().enumerate().any(|(k, l)| l.part == *part && both.iter().any(|g| g.pairs[k].iter().any(|a| a.from == *from)))
+        }).collect();
+        out.sort();
         out.dedup();
         out
     }
 
     /// Каких детей ждать этой паре: рождаем их в уме столько раз. В семью они не попадают.
-    pub fn chances(&mut self, a: Id, b: Id, count: usize, random: &mut Random) -> Result<Vec<Person>, Refusal> {
-        let [mother, father] = self.couple(a, b)?;
-        let (hers, his, ancient) = (self.genes(mother), self.genes(father), self.ancient_genes([mother, father]));
+    pub fn chances(&mut self, a: Id, b: Id, count: usize, random: &mut Random) -> Result<Vec<(Person, Genome)>, Refusal> {
+        let parents = self.couple(a, b)?;
+        let roots = self.roots(parents);
         Ok((0..count).map(|_| {
-            let (genes, sex) = conceive(random.next() as u32, &hers, self.elders(mother), &his, self.elders(father), &ancient, |_| {});
-            genes.grow(sex, 30.0, random)
+            let (genes, sex) = roots.conceive(random.next() as u32, |_| {});
+            (genes.grow(sex, 30.0, random), genes)
         }).collect())
     }
 
     /// Все споры предков за гены этого человека, как они прошли при рождении. None: родителей мы не знаем или одного из них с тех пор
     /// изменили руками, и повторить броски нельзя.
     pub fn disputes(&mut self, id: Id) -> Option<Vec<Dispute>> {
-        let [mother, father] = self.parents(id)?;
-        let (hers, his, ancient) = (self.genes(mother), self.genes(father), self.ancient_genes([mother, father]));
+        let parents = self.parents(id)?;
+        let roots = self.roots(parents);
         let r = &self.people[&id];
         let mut log = vec![];
-        let (genes, _) = conceive(r.seed, &hers, self.elders(mother), &his, self.elders(father), &ancient, |d| log.push(d));
+        let (genes, _) = roots.conceive(r.seed, |d| log.push(d));
         let born = r.genes.as_ref()?;
         let same = genes.pigment == born.pigment && genes.pairs.iter().flatten().zip(born.pairs.iter().flatten()).all(|(a, b)| a.from == b.from && a.values.iter().zip(&b.values).all(|(x, y)| (x - y).abs() < 0.2));
         same.then_some(log)
@@ -409,12 +415,28 @@ impl Family {
     }
 }
 
-/// Гены и пол ребёнка. Всё решает зерно: с тем же зерном сложится тот же человек.
-fn conceive(seed: u32, mother: &Genome, mothers: [i32; 2], father: &Genome, fathers: [i32; 2], ancient: &[(Lost, Genome)], log: impl FnMut(Dispute)) -> (Genome, Sex) {
-    let mut random = Random::new(seed as u64);
-    let sex = if random.range(0.0, 1.0) < BOYS { Sex::Male } else { Sex::Female };
-    let lost: Vec<Echo> = ancient.iter().map(|(l, genes)| Echo { part: l.part, genes, back: l.back, side: l.side }).collect();
-    (Genome::child_with(mother, mothers, father, fathers, &lost, &mut random, log), sex)
+/// Всё, из чего складываются дети одной пары.
+struct Roots {
+    parents: [Id; 2],
+    /// Удача деда и бабушки по матери и по отцу: они спорят за каждую копию.
+    luck: [[i32; 2]; 2],
+    above: BTreeMap<Id, Option<[Id; 2]>>,
+    genes: BTreeMap<Id, Genome>,
+    /// Виды черт, которые в роду были, а у этой пары ни одной такой копии уже нет.
+    lost: Vec<Elder<Id>>,
+}
+
+impl Roots {
+    /// Зачатие: от одного зерна всегда один и тот же ребёнок.
+    fn conceive(&self, seed: u32, log: impl FnMut(Dispute)) -> (Genome, Sex) {
+        let mut random = Random::new(seed as u64);
+        let sex = if random.range(0.0, 1.0) < BOYS { Sex::Male } else { Sex::Female };
+        let mut elders = lineage::elders(self.parents, |i| self.above[&i], &mut random);
+        elders.extend(self.lost.iter().filter(|_| random.range(0.0, 1.0) < ECHO));
+        let pieces: Vec<Echo> = elders.iter().map(|e| Echo { part: e.part, genes: &self.genes[&e.who], back: e.back, side: e.side }).collect();
+        let [hers, his] = self.parents.map(|i| &self.genes[&i]);
+        (Genome::child_with(hers, self.luck[0], his, self.luck[1], &pieces, &mut random, log), sex)
+    }
 }
 
 /// По этому зерну находим гены и удачу человека без предков: имя, возраст и одежда на них не влияют.
@@ -675,12 +697,40 @@ mod tests {
         assert!(family.disputes(son).is_none(), "мать изменили, и броски не повторить");
     }
 
+    /// Доля новорождённых, у которых есть хоть один ген носа от предка, который стоит в роду на столько поколений выше. В каждом поколении
+    /// потомок находит пару со стороны.
+    fn reach(seed: u64, far: usize, count: usize) -> Vec<f32> {
+        let mut random = Random::new(seed);
+        let mut family = Family::default();
+        let first = person(&mut random, Sex::Male, EUROPEAN);
+        let (root, mut heir) = (family.settle(first), 0);
+        (0..far).map(|_| {
+            let other = if family.people[&heir].person.sex == Sex::Male { Sex::Female } else { Sex::Male };
+            let stranger = person(&mut random, other, EUROPEAN);
+            let spouse = family.settle(stranger);
+            let kids = family.chances(heir, spouse, count, &mut random).unwrap();
+            heir = family.born(heir, spouse, 30.0, &mut random).unwrap()[0];
+            kids.iter().filter(|(_, g)| LOCI.iter().zip(&g.pairs).any(|(l, pair)| l.part == Part::Nose && pair.iter().any(|a| a.from == root))).count() as f32 / count as f32
+        }).collect()
+    }
+
+    /// Чем дальше носитель гена в родовом дереве, тем реже у новорождённого есть хоть один его ген (слова владельца, 02.01.2027).
+    #[test]
+    fn a_farther_ancestor_shows_up_less_often() {
+        let far = 7;
+        let all: Vec<Vec<f32>> = (0..60).map(|seed| reach(seed, far, 30)).collect();
+        let mean: Vec<f32> = (0..far).map(|n| all.iter().map(|s| s[n]).sum::<f32>() / all.len() as f32).collect();
+        println!("есть хоть один ген носа от предка на столько поколений выше: {mean:.3?}");
+        assert!(mean[0] > 0.999 && mean.windows(2).all(|w| w[1] < 0.95 * w[0]), "{mean:.3?}");
+        assert!((0.60..0.85).contains(&mean[2]) && mean[6] < 0.20, "прадед и предок в седьмом поколении: {mean:.3?}");
+    }
+
     #[test]
     fn chances_match_the_children_who_are_born() {
         let mut random = Random::new(15);
         let mut family = couple(&mut random);
         let people = family.people.len();
-        let all = family.chances(0, 1, 600, &mut random).unwrap();
+        let all: Vec<Person> = family.chances(0, 1, 600, &mut random).unwrap().into_iter().map(|(p, _)| p).collect();
         assert_eq!((all.len(), family.people.len()), (600, people));
         let mean = |p: &[Person], s: Slider| p.iter().map(|p| p.get(s)).sum::<f32>() / p.len() as f32;
         let born: Vec<Person> = (0..600).map(|_| { let id = family.born(0, 1, 30.0, &mut random).unwrap()[0]; family.people[&id].person.clone() }).collect();

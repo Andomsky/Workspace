@@ -1,11 +1,15 @@
-//! Родословная видов. У каждой черты есть виды: римский нос, миндалевидные глаза. Здесь помним, какие из них были в роду и кто из
-//! предков был таким, даже если ни одной копии этого гена у родителей уже не осталось: такой ген не пропадает совсем
-//! (решение владельца, 02.01.2027).
+//! Родословная: что новорождённому достаётся от предков дальше родителей.
+//!
+//! Обычно ген идёт вниз по роду сам, от родителя к ребёнку, и до потомка через n поколений доходит с шансом 1/2ⁿ. Сверх того каждый предок
+//! может отдать кусок своей черты прямо новорождённому, и чем дальше он в родовом дереве, тем реже (`elders`). А вид черты, который в роду
+//! был и ни в одной копии у родителей не остался, не пропадает совсем: он помнится в `Lineage` и приходит не реже одного раза на тысячу.
+//! Решение владельца, 02.01.2027.
 
 use crate::genes;
 use crate::genome::{Genome, LOCI};
 use crate::parts::Part;
 use crate::person::Person;
+use crate::random::Random;
 use std::collections::BTreeSet;
 
 /// Виды всех черт одного человека, по номеру на каждую часть из `Part::ALL`.
@@ -24,18 +28,41 @@ struct Carrier {
 }
 
 /// Какие виды каждой черты были в роду человека. Помним ближайшего носителя.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct Lineage(Vec<Vec<Carrier>>);
 
-/// Ген, который был в роду, но обычным путём до ребёнка уже не дойдёт.
+/// Предок, который отдаёт новорождённому кусок черты сам, через голову родителя.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Lost {
+pub struct Elder<T> {
     pub part: Part,
-    pub who: u32,
+    pub who: T,
     /// Сколько поколений до него от ребёнка: дед 2, прадед 3.
     pub back: usize,
     /// По чьей линии он предок: 0 матери, 1 отца.
     pub side: usize,
+}
+
+/// Кто из предков вмешается в это рождение. Учитываются все, кого мы знаем. Дед отдаёт кусок каждой черты с шансом 1/16, прадед 1/64, и так
+/// вчетверо реже с каждым поколением. Предков там вдвое больше, поэтому на всё поколение шанс падает вдвое. Ген при этом берётся любой, а не
+/// только редкий: иначе редкое множилось бы и народ менялся.
+pub fn elders<T: Copy>(parents: [T; 2], above: impl Fn(T) -> Option<[T; 2]>, random: &mut Random) -> Vec<Elder<T>> {
+    let mut out = vec![];
+    for part in Part::ALL.into_iter().filter(|p| *p != Part::Albinism) {
+        for (side, parent) in parents.into_iter().enumerate() {
+            if random.next() % 4 > 0 {
+                continue;
+            }
+            let (mut who, mut back) = (parent, 1);
+            while let Some(up) = above(who) {
+                (who, back) = (up[(random.next() % 2) as usize], back + 1);
+                if random.next() % 2 == 0 {
+                    out.push(Elder { part, who, back, side });
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 impl Lineage {
@@ -60,15 +87,16 @@ impl Lineage {
         }).collect())
     }
 
-    /// Что было в роду этой пары, а копий такого вида нет ни у матери, ни у отца. `known`: виды человека, от которого пошла копия.
-    pub fn lost<'a>(parents: [(&Lineage, &Genome); 2], known: impl Fn(u32) -> Option<&'a Kinds>) -> Vec<Lost> {
+    /// Что было в роду этой пары, а копий такого вида нет ни у матери, ни у отца. `who` это тот, с кого ген в роду начался. `known`: виды
+    /// человека, от которого пошла копия.
+    pub fn lost<'a>(parents: [(&Lineage, &Genome); 2], known: impl Fn(u32) -> Option<&'a Kinds>) -> Vec<Elder<u32>> {
         let [(mother, hers), (father, his)] = parents;
         Part::ALL.into_iter().enumerate().filter(|(_, part)| !matches!(part, Part::Asymmetry | Part::Albinism)).flat_map(|(k, part)| {
             let copies = LOCI.iter().enumerate().filter(|(_, l)| l.part == part).flat_map(|(i, _)| [&hers.pairs[i], &his.pairs[i]]).flatten();
             let owners: BTreeSet<u32> = copies.map(|a| a.from).collect();
             let carried: BTreeSet<u16> = owners.into_iter().filter_map(|who| known(who).map(|kinds| kinds[k])).collect();
             nearest(&mother.0[k], &father.0[k]).into_iter().filter(|(c, _)| !carried.contains(&c.kind))
-                .map(|(c, side)| Lost { part, who: c.who, back: c.back as usize + 1, side }).collect::<Vec<_>>()
+                .map(|(c, side)| Elder { part, who: c.who, back: c.back as usize + 1, side }).collect::<Vec<_>>()
         }).collect()
     }
 }
@@ -106,5 +134,25 @@ mod tests {
         assert_eq!(carrier(&child, Part::Nose, 7), Some((2, 2)));
         assert_eq!(carrier(&child, Part::Nose, 9), None);
         assert_eq!(child.0[index(Part::Nose)].len(), 3);
+    }
+
+    /// Чем дальше предок, тем реже он отдаёт что-то сам: дед с шансом 1/16, дальше вчетверо реже с каждым поколением.
+    #[test]
+    fn the_farther_the_elder_the_rarer() {
+        let mut random = Random::new(4);
+        // Полное дерево: у человека k родители 2k и 2k+1, у новорождённого это 2 и 3. Знаем десять поколений.
+        let above = |k: u32| (k < 1 << 9).then_some([2 * k, 2 * k + 1]);
+        let count = 20_000;
+        let mut by = [0usize; 12];
+        for _ in 0..count {
+            for e in elders([2, 3], above, &mut random) {
+                assert_eq!((e.back, e.side), (e.who.ilog2() as usize, (e.who >> (e.back - 1)) as usize - 2));
+                by[e.back] += 1;
+            }
+        }
+        for back in 2..6 {
+            let one = by[back] as f32 / (count * 25 * (1 << back)) as f32;
+            assert!((one * 4f32.powi(back as i32) - 1.0).abs() < 0.06, "{back}: {one}");
+        }
     }
 }
