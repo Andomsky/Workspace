@@ -4,7 +4,9 @@
 Без имени снимает все. Старую картинку просто заменяет: нынешний вид пометка OUTDATE не нужна,
 а «случайные-люди-было» лежит как память и здесь не снимается.
 """
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -13,6 +15,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+# Mesa хранит собранные шейдеры, а облако переезжает между процессорами, и чужие шейдеры роняют снимки (SIGILL). Поэтому у каждого
+# процессора своя папка.
+cpu = Path("/proc/cpuinfo")
+if cpu.exists() and b"flags" in cpu.read_bytes():
+    flags = hashlib.md5(cpu.read_bytes().split(b"flags")[1].split(b"\n")[0]).hexdigest()[:8]
+    os.environ.setdefault("MESA_SHADER_CACHE_DIR", str(Path.home() / ".cache" / f"mesa-{flags}"))
 ROOT = Path(__file__).resolve().parent.parent
 AFRICAN = dict(skin_tone=20, hair_dark=95, eye_dark=92, hair_curl=88)
 ASIAN = dict(skin_tone=70, hair_dark=95, eye_dark=90, hair_curl=5)
@@ -298,12 +306,37 @@ def rare():
     sheet("альбинизм-и-косоглазие", shots, 5, (300, 330), [n for n, *_ in white + squint])
 
 
+def relatives(seed, peoples=(2, 2, 2, 2), kids=6):
+    """Бабушки с дедушками, родители и дети из core/examples/family.rs. Гены настоящие: считает ядро."""
+    run = subprocess.run([ROOT / "target/release/examples/family", str(seed), str(kids), ",".join(map(str, peoples))], check=True, capture_output=True, text=True)
+    return json.loads(run.stdout)
+
+
+def family_tree(people, size=(250, 290)):
+    """Три поколения друг под другом, каждое по центру."""
+    w, h, rows = *size, [(people[:4], ["бабушка", "дедушка"] * 2), (people[4:6], ["мать", "отец"]), (people[6:], ["дочь" if p["sex"] == "female" else "сын" for p in people[6:]])]
+    wide = max(len(r[0]) for r in rows)
+    out = Image.new("RGB", (wide * w, 3 * h), (28, 35, 41))
+    for k, (row, names) in enumerate(rows):
+        out.paste(picture([{"person": p, "view": "face"} for p in row], len(row), size, names), ((wide - len(row)) * w // 2, k * h))
+    return out
+
+
+def families():
+    """Две семьи: у темноволосых родителей рыжая дочь, и дети двух народов."""
+    trees = [family_tree(relatives(3)), family_tree(relatives(5, (0, 0, 2, 2)))]
+    out = Image.new("RGB", (trees[0].width, sum(t.height for t in trees) + 24), (28, 35, 41))
+    out.paste(trees[0], (0, 0))
+    out.paste(trees[1], (0, trees[0].height + 24))
+    save("семьи", out)
+
+
 def crowd():
     sheet("случайные-люди-стало", [{"random": 300 + i, "people": k, "zoom": 0.86, "lift": -0.8, "yaw": 12} for k in (2, 1, 0) for i in range(9)], 9, (175, 205))
 
 
 ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "руки": arms, "кисти-и-ступни": ends, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
-       "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd, "тело-по-слоям": layers, "альбинизм-и-косоглазие": rare}
+       "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd, "семьи": families, "тело-по-слоям": layers, "альбинизм-и-косоглазие": rare}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or ALL:

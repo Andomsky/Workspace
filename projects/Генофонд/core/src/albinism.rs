@@ -1,8 +1,8 @@
 //! Альбинизм: кожа, волосы и глаза почти или совсем без меланина. Числа и источники: KNOWLEDGE.md, «Альбинизм и
 //! косоглазие».
 //!
-//! Это рецессивный признак: ребёнок родится альбиносом, только если получит такой ген от обоих родителей, а сами они
-//! могут быть обычными. Правило понадобится на этапе семей, здесь только сами люди.
+//! Это рецессивный признак: ребёнок родится альбиносом, только если получит сломанную копию одного и того же гена от обоих
+//! родителей, а сами они могут быть обычными. У двух альбиносов с разными поломками дети обычные.
 
 use crate::marks;
 use crate::person::Person;
@@ -28,6 +28,38 @@ pub fn kind(p: &Person) -> usize {
 /// Насколько человек альбинос: 0 нет, 1 полностью.
 pub fn amount(p: &Person) -> f32 {
     p.get(Slider::Albinism) / 100.0
+}
+
+/// Какие копии генов меланина сломаны у этого человека: у альбиноса обе копии своего гена, у обычного бывает одна, и он об этом не знает.
+/// Носителей много: при одном больном на 4000 это каждый тридцатый.
+pub fn genes_behind(p: &Person, random: &mut Random) -> [[bool; 2]; 3] {
+    let sick = (amount(p) > 0.5).then(|| kind(p));
+    std::array::from_fn(|k| {
+        if sick == Some(k) {
+            return [true; 2];
+        }
+        // Больны те, у кого сломаны обе копии, поэтому доля сломанных копий это корень из доли больных.
+        let copy = |random: &mut Random| {
+            let mut dice = random.range(0.0, 1.0);
+            let people = (0..3).find(|i| { dice -= p.ancestry[*i]; dice <= 0.0 }).unwrap_or(2);
+            random.range(0.0, 1.0) < (CHANCE[people] * USUAL[people][k]).sqrt()
+        };
+        let pair = [copy(random), copy(random)];
+        if pair == [true; 2] { [true, false] } else { pair }
+    })
+}
+
+/// Вид альбинизма, если обе копии одного гена сломаны.
+pub fn shown(broken: &[[bool; 2]; 3]) -> Option<usize> {
+    broken.iter().position(|pair| *pair == [true; 2])
+}
+
+/// Ставит человеку альбинизм, который дали гены.
+pub fn show(p: &mut Person, kind: Option<usize>, random: &mut Random) {
+    p.set(Slider::Albinism, if kind.is_some() { random.range(85.0, 100.0).round() } else { 0.0 });
+    if let Some(k) = kind {
+        p.set(Slider::AlbinismKind, marks::value(k, KINDS.len()));
+    }
 }
 
 /// Решает, альбинос ли стартовый житель.

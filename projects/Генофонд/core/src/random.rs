@@ -69,17 +69,22 @@ impl Random {
                 p.moles.push(Mole { at: at.map(|v| v + self.range(-0.12, 0.12)), size: self.range(1.2, 2.4) });
             }
         }
-        // Склонность к ожирению есть у каждого восьмого. Вес складывается из обмена веществ и жизни.
+        // Склонность к ожирению есть у каждого восьмого.
         let risk = if self.range(0.0, 1.0) < 0.12 { self.range(35.0, 100.0) } else { 0.0 };
         p.set(Slider::ObesityRisk, risk.round());
-        let (weight, muscle) = metabolism::usual(&p, metabolism::Table::of_settler(self));
+        self.live(&mut p);
+        p
+    }
+
+    /// То, что даёт жизнь, а не гены: вес, мышцы и нагрузка, причёска, одежда.
+    pub fn live(&mut self, p: &mut Person) {
+        let (weight, muscle) = metabolism::usual(p, metabolism::Table::of_settler(self));
         p.weight = self.bell(weight, 5.0).clamp(3.0, 98.0).round();
-        let work = training::settle(&mut p, self);
+        let work = training::settle(p, self);
         p.muscle = self.bell(muscle + work, 8.0).clamp(3.0, 98.0).round();
-        barber::groom(&mut p, self);
+        barber::groom(p, self);
         // Туника любого цвета, штаны неяркие, сапоги кожаные.
         p.clothes = [&DYES[..], &DYES[5..], &DYES[6..9]].map(|dyes| *self.pick(dyes));
-        p
     }
 
     /// Стартовое население одного народа: `count` человек, среди которых нет двойников.
