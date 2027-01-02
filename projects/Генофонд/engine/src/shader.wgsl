@@ -1128,6 +1128,11 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let pit = front * max(spot(side, vec2f(0.292, 6.752), vec2f(0.062, 0.050)) * (1.0 - smoothstep(0.30, 0.50, in.masks.x)), 0.75 * spot(side, vec2f(0.190, 6.985), vec2f(0.050, 0.075)));
         open = mix(open, 1.0, pit);
         normal = normalize(mix(normal, normalize(vec3f(0.62 * sign(p.x), 0.02, 0.80)), 0.72 * pit));
+        // Кожа между веком и бровью тонкая, её подсвечивает свет от щеки и скулы. Без этого там лежала тёмная полоса, как от густых теней,
+        // и молодые выглядели уставшими. С годами веко западает, и тень возвращается.
+        let lid = front * spot(side, vec2f(0.290, 7.505), vec2f(0.175, 0.062)) * mix(0.62, 0.30, ripe());
+        open = mix(open, 1.0, lid);
+        normal = normalize(mix(normal, normalize(vec3f(0.30 * sign(p.x), 0.10, 0.95)), lid));
         mouth = smoothstep(0.30, 0.50, in.masks.x);
         // Лоб, нос и верх щёк чуть жирнее, поэтому блестят сильнее остального лица.
         let oily = spot(p.xy, vec2f(0.0, 7.08), vec2f(0.11, 0.24)) + 0.7 * spot(p.xy, vec2f(0.0, 7.80), vec2f(0.34, 0.16)) + 0.5 * spot(side, vec2f(0.40, 7.14), vec2f(0.13, 0.09));

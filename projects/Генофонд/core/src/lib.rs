@@ -13,6 +13,7 @@ pub mod genome;
 pub mod growth;
 pub mod history;
 pub mod lashes;
+pub mod lineage;
 pub mod luck;
 pub mod marks;
 pub mod metabolism;

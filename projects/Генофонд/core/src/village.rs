@@ -1,7 +1,9 @@
-//! Деревня: что станет с народом через поколения. Пары складываются случайно, но не между близкой роднёй, у кого сколько детей тоже
-//! решает случай, а всего людей остаётся столько же. Ничего, кроме этого, на черты не давит: так видно, что делают сами гены.
+//! Деревня: что станет с народом через поколения. Пару человек выбирает из нескольких встречных: чуть охотнее того, кто похож на него
+//! самого или на его родителя другого пола, и никогда близкую родню. У кого сколько детей, решает случай, а всего людей остаётся
+//! столько же. Ничего, кроме этого, на черты не давит: так видно, что делают сами гены.
 
-use crate::genome::Genome;
+use crate::genome::{self, Echo, Genome};
+use crate::lineage::{self, Kinds, Lineage, Lost};
 use crate::luck;
 use crate::person::{Person, Sex};
 use crate::random::Random;
@@ -14,23 +16,38 @@ struct Villager {
     /// Номера матери и отца в прошлом поколении и их удача. У стартовых жителей родителей нет.
     parents: Option<[usize; 2]>,
     elders: [i32; 2],
+    /// Какие виды черт были в его роду.
+    line: Lineage,
 }
 
 pub struct Village {
     people: Vec<Villager>,
+    /// Родители нынешних жителей: на них похож тот, кто нравится.
+    before: Vec<Person>,
+    /// Стартовые жители: виды их черт и гены. От них пошли все копии, и древний ген берут тоже у них.
+    founders: Vec<(Kinds, Genome)>,
     /// Сводка каждого поколения. Первая: стартовые жители.
     pub history: Vec<Summary>,
 }
 
+/// Из скольких встречных человек выбирает пару и насколько его вкус непредсказуем. Подобрано так, чтобы супруги были похожи не сильнее
+/// живых: рост у них связан на 0,23 (Стулп и др., 2017, 43 страны), остальное слабее.
+pub const MEET: usize = 6;
+pub const WHIM: f32 = 0.30;
+
 impl Village {
     /// Новая деревня из стартовых жителей с такими предками.
     pub fn settle(count: usize, ancestry: [f32; 3], random: &mut Random) -> Village {
+        let mut founders = vec![];
         let people: Vec<Villager> = (0..count).map(|i| {
             let look = random.settler(ancestry);
-            Villager { genes: Genome::behind(&look, i as u32, random), look, luck: luck::at_birth(random), parents: None, elders: [luck::USUAL; 2] }
+            let (genes, kinds) = (Genome::behind(&look, i as u32, random), lineage::kinds(&look));
+            let line = Lineage::founder(i as u32, &kinds);
+            founders.push((kinds, genes.clone()));
+            Villager { genes, look, luck: luck::at_birth(random), parents: None, elders: [luck::USUAL; 2], line }
         }).collect();
         let first = stats::of(people.iter().map(|v| &v.look));
-        Village { people, history: vec![first] }
+        Village { people, before: vec![], founders, history: vec![first] }
     }
 
     pub fn people(&self) -> impl Iterator<Item = &Person> {
@@ -43,14 +60,21 @@ impl Village {
         if couples.is_empty() {
             return;
         }
-        let born = (0..self.people.len()).map(|_| {
-            let [m, f] = *random.pick(&couples);
-            let (mother, father) = (&self.people[m], &self.people[f]);
-            let genes = Genome::child(&mother.genes, mother.elders, &father.genes, father.elders, random);
-            let sex = *random.pick(&[Sex::Female, Sex::Male]);
-            Villager { look: genes.grow(sex, 30.0, random), genes, luck: luck::at_birth(random), parents: Some([m, f]), elders: [mother.luck, father.luck] }
+        // Что было в роду каждой пары, а копий уже нет.
+        let lost: Vec<(Lineage, Vec<Lost>)> = couples.iter().map(|[m, f]| {
+            let [m, f] = [&self.people[*m], &self.people[*f]];
+            (Lineage::child(&m.line, &f.line), Lineage::lost([(&m.line, &m.genes), (&f.line, &f.genes)], |who| self.founders.get(who as usize).map(|f| &f.0)))
         }).collect();
-        self.people = born;
+        let born = (0..self.people.len()).map(|_| {
+            let pair = (random.next() % couples.len() as u64) as usize;
+            let ([m, f], (line, lost)) = (couples[pair], &lost[pair]);
+            let (mother, father) = (&self.people[m], &self.people[f]);
+            let ancient: Vec<Echo> = lost.iter().map(|l| Echo { part: l.part, genes: &self.founders[l.who as usize].1, back: l.back, side: l.side }).collect();
+            let genes = Genome::child_with(&mother.genes, mother.elders, &father.genes, father.elders, &ancient, random, |_| {});
+            let sex = *random.pick(&[Sex::Female, Sex::Male]);
+            Villager { look: genes.grow(sex, 30.0, random), genes, luck: luck::at_birth(random), parents: Some([m, f]), elders: [mother.luck, father.luck], line: line.clone() }
+        }).collect();
+        self.before = std::mem::replace(&mut self.people, born).into_iter().map(|v| v.look).collect();
         self.history.push(stats::of(self.people.iter().map(|v| &v.look)));
     }
 
@@ -68,13 +92,27 @@ impl Village {
             (Some(x), Some(y)) => x[0] == y[0] || x[1] == y[1],
             _ => false,
         };
-        let count = women.len().min(men.len());
-        for i in 0..count {
-            if let Some(other) = (0..men.len()).map(|k| (i + k) % men.len()).find(|k| !kin(women[i], men[*k]) && (*k >= i || !kin(women[*k], men[i]))) {
-                men.swap(i, other);
+        let mut pairs = vec![];
+        for her in women {
+            // Встретились те, кто ещё свободен. Решают оба: чем меньше каждый расходится со своим вкусом, тем охотнее.
+            let met: Vec<usize> = (0..men.len()).filter(|k| !kin(her, men[*k])).take(MEET).collect();
+            let hers = self.taste(her, random);
+            let choice = met.into_iter().map(|k| (k, genome::unlike(hers, &self.people[men[k]].look) + genome::unlike(self.taste(men[k], random), &self.people[her].look) + random.bell(0.0, WHIM)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((k, _)) = choice {
+                pairs.push([her, men.swap_remove(k)]);
             }
         }
-        (0..count).map(|i| [women[i], men[i]]).filter(|[a, b]| !kin(*a, *b)).collect()
+        pairs
+    }
+
+    /// На кого должен быть похож тот, кто нравится: на самого человека или на его родителя другого пола (просьба владельца, 02.01.2027).
+    fn taste(&self, who: usize, random: &mut Random) -> &Person {
+        let me = &self.people[who];
+        match me.parents {
+            Some(parents) if random.next() % 2 == 0 => &self.before[parents[(me.look.sex == Sex::Female) as usize]],
+            _ => &me.look,
+        }
     }
 }
 
@@ -103,6 +141,28 @@ mod tests {
         }
     }
 
+    /// Супруги похожи, но слабо: рост связан примерно на 0,23, как у живых.
+    #[test]
+    fn spouses_are_a_little_alike() {
+        let (mut random, mut pairs) = (Random::new(4), vec![]);
+        for _ in 0..3 {
+            let mut village = Village::settle(400, [0.0, 0.0, 1.0], &mut random);
+            (0..3).for_each(|_| village.next(&mut random));
+            pairs.extend(village.couples(&mut random).into_iter().map(|[a, b]| [a, b].map(|i| village.people[i].look.clone())));
+        }
+        let tied = |s: Slider| {
+            let side = |k: usize| -> Vec<f32> { let v: Vec<f32> = pairs.iter().map(|p| p[k].get(s)).collect(); let mean = v.iter().sum::<f32>() / v.len() as f32; v.iter().map(|x| x - mean).collect() };
+            let (a, b) = (side(0), side(1));
+            let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f32>();
+            dot(&a, &b) / (dot(&a, &a) * dot(&b, &b)).sqrt()
+        };
+        let all: Vec<(Slider, f32)> = [Slider::Height, Slider::SkinTone, Slider::HairDark, Slider::EyeDark, Slider::NoseLength, Slider::FaceLength, Slider::EyeSize, Slider::MouthWidth].map(|s| (s, tied(s))).to_vec();
+        let mean = all.iter().map(|x| x.1).sum::<f32>() / all.len() as f32;
+        println!("{} пар, связь {all:?}, в среднем {mean:.2}", pairs.len());
+        assert!((0.10..0.35).contains(&all[0].1), "рост супругов связан на {:.2}", all[0].1);
+        assert!((0.05..0.28).contains(&mean), "черты супругов связаны на {mean:.2}");
+    }
+
     /// Чем меньше деревня, тем дальше её уводит случай: в одной через 25 поколений почти все светлоглазые, в соседней ни одного. Лица при
     /// этом остаются разными, их обновляет личная мутация.
     #[test]
@@ -118,7 +178,8 @@ mod tests {
             let mean = shares.iter().sum::<f32>() / shares.len() as f32;
             (shares.iter().map(|s| (s - mean).powi(2)).sum::<f32>() / shares.len() as f32).sqrt()
         };
-        let (small, large) = (apart(24, 16), apart(400, 4));
-        assert!(small > 0.18 && large < 0.14 && small > 1.6 * large, "доля светлоглазых расходится на {small:.2} в деревнях из 24 человек и на {large:.2} из 400");
+        // Пары складываются по схожести, поэтому и большая деревня гуляет чуть шире, чем при парах наугад.
+        let (small, large) = (apart(24, 20), apart(400, 5));
+        assert!(small > 0.22 && large < 0.20 && small > 1.6 * large, "доля светлоглазых расходится на {small:.2} в деревнях из 24 человек и на {large:.2} из 400");
     }
 }

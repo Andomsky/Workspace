@@ -62,6 +62,18 @@ pub fn nearest(p: &Person, part: Part) -> &'static Gene {
     builtin().iter().filter(own).min_by(|a, b| far(a).total_cmp(&far(b))).or_else(|| builtin().iter().find(|g| g.part == part)).expect("у части есть шаблоны")
 }
 
+/// Номер вида этой части внешности. Там, где виды названы, это самый похожий шаблон. У тона кожи, роста и подобного видов с именами нет,
+/// поэтому вид это ступень: их пять по 20 единиц, столько нужно, чтобы отличие было заметно.
+pub fn kind(p: &Person, part: Part) -> u16 {
+    if builtin().iter().any(|g| g.part == part) {
+        let own = nearest(p, part);
+        return builtin().iter().position(|g| std::ptr::eq(g, own)).expect("шаблон из списка") as u16;
+    }
+    let main = part.sliders().filter(|s| s.info().role == Role::Main).count();
+    let steps = part.sliders().filter(|s| main == 0 || s.info().role == Role::Main).take(6);
+    steps.fold(0, |code, s| code * 5 + (p.get(s) / 20.0).clamp(0.0, 4.0) as u16)
+}
+
 /// Гены, которые создал пользователь. Встроенные гены лежат отдельно и не удаляются.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(from = "Stored")]

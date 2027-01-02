@@ -8,6 +8,7 @@ use crate::widgets;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use genofond_core::family::{Id as Who, Likeness as Like, Refusal};
 use genofond_core::person::ADULT;
+use genofond_core::village::{MEET, WHIM};
 use genofond_core::{Part, Person, Sex, names, units};
 use genofond_engine::Framing;
 
@@ -24,6 +25,8 @@ pub struct Likeness {
     person: Person,
     parts: Vec<(Part, Like)>,
     rare: Vec<(&'static str, Vec<Who>)>,
+    /// Древние гены: были у предка, а у родителей уже нет.
+    ancient: Vec<(Part, Who)>,
 }
 
 /// Кого предлагаем в пару.
@@ -272,12 +275,12 @@ impl App {
         self.sheet = Some(Sheet::Partner(suitors));
     }
 
-    /// Шесть случайных людей другого пола и похожего возраста.
+    /// Шесть людей другого пола и похожего возраста. Встречных вдвое больше, показываем тех, кто больше во вкусе персонажа.
     fn invite(&mut self, ui: &Ui, suitors: &mut Suitors) {
         self.random = genofond_core::random::Random::new(ui.input(|i| (i.time * 1000.0) as u64) ^ self.random.next());
         let ancestry = suitors.folk.map_or(self.saved.person.ancestry, |k| std::array::from_fn(|i| (i == k) as u8 as f32));
         suitors.people.clear();
-        while suitors.people.len() < 6 {
+        while suitors.people.len() < 2 * MEET {
             let p = self.random.settler(ancestry);
             if p.sex != self.saved.person.sex {
                 let age = self.random.bell(self.saved.person.age, 3.0).clamp(ADULT, 90.0).round();
@@ -287,6 +290,9 @@ impl App {
                 }
             }
         }
+        let mut met: Vec<(f32, Person)> = suitors.people.drain(..).map(|p| (self.saved.family.dislike(self.saved.open, &p) + self.random.bell(0.0, WHIM), p)).collect();
+        met.sort_by(|a, b| a.0.total_cmp(&b.0));
+        suitors.people.extend(met.into_iter().take(MEET).map(|(_, p)| p));
     }
 
     pub fn partner_sheet(&mut self, ui: &mut Ui, suitors: &mut Suitors) -> bool {
@@ -310,6 +316,7 @@ impl App {
                     }
                 }
             }
+            note(ui, "Людям чаще нравятся те, кто похож на них самих или на родителя другого пола. Такие стоят первыми.");
             if ui.button("Показать других").clicked() {
                 self.invite(ui, suitors);
             }
@@ -365,8 +372,8 @@ impl App {
     /// В кого у персонажа каждая черта. Нажали на строку: предок встаёт рядом.
     fn whom_like(&mut self, ui: &mut Ui, me: Who) {
         if self.likeness.as_ref().is_none_or(|l| l.who != me || l.person != self.saved.person) {
-            let (parts, rare) = (self.saved.family.likeness(me), self.saved.family.rare(me));
-            self.likeness = Some(Likeness { who: me, person: self.saved.person.clone(), parts, rare });
+            let (parts, rare, ancient) = (self.saved.family.likeness(me), self.saved.family.rare(me), self.saved.family.ancient(me));
+            self.likeness = Some(Likeness { who: me, person: self.saved.person.clone(), parts, rare, ancient });
         }
         let Some(found) = self.likeness.take() else { return };
         heading(ui, "В кого черты");
@@ -393,6 +400,9 @@ impl App {
             like_row(ui, name, &text, INK, false);
         }
         ui.spacing_mut().item_spacing.y = 14.0;
+        for (part, who) in &found.ancient {
+            note(ui, &format!("Древний ген: {}. Это от предка по имени {}, у родителей его уже не было. Так бывает раз на тысячу рождений, и доходит он ослабленным.", part.name().to_lowercase(), self.saved.family.people.get(who).map_or("", |r| r.person.name.as_str())));
+        }
         note(ui, "Нажмите на строку, и предок встанет рядом для сравнения.");
         self.likeness = Some(found);
         if let Some((_, part)) = beside {
