@@ -21,15 +21,14 @@ fn main() {
         };
         family.settle(person);
     }
-    let mut child = |family: &mut Family, a: usize, b: usize, sex: Option<Sex>| loop {
-        let before = family.people.len();
-        let id = family.born(a, b, 26.0, &mut random).expect("пара подходит")[0];
-        if sex.is_none_or(|s| family.people[id].person.sex == s) { return id; }
-        family.people.truncate(before);
+    let mut child = |family: &mut Family, a: u32, b: u32, sex: Option<Sex>| loop {
+        let kids = family.born(a, b, 26.0, &mut random).expect("пара подходит");
+        if sex.is_none_or(|s| family.people[&kids[0]].person.sex == s) { return kids[0]; }
+        kids.into_iter().for_each(|k| { family.remove(k); });
     };
     let (mother, father) = (child(&mut family, 0, 1, Some(Sex::Female)), child(&mut family, 2, 3, Some(Sex::Male)));
     for _ in 0..count {
         child(&mut family, mother, father, None);
     }
-    println!("{}", serde_json::to_string(&family.people.iter().map(|r| &r.person).collect::<Vec<_>>()).unwrap());
+    println!("{}", serde_json::to_string(&family.people.values().map(|r| &r.person).collect::<Vec<_>>()).unwrap());
 }

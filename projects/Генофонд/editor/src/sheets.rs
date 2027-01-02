@@ -1,6 +1,7 @@
 //! Окна поверх редактора: история, персонажи, новый ген.
 
 use crate::app::{App, Sweep, heading, note, plural};
+use crate::kin::Suitors;
 use crate::phone;
 use crate::theme::{self, INK, MUTED, PANEL};
 use crate::widgets::{self, Change, Icon, Row};
@@ -17,6 +18,10 @@ pub enum Sheet {
     Warning(Sweep, Vec<String>),
     /// Какие причёски носят дети. Открытая полка.
     ChildHair(Shelf),
+    /// Выбор пары.
+    Partner(Suitors),
+    /// Убрать человека из семьи или целую чужую семью.
+    Remove(u32),
 }
 
 /// Поля окна «Персонажи и код».
@@ -48,6 +53,8 @@ impl App {
                     Sheet::NewGene(..) => "Новый ген",
                     Sheet::Warning(..) => "Ваши правки пропадут",
                     Sheet::ChildHair(_) => "Причёски для детей",
+                    Sheet::Partner(_) => "Пара",
+                    Sheet::Remove(_) => "Убрать из семьи?",
                 };
                 let mut close = false;
                 ui.horizontal(|ui| {
@@ -60,6 +67,8 @@ impl App {
                     Sheet::NewGene(part, name) => self.gene_sheet(ui, part, name),
                     Sheet::Warning(sweep, lost) => self.warning_sheet(ui, sweep, lost),
                     Sheet::ChildHair(shelf) => self.child_hair_sheet(ui, shelf),
+                    Sheet::Partner(suitors) => self.partner_sheet(ui, suitors),
+                    Sheet::Remove(who) => self.remove_sheet(ui, *who),
                 };
                 close
             });

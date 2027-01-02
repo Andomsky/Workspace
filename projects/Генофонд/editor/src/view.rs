@@ -5,7 +5,11 @@ use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
 use genofond_core::{Person, barber::ChildHair, growth, random::Random};
 use genofond_engine::{Activity, Backdrop, Camera, Eyes, Frame, Framing, Model, Motion, Outfit, Renderer};
+use std::collections::HashMap;
 use std::sync::Arc;
+
+/// Портрет в семье: размер на экране.
+pub const PORTRAIT: egui::Vec2 = vec2(74.0, 90.0);
 
 /// Один кадр: движок и текстура, в которую он рисует.
 struct Screen {
@@ -32,10 +36,23 @@ impl Screen {
     }
 }
 
+/// Готовый портрет: кого и с каким лицом он показывает.
+struct Portrait {
+    person: Person,
+    id: TextureId,
+    /// Держит картинку, пока на неё смотрят.
+    _texture: wgpu::Texture,
+}
+
 pub struct View {
     now: Screen,
     /// Второй экран нужен только для сравнения.
     before: Option<Screen>,
+    /// Экран, на котором по одному снимаем портреты родни.
+    painter: Option<Renderer>,
+    portraits: HashMap<u32, Portrait>,
+    /// Портрет уже сняли в этом кадре: остальные подождут следующего, чтобы сцена не дёргалась.
+    painted: bool,
     camera: Camera,
     goal: Camera,
     /// Кадр, который подошёл бы этому человеку сам по себе, без поворотов и приближения.
@@ -60,7 +77,7 @@ impl View {
         let camera = renderer.camera(Framing::Face, 1.0);
         View {
             now: Screen { renderer, texture: None },
-            before: None,
+            before: None, painter: None, portraits: HashMap::new(), painted: false,
             camera, goal: camera, fit: camera, framing: Framing::Face, alive: true, outfit: Outfit::Dressed, activity: Activity::Stand, since: 0.0, was: (Activity::Stand, 0.0), last_frame: 0.0, blink_at: 2.0, random: Random::new(1), started: false,
         }
     }
@@ -98,6 +115,9 @@ impl View {
         self.now.renderer.set_rules(rules);
         if let Some(before) = &mut self.before {
             before.renderer.set_rules(rules);
+        }
+        if let Some(painter) = &mut self.painter {
+            painter.set_rules(rules);
         }
     }
 
@@ -178,8 +198,8 @@ impl View {
         match before {
             Some(old) => {
                 let (left, right) = rect.split_left_right_at_fraction(0.5);
-                let model = self.model().clone();
-                let screen = self.before.get_or_insert_with(|| Screen { renderer: Renderer::new(&state.device, &state.queue, model), texture: None });
+                let another = || Screen { renderer: self.now.renderer.another(), texture: None };
+                let screen = self.before.get_or_insert_with(another);
                 self.now.paint(ui, state, right, person, &frame, passed);
                 // Лица сравниваем на одной высоте, а в полный рост разница видна как есть.
                 if self.framing != Framing::Body {
@@ -200,6 +220,61 @@ impl View {
             let at = [(p.x - rect.left()) / rect.width() * 2.0 - 1.0, 1.0 - (p.y - rect.top()) / rect.height() * 2.0];
             self.now.renderer.pick(&frame, at).map(|v| v.to_array())
         })
+    }
+
+    /// Новый кадр: можно снять ещё один портрет.
+    pub fn next_frame(&mut self) {
+        self.painted = false;
+    }
+
+    /// Портрет человека в семье. Если лицо изменилось, снимает заново, но не больше одного за кадр. None: ещё не готов.
+    pub fn portrait(&mut self, ui: &Ui, state: &RenderState, key: u32, person: &Person) -> Option<TextureId> {
+        let fresh = self.portraits.get(&key).is_some_and(|p| p.person == *person);
+        if fresh || self.painted {
+            if !fresh {
+                ui.ctx().request_repaint();
+            }
+            return self.portraits.get(&key).map(|p| p.id);
+        }
+        self.painted = true;
+        let renderer = self.painter.get_or_insert_with(|| self.now.renderer.another());
+        renderer.set_person(person);
+        let density = ui.ctx().pixels_per_point().clamp(1.5, 2.0);
+        let size = ((PORTRAIT.x * density) as u32, (PORTRAIT.y * density) as u32);
+        let mut camera = renderer.camera(Framing::Face, PORTRAIT.x / PORTRAIT.y);
+        // Вполоборота лицо читается лучше, чем прямо, а взгляд остаётся на зрителе.
+        camera.yaw = 0.24;
+        let frame = Frame { size, camera, motion: Motion::default(), eyes: Eyes { gaze: [0.24, 0.0], closed: 0.0 }, backdrop: Backdrop::default(), outfit: Outfit::Dressed };
+        let drawn = renderer.draw(&frame);
+        // Экран один на всех, поэтому готовый кадр переносим в свою картинку.
+        let texture = state.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("portrait"), size: drawn.size(), mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: drawn.format(),
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+        });
+        let mut encoder = state.device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_texture(drawn.as_image_copy(), texture.as_image_copy(), drawn.size());
+        state.queue.submit([encoder.finish()]);
+        let view = texture.create_view(&Default::default());
+        let mut egui = state.renderer.write();
+        let id = match self.portraits.get(&key) {
+            Some(old) => {
+                egui.update_egui_texture_from_wgpu_texture(&state.device, &view, wgpu::FilterMode::Linear, old.id);
+                old.id
+            }
+            None => egui.register_native_texture(&state.device, &view, wgpu::FilterMode::Linear),
+        };
+        self.portraits.insert(key, Portrait { person: person.clone(), id, _texture: texture });
+        Some(id)
+    }
+
+    /// Забывает портреты тех, кого больше нет.
+    pub fn keep_portraits(&mut self, state: &RenderState, needed: impl Fn(u32) -> bool) {
+        let gone: Vec<u32> = self.portraits.keys().copied().filter(|k| !needed(*k)).collect();
+        for key in gone {
+            if let Some(old) = self.portraits.remove(&key) {
+                state.renderer.write().free_texture(&old.id);
+            }
+        }
     }
 
     /// Поворот, сдвиг и приближение. Возвращает место короткого касания.

@@ -2,10 +2,11 @@
 
 use crate::parts::Part;
 use crate::person::Person;
-use crate::sliders::Slider;
+use crate::sliders::{Role, Slider};
 use crate::training;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Gene {
@@ -51,6 +52,14 @@ impl Gene {
         self.part.sliders().all(|s| (person.get(s) - self.value(s)).abs() < 0.6)
             && self.base.is_none_or(|b| b.iter().zip(own).all(|(a, c)| (a - c).abs() < 0.02))
     }
+}
+
+/// На какой готовый шаблон больше всего похожа эта часть внешности. Шаблоны чужих народов не берём: у метиса годятся оба своих.
+pub fn nearest(p: &Person, part: Part) -> &'static Gene {
+    let base = p.base(part);
+    let far = |g: &Gene| part.sliders().map(|s| if s.info().role == Role::Main { 1.0 } else { 0.3 } * (p.get(s) - g.value(s)).powi(2)).sum::<f32>();
+    let own = |g: &&Gene| g.part == part && g.base.is_none_or(|b| b.iter().zip(base).map(|(x, y)| x * y).sum::<f32>() > 0.24);
+    builtin().iter().filter(own).min_by(|a, b| far(a).total_cmp(&far(b))).or_else(|| builtin().iter().find(|g| g.part == part)).expect("у части есть шаблоны")
 }
 
 /// Гены, которые создал пользователь. Встроенные гены лежат отдельно и не удаляются.
@@ -133,7 +142,12 @@ const EAST_ASIAN: Option<[f32; 3]> = Some([0.0, 1.0, 0.0]);
 const EUROPEAN: Option<[f32; 3]> = Some([0.0, 0.0, 1.0]);
 
 /// Встроенные гены, с которых можно начать. Где черта типична для народа, указана и основа.
-pub fn builtin() -> Vec<Gene> {
+pub fn builtin() -> &'static [Gene] {
+    static ALL: LazyLock<Vec<Gene>> = LazyLock::new(templates);
+    &ALL
+}
+
+fn templates() -> Vec<Gene> {
     let gene = |part, name: &str, base, values: &[(Slider, f32)]| Gene {
         name: name.into(),
         part,

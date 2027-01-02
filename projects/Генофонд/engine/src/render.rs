@@ -75,7 +75,6 @@ struct Piece {
 /// Ремень. Его форма и длина свои у каждого человека, поэтому оба набора точек меняются.
 struct Belt {
     piece: Piece,
-    pipeline: wgpu::RenderPipeline,
     bone: u8,
 }
 
@@ -87,10 +86,33 @@ struct Targets {
     depth: wgpu::TextureView,
 }
 
-pub struct Renderer {
+/// Общее у всех экранов: шейдеры, неизменная часть сетки и картинки. Собирается один раз, поэтому портреты и сравнение появляются сразу.
+struct Studio {
     device: wgpu::Device,
     queue: wgpu::Queue,
     model: Arc<Model>,
+    fixed: wgpu::Buffer,
+    index: wgpu::Buffer,
+    common_layout: wgpu::BindGroupLayout,
+    shadow_layout: wgpu::BindGroupLayout,
+    shadow_view: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
+    /// Рельеф: морщины и мышцы.
+    relief: [wgpu::TextureView; 2],
+    relief_sampler: wgpu::Sampler,
+    lash_art: wgpu::TextureView,
+    shadow: wgpu::RenderPipeline,
+    parts: Vec<(&'static str, wgpu::RenderPipeline, std::ops::Range<u32>)>,
+    hair: wgpu::RenderPipeline,
+    lash: wgpu::RenderPipeline,
+    belt: wgpu::RenderPipeline,
+    floor: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
+}
+
+/// Один экран с одним человеком.
+pub struct Renderer {
+    studio: Arc<Studio>,
     shape: Shape,
     person: Option<Person>,
     /// Живот в движении: где он сейчас и куда качается.
@@ -100,15 +122,8 @@ pub struct Renderer {
     scene: wgpu::Buffer,
     bones: wgpu::Buffer,
     moving: wgpu::Buffer,
-    fixed: wgpu::Buffer,
-    index: wgpu::Buffer,
     common: wgpu::BindGroup,
-    shadow_view: wgpu::TextureView,
     shadow_group: wgpu::BindGroup,
-    shadow: wgpu::RenderPipeline,
-    parts: Vec<(&'static str, wgpu::RenderPipeline, std::ops::Range<u32>)>,
-    hair_pipeline: wgpu::RenderPipeline,
-    lash_pipeline: wgpu::RenderPipeline,
     /// Причёска, борода и усы: буферы, точки, завиток и облысение, с которыми их собрали.
     pieces: [Option<(Piece, Hair, u8, Baldness)>; 3],
     /// Карта корней этого человека и то, для чего её нарисовали.
@@ -116,8 +131,6 @@ pub struct Renderer {
     rooted: Option<(Zones, Baldness)>,
     lashes: Piece,
     belt: Belt,
-    floor: wgpu::RenderPipeline,
-    sky: wgpu::RenderPipeline,
     targets: Option<Targets>,
 }
 
@@ -132,15 +145,9 @@ pub struct Frame {
     pub outfit: Outfit,
 }
 
-impl Renderer {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, model: Arc<Model>) -> Renderer {
-        let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
-        });
+impl Studio {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, model: Arc<Model>) -> Studio {
         let count = model.rest.len();
-        let scene = buffer("scene", size_of::<Scene>() as u64, wgpu::BufferUsages::UNIFORM);
-        let bones = buffer("bones", (BONES * size_of::<Mat4>()) as u64, wgpu::BufferUsages::UNIFORM);
-        let moving = buffer("moving", (count * size_of::<Moving>()) as u64, wgpu::BufferUsages::VERTEX);
         // Внутренняя сторона бедра: у полных она шире штанины и вылезала между ног.
         let mut inner = vec![0.0f32; count];
         for &i in &model.triangles[model.part("skin").start as usize..model.part("skin").end as usize] {
@@ -214,14 +221,6 @@ impl Renderer {
                 },
             ],
         });
-        let common = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("common"),
-            layout: &common_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: bones.as_entire_binding() },
-            ],
-        });
         let shadow_view = texture(device, "shadow", (SHADOW_SIZE, SHADOW_SIZE), 1, DEPTH, wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
@@ -229,8 +228,8 @@ impl Renderer {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let [wrinkles, anatomy] = [&model.wrinkles, &model.anatomy].map(|map| relief_texture(device, queue, map).create_view(&Default::default()));
-        let wrinkle_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        let relief = [&model.wrinkles, &model.anatomy].map(|map| relief_texture(device, queue, map).create_view(&Default::default()));
+        let relief_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
@@ -238,21 +237,6 @@ impl Renderer {
         });
         let lash_art = lash_texture(device, queue, &model.lash_art)
             .create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let roots = texture(device, "roots", (WIDE as u32, TALL as u32), 1, COLOR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
-        let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("shadow"),
-            layout: &shadow_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&shadow_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&wrinkles) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&wrinkle_sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&lash_art) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&roots.create_view(&Default::default())) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&anatomy) },
-            ],
-        });
-
         let shader = device.create_shader_module(wgpu::include_wgsl!("shader.wgsl"));
         let layout = |groups: &[Option<&wgpu::BindGroupLayout>]| device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: groups, immediate_size: 0 });
         let light = layout(&[Some(&common_layout), Some(&shadow_layout)]);
@@ -289,31 +273,76 @@ impl Renderer {
             ("shorts", "fs_linen"), ("top", "fs_linen"), ("suit", "fs_suit")]
             .map(|(part, entry)| (part, pipeline("vs_body", Some(entry), &body, None, true), model.part(part)))
             .into();
-        let person = Person::default();
-        Renderer {
+        Studio {
             shadow: pipeline("vs_shadow", None, &body, None, true),
-            hair_pipeline: pipeline("vs_hair", Some("fs_hair"), &body, None, true),
-            lash_pipeline: pipeline("vs_body", Some("fs_lash"), &body, Some(wgpu::BlendState::ALPHA_BLENDING), false),
-            lashes: Piece::new(device, "lash", &model.lashes, &model, true),
-            belt: Belt::new(device, pipeline("vs_body", Some("fs_belt"), &body, None, true), &model),
-            pieces: [None, None, None],
-            roots,
-            rooted: None,
+            hair: pipeline("vs_hair", Some("fs_hair"), &body, None, true),
+            lash: pipeline("vs_body", Some("fs_lash"), &body, Some(wgpu::BlendState::ALPHA_BLENDING), false),
+            belt: pipeline("vs_body", Some("fs_belt"), &body, None, true),
             floor: pipeline("vs_floor", Some("fs_floor"), &[], Some(wgpu::BlendState::ALPHA_BLENDING), false),
             sky: pipeline("vs_sky", Some("fs_sky"), &[], None, false),
-            shape: Shape::new(&model, &person),
+            device: device.clone(),
+            queue: queue.clone(),
+            model, fixed, index, common_layout, shadow_layout, shadow_view, shadow_sampler, relief, relief_sampler, lash_art, parts,
+        }
+    }
+}
+
+impl Renderer {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, model: Arc<Model>) -> Renderer {
+        Renderer::in_studio(Arc::new(Studio::new(device, queue, model)))
+    }
+
+    /// Ещё один экран. Шейдеры и сетка у них общие, поэтому он появляется сразу и почти не занимает памяти.
+    pub fn another(&self) -> Renderer {
+        Renderer { rules: self.rules.clone(), ..Renderer::in_studio(self.studio.clone()) }
+    }
+
+    fn in_studio(studio: Arc<Studio>) -> Renderer {
+        let (device, model) = (&studio.device, &studio.model);
+        let buffer = |label, size, usage| device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label), size, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+        });
+        let scene = buffer("scene", size_of::<Scene>() as u64, wgpu::BufferUsages::UNIFORM);
+        let bones = buffer("bones", (BONES * size_of::<Mat4>()) as u64, wgpu::BufferUsages::UNIFORM);
+        let moving = buffer("moving", (model.rest.len() * size_of::<Moving>()) as u64, wgpu::BufferUsages::VERTEX);
+        let common = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("common"),
+            layout: &studio.common_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: scene.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: bones.as_entire_binding() },
+            ],
+        });
+        let roots = texture(device, "roots", (WIDE as u32, TALL as u32), 1, COLOR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST);
+        let shadow_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow"),
+            layout: &studio.shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&studio.shadow_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&studio.shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&studio.relief[0]) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&studio.relief_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&studio.lash_art) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&roots.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&studio.relief[1]) },
+            ],
+        });
+        Renderer {
+            lashes: Piece::new(device, "lash", &model.lashes, model, true),
+            belt: Belt::new(device, model),
+            pieces: [None, None, None],
+            rooted: None,
+            shape: Shape::new(model, &Person::default()),
             person: None,
             wobble: Wobble::default(),
             rules: ChildHair::default(),
-            device: device.clone(),
-            queue: queue.clone(),
-            model, scene, bones, moving, fixed, index, common, shadow_view, shadow_group, parts,
             targets: None,
+            studio, scene, bones, moving, common, roots, shadow_group,
         }
     }
 
     pub fn model(&self) -> &Arc<Model> {
-        &self.model
+        &self.studio.model
     }
 
     /// Форма последнего показанного человека: рост, вес, размеры для камеры.
@@ -324,8 +353,8 @@ impl Renderer {
     /// Камера, которая показывает лицо, бюст или весь рост этого человека.
     pub fn camera(&self, framing: Framing, aspect: f32) -> Camera {
         let motion = Motion { stoop: self.person.as_ref().map_or(0.0, pose::stoop), ..Default::default() };
-        let bones = pose::bones(&self.model, &self.shape, motion);
-        Camera::frame(&self.shape, pose::face(&self.model, &self.shape, &bones), framing, aspect)
+        let bones = pose::bones(&self.studio.model, &self.shape, motion);
+        Camera::frame(&self.shape, pose::face(&self.studio.model, &self.shape, &bones), framing, aspect)
     }
 
     /// Меняет правило, какие причёски носят дети.
@@ -341,22 +370,22 @@ impl Renderer {
         if self.person.as_ref() == Some(person) {
             return;
         }
-        self.shape = Shape::new(&self.model, person);
+        self.shape = Shape::new(&self.studio.model, person);
         let mut body = moving(&self.shape.points, &self.shape.normals, Some((&self.shape.closing, &self.shape.closed_normals)));
         body.iter_mut().zip(&self.shape.bare).for_each(|(v, open)| v.closed_normal[3] = (open * 127.0) as i8);
         body.iter_mut().zip(&self.shape.soft).for_each(|(v, soft)| v.soft = soft.bytes());
         body.iter_mut().zip(&self.shape.give).zip(&self.shape.soft).for_each(|((v, give), soft)| v.give[..2].copy_from_slice(&[give / GIVE, soft.held_dressed].map(|k| (k.min(1.0) * 255.0) as u8)));
         body.iter_mut().zip(&self.shape.under).for_each(|(v, under)| v.give[2..].copy_from_slice(&under.map(|k| (k / anatomy::MOST * 255.0) as u8)));
-        self.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&body));
-        let model = self.model.clone();
+        self.studio.queue.write_buffer(&self.moving, 0, bytemuck::cast_slice(&body));
+        let model = self.studio.model.clone();
         let show = |piece: &Piece, hair: &Hair, spread: f32| {
             let (points, normals) = self.shape.hair(&model, hair, spread);
-            self.queue.write_buffer(&piece.moving, 0, bytemuck::cast_slice(&moving(&points, &normals, None)));
+            self.studio.queue.write_buffer(&piece.moving, 0, bytemuck::cast_slice(&moving(&points, &normals, None)));
         };
         let (points, normals, closing) = self.shape.lashes(&model);
-        self.queue.write_buffer(&self.lashes.moving, 0, bytemuck::cast_slice(&moving(&points, &normals, Some((&closing, &normals)))));
+        self.studio.queue.write_buffer(&self.lashes.moving, 0, bytemuck::cast_slice(&moving(&points, &normals, Some((&closing, &normals)))));
         if let Some(strap) = &self.shape.strap {
-            self.belt.fit(&self.queue, strap);
+            self.belt.fit(&self.studio.queue, strap);
         }
         // Густота это и объём, и число прядей: жидкие волосы ложатся ближе к голове, и их меньше.
         let thick = person.signed(Slider::HairVolume) - 0.35 * Aging::of(person).bone;
@@ -377,7 +406,7 @@ impl Renderer {
             let bald = if slot == 0 { bald } else { Baldness::default() };
             if self.pieces[slot].as_ref().is_none_or(|p| p.0.name != name || p.2 != curl || p.3 != bald) {
                 let hair = model.salon.weave(cut, &model.rest, curl as f32 / 26.0, bald);
-                self.pieces[slot] = Some((Piece::new(&self.device, name, &hair, &model, slot > 0), hair, curl, bald));
+                self.pieces[slot] = Some((Piece::new(&self.studio.device, name, &hair, &model, slot > 0), hair, curl, bald));
             }
             let (piece, hair, ..) = self.pieces[slot].as_mut().expect("причёску только что собрали");
             piece.count = hair.corners(share);
@@ -387,7 +416,7 @@ impl Renderer {
         let map = |slot: usize| cuts[slot].map(|c| c.1.map);
         let zones = Zones { hair: map(0).filter(|_| self.pieces[0].is_some()), scalp: model.salon.hair["bald"].map, face: model.salon.beards["stubble"].map, beard: map(1), moustache: map(2) };
         if self.rooted != Some((zones, bald)) {
-            self.queue.write_texture(
+            self.studio.queue.write_texture(
                 self.roots.as_image_copy(),
                 bytemuck::cast_slice(&model.salon.roots.paint(zones, bald)),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(WIDE as u32 * 4), rows_per_image: None },
@@ -401,8 +430,8 @@ impl Renderer {
     /// Проживает время до следующего кадра: живот отстаёт от тела, качается и успокаивается.
     pub fn live(&mut self, motion: Motion, dt: f32) {
         let stoop = self.person.as_ref().map_or(0.0, pose::stoop);
-        let bones = pose::bones(&self.model, &self.shape, Motion { stoop: motion.stoop.max(stoop), ..motion });
-        self.wobble.live(&self.model, &self.shape, &bones, dt);
+        let bones = pose::bones(&self.studio.model, &self.shape, Motion { stoop: motion.stoop.max(stoop), ..motion });
+        self.wobble.live(&self.studio.model, &self.shape, &bones, dt);
     }
 
     /// Живот ещё качается, и кадры нужны частые.
@@ -414,31 +443,31 @@ impl Renderer {
     pub fn draw(&mut self, frame: &Frame) -> &wgpu::Texture {
         let size = (frame.size.0.max(1), frame.size.1.max(1));
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
-            let color = texture(&self.device, "frame", size, 1, COLOR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC);
+            let color = texture(&self.studio.device, "frame", size, 1, COLOR, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC);
             self.targets = Some(Targets {
                 size,
                 view: color.create_view(&Default::default()),
                 color,
-                smooth: texture(&self.device, "smooth", size, SAMPLES, COLOR, wgpu::TextureUsages::empty()).create_view(&Default::default()),
-                depth: texture(&self.device, "depth", size, SAMPLES, DEPTH, wgpu::TextureUsages::empty()).create_view(&Default::default()),
+                smooth: texture(&self.studio.device, "smooth", size, SAMPLES, COLOR, wgpu::TextureUsages::empty()).create_view(&Default::default()),
+                depth: texture(&self.studio.device, "depth", size, SAMPLES, DEPTH, wgpu::TextureUsages::empty()).create_view(&Default::default()),
             });
         }
         let person = self.person.clone().unwrap_or_default();
         let aspect = size.0 as f32 / size.1 as f32;
         let outfit = frame.outfit.allowed(&person);
         let scene = look::scene(&person, &self.shape, &frame.camera, aspect, frame.eyes, frame.motion.time, frame.backdrop, outfit,
-            lashes::set(&person) * lashes::KINDS + lashes::shown(&person), growing(&self.model, &person, &self.rules));
-        self.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
+            lashes::set(&person) * lashes::KINDS + lashes::shown(&person), growing(&self.studio.model, &person, &self.rules));
+        self.studio.queue.write_buffer(&self.scene, 0, bytemuck::bytes_of(&scene));
         let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(&person)), undressed: outfit != Outfit::Dressed, sway: self.wobble.sway(), ..frame.motion };
-        let mut bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
-        let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
+        let mut bones = self.stand(pose::bones(&self.studio.model, &self.shape, motion), outfit);
+        let flesh = self.shape.flesh.placed(&self.studio.model, &self.shape, &bones, &self.wobble);
         let rolls = self.shape.touch.placed(&bones, outfit == Outfit::Dressed);
         assert!(bones.len() <= FLESH, "костей {}, в буфере для них {FLESH} мест", bones.len());
         bones.resize(FLESH, Mat4::IDENTITY);
         bones.extend(flesh.matrices());
         bones.resize(TOUCH, Mat4::IDENTITY);
         bones.extend(rolls.chunks_exact(4).map(|r| Mat4::from_cols(r[0], r[1], r[2], r[3])));
-        self.queue.write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
+        self.studio.queue.write_buffer(&self.bones, 0, bytemuck::cast_slice(&bones));
         let worn = |part: &str| match part {
             "shirt" | "skirt" | "trousers" => outfit == Outfit::Dressed,
             "shorts" => outfit == Outfit::Linen,
@@ -450,16 +479,16 @@ impl Renderer {
         let belt = (outfit == Outfit::Dressed && self.shape.strap.is_some()).then_some(&self.belt);
 
         let targets = self.targets.as_ref().unwrap();
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = self.studio.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
-                depth_stencil_attachment: Some(depth(&self.shadow_view, wgpu::StoreOp::Store)),
+                depth_stencil_attachment: Some(depth(&self.studio.shadow_view, wgpu::StoreOp::Store)),
                 ..Default::default()
             });
             self.bind_body(&mut pass);
-            pass.set_pipeline(&self.shadow);
-            self.parts.iter().filter(|p| worn(p.0)).for_each(|(_, _, range)| pass.draw_indexed(range.clone(), 0, 0..1));
+            pass.set_pipeline(&self.studio.shadow);
+            self.studio.parts.iter().filter(|p| worn(p.0)).for_each(|(_, _, range)| pass.draw_indexed(range.clone(), 0, 0..1));
             self.pieces.iter().flatten().map(|p| &p.0).chain(belt.map(|b| &b.piece)).for_each(|p| p.draw(&mut pass));
         }
         {
@@ -476,25 +505,25 @@ impl Renderer {
             });
             self.bind_body(&mut pass);
             pass.set_bind_group(1, &self.shadow_group, &[]);
-            for (_, pipeline, range) in self.parts.iter().filter(|p| worn(p.0)) {
+            for (_, pipeline, range) in self.studio.parts.iter().filter(|p| worn(p.0)) {
                 pass.set_pipeline(pipeline);
                 pass.draw_indexed(range.clone(), 0, 0..1);
             }
             if let Some(belt) = belt {
-                pass.set_pipeline(&belt.pipeline);
+                pass.set_pipeline(&self.studio.belt);
                 belt.piece.draw(&mut pass);
             }
-            pass.set_pipeline(&self.hair_pipeline);
+            pass.set_pipeline(&self.studio.hair);
             self.pieces.iter().flatten().for_each(|p| p.0.draw(&mut pass));
-            pass.set_pipeline(&self.sky);
+            pass.set_pipeline(&self.studio.sky);
             pass.draw(0..3, 0..1);
             // Ресницы полупрозрачные, поэтому после всего, что может быть за ними.
-            pass.set_pipeline(&self.lash_pipeline);
+            pass.set_pipeline(&self.studio.lash);
             self.lashes.draw(&mut pass);
-            pass.set_pipeline(&self.floor);
+            pass.set_pipeline(&self.studio.floor);
             pass.draw(0..6, 0..1);
         }
-        self.queue.submit([encoder.finish()]);
+        self.studio.queue.submit([encoder.finish()]);
         &self.targets.as_ref().unwrap().color
     }
 
@@ -513,19 +542,19 @@ impl Renderer {
         let person = self.person.as_ref()?;
         let outfit = frame.outfit.allowed(person);
         let motion = Motion { stoop: frame.motion.stoop.max(pose::stoop(person)), undressed: outfit != Outfit::Dressed, sway: self.wobble.sway(), ..frame.motion };
-        let bones = self.stand(pose::bones(&self.model, &self.shape, motion), outfit);
-        let flesh = self.shape.flesh.placed(&self.model, &self.shape, &bones, &self.wobble);
+        let bones = self.stand(pose::bones(&self.studio.model, &self.shape, motion), outfit);
+        let flesh = self.shape.flesh.placed(&self.studio.model, &self.shape, &bones, &self.wobble);
         let back = frame.camera.matrix(frame.size.0 as f32 / frame.size.1.max(1) as f32).inverse();
         let from = back.project_point3(Vec3::new(at[0], at[1], 0.0));
         let way = (back.project_point3(Vec3::new(at[0], at[1], 1.0)) - from).normalize();
         let place = |i: usize| -> Vec3 {
-            let squeezed = if outfit == Outfit::Dressed && self.model.rest[i].y < TORSO { self.shape.closing[i] } else { Vec3::ZERO };
-            let m = self.shape.matrix(&self.model, &bones, i);
+            let squeezed = if outfit == Outfit::Dressed && self.studio.model.rest[i].y < TORSO { self.shape.closing[i] } else { Vec3::ZERO };
+            let m = self.shape.matrix(&self.studio.model, &bones, i);
             flesh.place(self.shape.soft[i], outfit == Outfit::Dressed, m.transform_point3(self.shape.points[i] + squeezed), Vec3::Y).0
         };
         let hit = |part: &str| -> Option<(f32, Vec3)> {
-            let range = self.model.part(part);
-            self.model.triangles[range.start as usize..range.end as usize].chunks_exact(3).filter_map(|t| {
+            let range = self.studio.model.part(part);
+            self.studio.model.triangles[range.start as usize..range.end as usize].chunks_exact(3).filter_map(|t| {
                 let ids = [t[0], t[1], t[2]].map(|i| i as usize);
                 let [a, b, c] = ids.map(place);
                 let (e1, e2) = (b - a, c - a);
@@ -538,7 +567,7 @@ impl Renderer {
                 let (u, q) = (s.dot(h) / det, s.cross(e1));
                 let (v, far) = (way.dot(q) / det, e2.dot(q) / det);
                 let inside = u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0;
-                inside.then(|| (far, self.model.rest[ids[0]] * (1.0 - u - v) + self.model.rest[ids[1]] * u + self.model.rest[ids[2]] * v))
+                inside.then(|| (far, self.studio.model.rest[ids[0]] * (1.0 - u - v) + self.studio.model.rest[ids[1]] * u + self.studio.model.rest[ids[2]] * v))
             }).min_by(|a, b| a.0.total_cmp(&b.0))
         };
         let skin = hit("skin")?;
@@ -556,8 +585,8 @@ impl Renderer {
     fn bind_body(&self, pass: &mut wgpu::RenderPass) {
         pass.set_bind_group(0, &self.common, &[]);
         pass.set_vertex_buffer(0, self.moving.slice(..));
-        pass.set_vertex_buffer(1, self.fixed.slice(..));
-        pass.set_index_buffer(self.index.slice(..), wgpu::IndexFormat::Uint16);
+        pass.set_vertex_buffer(1, self.studio.fixed.slice(..));
+        pass.set_index_buffer(self.studio.index.slice(..), wgpu::IndexFormat::Uint16);
     }
 }
 
@@ -618,7 +647,7 @@ impl Piece {
 }
 
 impl Belt {
-    fn new(device: &wgpu::Device, pipeline: wgpu::RenderPipeline, model: &Model) -> Belt {
+    fn new(device: &wgpu::Device, model: &Model) -> Belt {
         let triangles = waist::strap_triangles();
         let points = *triangles.iter().max().expect("у ремня есть треугольники") as u64 + 1;
         let buffer = |size| device.create_buffer(&wgpu::BufferDescriptor {
@@ -634,7 +663,7 @@ impl Belt {
             index,
             count: triangles.len() as u32,
         };
-        Belt { piece, pipeline, bone: model.bone_index("pelvis") as u8 }
+        Belt { piece, bone: model.bone_index("pelvis") as u8 }
     }
 
     /// Надевает ремень на человека. Он держится за таз и вместо места на теле помнит место вдоль себя.

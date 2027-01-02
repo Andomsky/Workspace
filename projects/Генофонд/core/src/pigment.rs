@@ -7,7 +7,6 @@
 use crate::person::Person;
 use crate::random::Random;
 use crate::sliders::Slider;
-use serde::{Deserialize, Serialize};
 
 pub const GENES: usize = 4;
 /// HERC2: 1 это светлые глаза. SLC24A5 и SLC45A2: 1 это светлая кожа. MC1R: 1 слабая копия, 2 рыжая.
@@ -26,7 +25,7 @@ const RED: [f32; 3] = [0.0, 0.0, 0.20];
 pub const COLORS: [Slider; 4] = [Slider::SkinTone, Slider::HairDark, Slider::HairRed, Slider::EyeDark];
 
 /// Копии от матери и от отца у каждого гена.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pigment(pub [[u8; 2]; GENES]);
 
 impl Pigment {
@@ -53,6 +52,11 @@ impl Pigment {
     /// Рыжие ли волосы: нужны две рыжие копии, а рыжая со слабой дают каштановые с рыжиной.
     pub fn is_red(&self) -> bool {
         self.0[MC1R] == [2, 2]
+    }
+
+    /// Сколько светлых копий HERC2 (светлые глаза) и рыжих MC1R.
+    pub fn hidden(&self) -> [u8; 2] {
+        [self.light(HERC2) as u8, self.red().0 as u8]
     }
 
     /// Сколько эти гены добавляют к тону кожи, тёмному и рыжему пигменту волос и тёмному пигменту глаз.

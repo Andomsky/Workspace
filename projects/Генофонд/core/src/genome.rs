@@ -9,13 +9,13 @@
 
 use crate::albinism;
 use crate::genes::{self, Gene};
-use crate::luck;
+use crate::luck::{self, Roll};
 use crate::parts::Part;
 use crate::person::{Person, Sex};
 use crate::pigment::{self, Pigment};
 use crate::random::Random;
-use crate::sliders::{COUNT, Group, Slider};
-use serde::{Deserialize, Serialize};
+use crate::sliders::{COUNT, Group, Role, Slider};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::sync::{LazyLock, OnceLock};
 
 /// Что лепит каждый из четырёх генов черты. У носа так и в жизни: RUNX2, DCHS2, GLI3 с PAX1 и PAX3 (Адхикари, 2016). У частей, которых
@@ -125,6 +125,25 @@ pub struct Locus {
     alone: bool,
 }
 
+impl Locus {
+    /// Что лепит этот ген, словом: «спинка», «кончик». У складывающихся генов только номер.
+    pub fn name(&self) -> &'static str {
+        let own = match self.part {
+            Part::Face => ["череп и лоб", "челюсть", "подбородок", "скулы"],
+            Part::Eyes => ["размер", "наклон", "веки", "посадка"],
+            Part::Brows => ["толщина", "высота", "изгиб", "надбровье"],
+            Part::Nose => ["спинка", "кончик", "крылья", "длина"],
+            Part::Mouth => ["ширина", "верхняя губа", "нижняя губа", "выступ"],
+            Part::Ears => ["размер", "наклон", "мочка", "место"],
+            Part::Body => ["плечи и грудь", "таз и талия", "руки и ноги", "кости и шея"],
+            Part::FatPlace => ["живот", "бёдра", "руки и голени", "лицо"],
+            Part::Aging => ["начало", "обвисание", "веки", "морщины"],
+            _ => ["ген 1", "ген 2", "ген 3", "ген 4"],
+        };
+        own[self.index]
+    }
+}
+
 /// Все гены по порядку: 26 частей по четыре.
 pub static LOCI: LazyLock<Vec<Locus>> = LazyLock::new(|| {
     Part::ALL.into_iter().filter(|p| *p != Part::Albinism).flat_map(|part| {
@@ -139,6 +158,14 @@ struct Crowd {
     mean: [[f32; COUNT]; 2],
     spread: [f32; COUNT],
     /// Люди как отклонения от среднего своего пола: по ним видно, какие черты меняются вместе.
+    people: Vec<[f32; COUNT]>,
+    /// Как люди этого народа выглядят, вместе с цветом: по ним судим, похожи ли двое больше, чем чужие.
+    looks: Looks,
+}
+
+struct Looks {
+    mean: [[f32; COUNT]; 2],
+    spread: [f32; COUNT],
     people: Vec<[f32; COUNT]>,
 }
 
@@ -161,6 +188,7 @@ impl Crowd {
         }
         let mut people: Vec<[f32; COUNT]> = all.iter().map(|p| std::array::from_fn(|s| p.values[s] - mean[(p.sex == Sex::Male) as usize][s])).collect();
         let mut spread: [f32; COUNT] = std::array::from_fn(|s| (people.iter().map(|p| p[s] * p[s]).sum::<f32>() / people.len() as f32).sqrt());
+        let looks = Looks { mean, spread, people: people[..300].to_vec() };
         // Цвет: из среднего и разброса вычитаем то, что дают крупные гены.
         let genes: Vec<_> = (0..1500).map(|_| Pigment::random(ancestry, &mut random).color()).collect();
         for (k, s) in pigment::COLORS.into_iter().enumerate() {
@@ -177,7 +205,7 @@ impl Crowd {
             spread[s as usize] = 1.0;
             people.iter_mut().for_each(|p| p[s as usize] = random.bell(0.0, 1.0));
         }
-        Crowd { mean, spread, people }
+        Crowd { mean, spread, people, looks }
     }
 }
 
@@ -214,8 +242,37 @@ impl Folk {
     }
 }
 
+/// Насколько заметен ползунок, когда сравнивают двоих: главные черты видны сразу, тонкая настройка слабее.
+fn weight(s: Slider) -> f32 {
+    use Slider::*;
+    match s {
+        _ if is_kind(s) => 0.0,
+        SkinTone | HairDark | EyeDark | HairRed => 1.0,
+        _ if s.info().role == Role::Main => 1.0,
+        _ => 0.3,
+    }
+}
+
+/// Доля чужих людей, которые похожи этой частью внешности так же сильно или сильнее. 0.02: так похож только один из пятидесяти.
+/// Пол не мешает: сравниваем, насколько каждый отличается от обычного мужчины или обычной женщины.
+pub fn strangers_as_alike(part: Part, a: &Person, b: &Person) -> f32 {
+    let main = (0..3).max_by(|x, y| a.ancestry[*x].total_cmp(&a.ancestry[*y])).unwrap_or(2);
+    let looks = &Crowd::of(main).looks;
+    let sliders: Vec<(usize, f32)> = part.sliders().map(|s| (s as usize, weight(s) / looks.spread[s as usize].max(1.0).powi(2))).collect();
+    let apart = |x: &dyn Fn(usize) -> f32, y: &dyn Fn(usize) -> f32| sliders.iter().map(|(s, w)| w * (x(*s) - y(*s)).powi(2)).sum::<f32>();
+    let own = |p: &Person, s: usize| p.values[s] - looks.mean[(p.sex == Sex::Male) as usize][s];
+    // Другая основа народа это другая форма при тех же ползунках: нос африканца и европейца отличаются примерно на 2,5 обычных разброса.
+    let base: f32 = a.base(part).iter().zip(b.base(part)).map(|(x, y)| (x - y).abs()).sum::<f32>() / 2.0;
+    let weights: f32 = part.sliders().map(weight).sum();
+    let between = apart(&|s| own(a, s), &|s| own(b, s)) + weights * if part.has_base() { (2.5 * base).powi(2) } else { 0.0 };
+    let people = &looks.people;
+    let pairs = (1..=4).flat_map(|step| (0..people.len()).map(move |i| (i, (i + step * 7) % people.len())));
+    let closer = pairs.clone().filter(|(i, j)| apart(&|s| people[*i][s], &|s| people[*j][s]) <= between).count();
+    closer as f32 / pairs.count() as f32
+}
+
 /// Копия гена.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Allele {
     /// Ползунки этого гена. Копия может заходить за край шкалы: край бывает у лица, а не у гена.
     pub values: Vec<f32>,
@@ -225,7 +282,7 @@ pub struct Allele {
     pub from: u32,
 }
 
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Genome {
     /// Гены по порядку `LOCI`, у каждого копия от матери и копия от отца.
     pub pairs: Vec<[Allele; 2]>,
@@ -234,6 +291,19 @@ pub struct Genome {
     pub broken: [[bool; 2]; 3],
     /// Доля облысения, которая лежит на X-хромосоме. У мужчины работает только копия от матери.
     pub bald: [f32; 2],
+}
+
+/// Спор за одну копию: который из двух предков передал её ребёнку.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Dispute {
+    /// Номер гена в `LOCI`.
+    pub locus: usize,
+    /// Чью копию решали: 0 материнскую, 1 отцовскую.
+    pub side: usize,
+    /// Первый спорщик это мать этого родителя, второй его отец.
+    pub roll: Roll,
+    /// Второй бросок проигравшего. Победил, и копия сдвинулась к нему на 5%.
+    pub back: Roll,
 }
 
 /// Всё, что один родитель передал ребёнку.
@@ -258,11 +328,34 @@ const BALD_X: f32 = 0.35;
 impl Genome {
     /// Гены, которые у этого народа могли дать именно такую внешность. `owner`: номер человека в семье, им помечены копии.
     pub fn behind(p: &Person, owner: u32, random: &mut Random) -> Genome {
-        let male = p.sex == Sex::Male;
         let pigment = Pigment::behind(p, |s| {
             let folk = Folk(p.ancestry);
             (folk.mean(s) + folk.sex(s, p.sex), folk.spread(s))
         }, random);
+        Genome::with_pigment(p, owner, pigment, random)
+    }
+
+    /// Гены человека, которого после рождения изменили руками: у изменённых частей находим копии заново, остальные прежние.
+    pub fn mended(&self, born: &Person, now: &Person, owner: u32, random: &mut Random) -> Genome {
+        // При другом поле или других предках те же ползунки значат другое: это уже другой человек.
+        if born.sex != now.sex || born.ancestry != now.ancestry {
+            return Genome::behind(now, owner, random);
+        }
+        let moved = |s: Slider| (born.get(s) - now.get(s)).abs() > 0.05;
+        let painted = pigment::COLORS.into_iter().chain([Slider::Freckles]).any(moved);
+        let changed = |part: Part| part.sliders().any(moved) || born.base(part) != now.base(part)
+            || painted && matches!(part, Part::SkinTone | Part::HairColor | Part::EyeColor | Part::Marks);
+        let found = if painted { Genome::behind(now, owner, random) } else { Genome::with_pigment(now, owner, self.pigment, random) };
+        Genome {
+            pairs: LOCI.iter().zip(&self.pairs).zip(found.pairs).map(|((locus, old), new)| if changed(locus.part) { new } else { old.clone() }).collect(),
+            pigment: found.pigment,
+            broken: if changed(Part::Albinism) { found.broken } else { self.broken },
+            bald: if changed(Part::Balding) { found.bald } else { self.bald },
+        }
+    }
+
+    fn with_pigment(p: &Person, owner: u32, pigment: Pigment, random: &mut Random) -> Genome {
+        let male = p.sex == Sex::Male;
         let color = pigment.color();
         let albino = albinism::amount(p) > 0.0;
         let bald_spread = Folk(p.ancestry).spread(Slider::Balding) * BALD_X;
@@ -383,12 +476,15 @@ impl Genome {
     }
 
     /// Что родитель передаёт ребёнку. За каждую копию спорят его мать и его отец: `elders` это их удача.
-    fn give(&self, sex: Sex, elders: [i32; 2], random: &mut Random) -> Gamete {
-        let side = |random: &mut Random| !luck::duel(elders[0], elders[1], random) as usize;
-        let alleles = LOCI.iter().zip(&self.pairs).map(|(locus, pair)| {
-            let won = side(random);
+    fn give(&self, sex: Sex, elders: [i32; 2], random: &mut Random, mut log: impl FnMut(Dispute)) -> Gamete {
+        let side = |random: &mut Random| !luck::duel(elders[0], elders[1], random).won as usize;
+        let alleles = LOCI.iter().zip(&self.pairs).enumerate().map(|(number, (locus, pair))| {
+            let roll = luck::duel(elders[0], elders[1], random);
+            let won = !roll.won as usize;
             let (mut a, b) = (pair[won].clone(), &pair[1 - won]);
-            let shifted = luck::comeback(elders[1 - won], elders[won], random);
+            let back = luck::comeback(elders[1 - won], elders[won], random);
+            log(Dispute { locus: number, side: (sex == Sex::Male) as usize, roll, back });
+            let shifted = back.won;
             let folk = Folk(a.base);
             for (k, s) in locus.sliders.iter().enumerate().filter(|(_, s)| !is_kind(**s)) {
                 if shifted {
@@ -408,9 +504,14 @@ impl Genome {
         }
     }
 
-    /// Геном ребёнка. `elders`: удача матери и отца каждого из родителей.
+    /// Геном ребёнка. `mothers` и `fathers`: удача матери и отца каждого из родителей.
     pub fn child(mother: &Genome, mothers: [i32; 2], father: &Genome, fathers: [i32; 2], random: &mut Random) -> Genome {
-        let (m, f) = (mother.give(Sex::Female, mothers, random), father.give(Sex::Male, fathers, random));
+        Genome::child_with(mother, mothers, father, fathers, random, |_| {})
+    }
+
+    /// То же, и каждый спор предков попадает в `log`.
+    pub fn child_with(mother: &Genome, mothers: [i32; 2], father: &Genome, fathers: [i32; 2], random: &mut Random, mut log: impl FnMut(Dispute)) -> Genome {
+        let (m, f) = (mother.give(Sex::Female, mothers, random, &mut log), father.give(Sex::Male, fathers, random, &mut log));
         let mut genome = Genome {
             pairs: m.alleles.into_iter().zip(f.alleles).map(|(a, b)| [a, b]).collect(),
             pigment: Pigment(std::array::from_fn(|g| [m.pigment[g], f.pigment[g]])),
@@ -427,20 +528,92 @@ impl Genome {
 
     /// Возврат к шаблону: черта становится такой, какой была у чистого носителя, к которому ближе одна из копий. Чужого шаблона тут не бывает.
     fn throw_back(&mut self, part: Part, random: &mut Random) {
-        static TEMPLATES: LazyLock<Vec<Gene>> = LazyLock::new(genes::builtin);
         let side = (random.next() % 2) as usize;
         let own = |s: Slider| LOCI.iter().zip(&self.pairs).filter(|(l, _)| l.part == part).find_map(|(l, pair)| l.sliders.iter().position(|x| *x == s).map(|k| pair[side].values[k]));
         let value = |g: &Gene, s: Slider| g.values.get(s.info().id).copied().unwrap_or(s.info().default);
         let far = |g: &Gene| part.sliders().filter(|s| !is_kind(*s)).map(|s| (own(s).unwrap_or(50.0) - value(g, s)).powi(2)).sum::<f32>();
         let base = LOCI.iter().zip(&self.pairs).find(|(l, _)| l.part == part).map_or([0.0; 3], |(_, pair)| pair[side].base);
         let kin = |g: &&Gene| g.part == part && g.base.is_none_or(|b| b.iter().zip(base).all(|(x, y)| *x < 0.5 || y > 0.3));
-        let Some(template) = TEMPLATES.iter().filter(kin).min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
+        let Some(template) = genes::builtin().iter().filter(kin).min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
         for (locus, pair) in LOCI.iter().zip(&mut self.pairs).filter(|(l, _)| l.part == part) {
             let from = pair[side].clone();
             for a in pair {
                 *a = Allele { values: locus.sliders.iter().map(|s| value(template, *s)).collect(), ..from.clone() };
             }
         }
+    }
+}
+
+/// Какие ползунки лепит каждый ген, для файла: новая версия программы по этому списку прочтёт семью, сохранённую старой.
+pub fn layout() -> Vec<String> {
+    LOCI.iter().map(|l| l.sliders.iter().map(|s| s.info().id).collect::<Vec<_>>().join(" ")).collect()
+}
+
+/// Число в двух байтах с точностью 0,02. Копии заходят за края шкалы, поэтому запас до 655.
+fn two_bytes(v: f32) -> [u8; 2] {
+    ((v * 50.0).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes()
+}
+
+impl Genome {
+    /// Гены короткой строкой: около двух с половиной килобайт на человека.
+    pub fn pack(&self) -> String {
+        let mut out: Vec<u8> = vec![];
+        for a in self.pairs.iter().flatten() {
+            out.extend([a.base[0], a.base[1]].map(|v| (v * 240.0).round() as u8));
+            out.extend((a.from as u16).to_le_bytes());
+            a.values.iter().for_each(|v| out.extend(two_bytes(*v)));
+        }
+        self.bald.iter().for_each(|v| out.extend(two_bytes(*v)));
+        out.extend(self.broken.iter().flatten().map(|b| *b as u8));
+        out.extend(self.pigment.0.iter().flatten());
+        URL_SAFE_NO_PAD.encode(out)
+    }
+
+    /// Читает гены, записанные с таким `layout`. Если с тех пор появились новые ползунки, их копии находим по внешности `p`.
+    /// None: строка испорчена.
+    pub fn unpack(text: &str, old: &[String], p: &Person, owner: u32) -> Option<Genome> {
+        let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
+        let mut rest = bytes.as_slice();
+        let mut take = |count: usize| -> Option<&[u8]> { let (head, tail) = rest.split_at_checked(count)?; rest = tail; Some(head) };
+        let number = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]) as f32 / 50.0;
+        let same = old.len() == LOCI.len() && old.iter().zip(layout()).all(|(a, b)| *a == b);
+        let mut pairs: Vec<[Allele; 2]> = if same { Vec::with_capacity(LOCI.len()) } else { Genome::behind(p, owner, &mut Random::new(owner as u64)).pairs };
+        let mut seen: Vec<(Part, usize)> = vec![];
+        for ids in old {
+            let sliders: Vec<Option<Slider>> = ids.split(' ').map(Slider::from_id).collect();
+            let mut pair = [const { None }; 2];
+            for copy in &mut pair {
+                let head = take(4)?;
+                let [a, b] = [head[0], head[1]].map(|v| v as f32 / 240.0);
+                let from = u16::from_le_bytes([head[2], head[3]]) as u32;
+                *copy = Some(Allele { base: [a, b, (1.0 - a - b).max(0.0)], from, values: take(2 * sliders.len())?.chunks_exact(2).map(number).collect() });
+            }
+            let [Some(a), Some(b)] = pair else { return None };
+            if same {
+                pairs.push([a, b]);
+                continue;
+            }
+            // Тот же ген в новой версии: та же часть и тот же номер. Ползунок мог перейти к соседнему гену.
+            let Some(part) = sliders.iter().flatten().next().map(|s| Part::of(*s)) else { continue };
+            let index = seen.iter().filter(|s| s.0 == part).count();
+            seen.push((part, index));
+            for (side, old) in [a, b].into_iter().enumerate() {
+                for (locus, pair) in LOCI.iter().zip(&mut pairs).filter(|(l, _)| l.part == part) {
+                    if locus.index == index {
+                        (pair[side].base, pair[side].from) = (old.base, old.from);
+                    }
+                    for (s, v) in sliders.iter().zip(&old.values).filter_map(|(s, v)| Some((((*s)?), v))) {
+                        if let Some(k) = locus.sliders.iter().position(|x| *x == s).filter(|_| locus.alone || locus.index == index) {
+                            pair[side].values[k] = *v;
+                        }
+                    }
+                }
+            }
+        }
+        let bald = [number(take(2)?), number(take(2)?)];
+        let broken = take(6)?.iter().map(|b| *b > 0).collect::<Vec<_>>();
+        let pigment = take(2 * pigment::GENES)?.to_vec();
+        Some(Genome { pairs, bald, broken: std::array::from_fn(|k| [broken[2 * k], broken[2 * k + 1]]), pigment: Pigment(std::array::from_fn(|k| [pigment[2 * k].min(2), pigment[2 * k + 1].min(2)])) })
     }
 }
 

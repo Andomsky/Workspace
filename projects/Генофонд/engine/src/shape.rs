@@ -899,7 +899,7 @@ mod tests {
         for sex in [Sex::Female, Sex::Male] {
             let body = |weight: f32, name: &str| {
                 let mut p = Person { sex, weight, age: 30.0, ..Default::default() };
-                genofond_core::genes::builtin().into_iter().find(|g| g.name == name).unwrap().apply(&mut p);
+                genofond_core::genes::builtin().iter().find(|g| g.name == name).unwrap().apply(&mut p);
                 let s = Shape::new(&model, &p);
                 (waist_to_hips(&model, &s), volume(&s))
             };
@@ -1027,7 +1027,7 @@ mod tests {
             }
             for name in ["Пивной живот", "Груша"] {
                 let mut p = Person { sex, weight: 80.0, age: 30.0, ..Default::default() };
-                genofond_core::genes::builtin().into_iter().find(|g| g.name == name).unwrap().apply(&mut p);
+                genofond_core::genes::builtin().iter().find(|g| g.name == name).unwrap().apply(&mut p);
                 let s = Shape::new(&model, &p);
                 println!("{sex:?}, {name}, {:.0} кг: {:.2}, живот {:.0} см, ремень {:.0} см", s.weight_kg, waist_to_hips(&model, &s), tape(&model, &s, 19.0), s.girth_cm);
             }

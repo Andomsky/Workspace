@@ -1,14 +1,17 @@
 //! Редактор: раскладка экрана, вкладки и ползунки.
 
+use crate::developer::Lab;
+use crate::kin::Likeness;
 use crate::sheets::{Files, Sheet};
 use crate::theme::{self, INK, MUTED};
 use crate::view::{View, caption, caption_width};
 use crate::widgets::{self, Change, Icon, Row, Typing};
 use eframe::egui::{self, Align2, Color32, Id, Rect, Ui, pos2, vec2};
+use eframe::egui_wgpu::RenderState;
 use genofond_core::barber::{self, BEARDS, ChildHair, HAIRSTYLES, MOUSTACHES, Shelf, Whiskers};
 use genofond_core::person::{ADULT, DYES, MAX_AGE, MAX_MOLES, MAX_UNSHAVEN, Mole};
 use genofond_core::random::Random;
-use genofond_core::{Aging, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, albinism, balding, genes, growth, lashes, marks, metabolism, pelt, place, squint, units};
+use genofond_core::{Aging, Family, Gene, Group, History, Library, Part, Person, Role, Sex, Slider, albinism, balding, genes, growth, lashes, marks, metabolism, pelt, place, squint, units};
 use genofond_engine::{Activity, Framing, LONGEST_BELT, Outfit, look, shape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -21,6 +24,7 @@ const PEOPLES: [&str; 3] = ["Негроидное", "Монголоидное", 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tab {
     Basics,
+    Family,
     Trait(Group),
 }
 
@@ -28,11 +32,16 @@ pub enum Tab {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
+    /// Открытый персонаж. В семье он лежит под номером `open`, туда его правки переносит `App::sync`.
     pub person: Person,
+    pub family: Family,
+    pub open: u32,
     pub library: Library,
     pub people: Vec<Person>,
     pub precise: bool,
     pub alive: bool,
+    /// Показывать ли во вкладке «Семья» шансы, копии генов и деревню.
+    pub developer: bool,
     /// Что настроено руками: перед заменой этого шаблоном предупреждаем.
     pub by_hand: Vec<String>,
     /// Какие причёски делают детям.
@@ -41,7 +50,7 @@ pub struct Saved {
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { person: first_person(), library: Library::default(), people: vec![], precise: false, alive: true, by_hand: vec![], child_hair: ChildHair::default() }
+        Saved { person: first_person(), family: Family::default(), open: 0, library: Library::default(), people: vec![], precise: false, alive: true, developer: false, by_hand: vec![], child_hair: ChildHair::default() }
     }
 }
 
@@ -72,7 +81,7 @@ fn color_name(group: Group) -> &'static str {
 }
 
 fn first_person() -> Person {
-    let mut p = Person { name: "Новый персонаж".into(), hairstyle: "shoulder".into(), age: 27.0, ..Default::default() };
+    let mut p = Person { name: "Анна".into(), hairstyle: "shoulder".into(), age: 27.0, ..Default::default() };
     for (s, v) in [(Slider::SkinTone, 80.0), (Slider::HairDark, 62.0), (Slider::HairRed, 28.0), (Slider::EyeDark, 12.0), (Slider::EyeGreen, 60.0), (Slider::LipColor, 52.0)] {
         p.set(s, v);
     }
@@ -88,6 +97,13 @@ pub struct App {
     pub files: Files,
     /// Шаг истории, с которым сравниваем. None: сравнение выключено.
     pub compare: Option<usize>,
+    /// Родственник, который стоит рядом для сравнения.
+    pub beside: Option<u32>,
+    /// В кого пошёл открытый персонаж: считаем один раз, пока он не изменится.
+    pub likeness: Option<Likeness>,
+    /// Кто только что родился: к его портрету ряд детей прокрутится сам.
+    pub newborn: Option<u32>,
+    pub lab: Lab,
     /// Попросили больше не предупреждать. До закрытия программы.
     pub no_warnings: bool,
     /// Показывать причёски и другого пола.
@@ -99,13 +115,14 @@ pub struct App {
     /// Какой готовый набор взяли последним в каждой части: свой можно тут же подправить.
     pub worn: BTreeMap<Part, String>,
     toast: Option<(String, f64)>,
-    random: Random,
+    pub random: Random,
+    pub gpu: RenderState,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> App {
         theme::apply(&cc.egui_ctx);
-        let saved: Saved = cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default();
+        let saved = housed(cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default());
         crate::keep(&saved);
         let state = cc.wgpu_render_state.as_ref().expect("нужна видеокарта с поддержкой wgpu");
         let mut view = View::new(state);
@@ -114,8 +131,8 @@ impl App {
         App {
             history: begun(&saved),
             no_warnings: false, any_hair: false,
-            saved, view, tab: Tab::Basics, sheet: None, files: Files::default(), compare: None, placing: false,
-            search: String::new(), worn: BTreeMap::new(), typing: None, toast: None, random: Random::new(1),
+            saved, view, tab: Tab::Basics, sheet: None, files: Files::default(), compare: None, beside: None, likeness: None, newborn: None, lab: Lab::default(), placing: false,
+            search: String::new(), worn: BTreeMap::new(), typing: None, toast: None, random: Random::new(1), gpu: state.clone(),
         }
     }
 
@@ -199,7 +216,9 @@ impl App {
         if matches!(self.sheet, Some(Sheet::Warning(..))) {
             return;
         }
-        let lost = if self.no_warnings { vec![] } else { self.losses(&sweep) };
+        // Персонажа с роднёй другой не заменяет, а встаёт рядом: терять нечего.
+        let stays = matches!(sweep, Sweep::Person(..)) && self.has_kin();
+        let lost = if self.no_warnings || stays { vec![] } else { self.losses(&sweep) };
         if lost.is_empty() { self.sweep_now(sweep) } else { self.sheet = Some(Sheet::Warning(sweep, lost)) }
     }
 
@@ -254,6 +273,12 @@ impl App {
 
     /// Ставит другого персонажа целиком: из файла, кода или случайного.
     pub fn replace(&mut self, person: Person, label: &str) {
+        if self.has_kin() {
+            self.sync();
+            let id = self.saved.family.settle(person);
+            return self.visit(id);
+        }
+        self.part_from_same_sex(&person);
         self.saved.person = person;
         self.history.close();
         self.changed(label);
@@ -263,7 +288,11 @@ impl App {
 
     /// Принимает сохранение, которое пришло уже после запуска.
     fn receive(&mut self, saved: Saved) {
+        let saved = housed(saved);
         if self.history.can_undo() {
+            self.sync();
+            let mine = std::mem::replace(&mut self.saved.family, saved.family);
+            self.saved.open += self.saved.family.join(mine);
             // Пока хранилище отвечало, человека уже начали менять: его не трогаем, добавляем остальное.
             let known: Vec<String> = self.saved.people.iter().map(|p| p.name.clone()).collect();
             self.saved.people.extend(saved.people.into_iter().filter(|p| !known.contains(&p.name)));
@@ -276,7 +305,7 @@ impl App {
         }
         self.view.alive = saved.alive;
         self.history = begun(&saved);
-        self.compare = None;
+        (self.compare, self.beside) = (None, None);
         self.saved = saved;
         self.view.look_at(self.view.framing());
     }
@@ -292,7 +321,7 @@ impl App {
             self.view.look_at(match tab {
                 Tab::Trait(Group::Body | Group::Fat | Group::Muscles) => Framing::Body,
                 Tab::Trait(Group::Hair) => Framing::Bust,
-                Tab::Basics => Framing::Bust,
+                Tab::Basics | Tab::Family => Framing::Bust,
                 _ => Framing::Face,
             });
         }
@@ -302,7 +331,8 @@ impl App {
 
     fn scene(&mut self, ui: &mut Ui, rect: Rect, frame: &eframe::Frame) {
         let state = frame.wgpu_render_state().expect("рисуем через wgpu").clone();
-        let before = self.compare.map(|step| self.history.person(step).clone());
+        let kin = self.beside.and_then(|id| self.saved.family.people.get(&id)).map(|r| r.person.clone());
+        let before = kin.clone().or_else(|| self.compare.map(|step| self.history.person(step).clone()));
         if let Some(touched) = self.view.show(ui, &state, rect, &self.saved.person, before.as_ref(), self.placing) {
             self.place_mole(ui.ctx(), touched);
         }
@@ -320,14 +350,15 @@ impl App {
         if widgets::round_button(ui, pos2(right, top), Icon::Save, "Персонажи и код", false, true) {
             self.sheet = Some(Sheet::Files);
         }
-        if widgets::round_button(ui, pos2(right - 50.0, top), Icon::Compare, "Сравнить: было и стало", self.compare.is_some(), true) {
-            self.compare = if self.compare.is_some() { None } else { Some(0) };
+        if widgets::round_button(ui, pos2(right - 50.0, top), Icon::Compare, "Сравнить: было и стало", before.is_some(), true) {
+            self.compare = if before.is_some() { None } else { Some(0) };
+            self.beside = None;
             self.view.look_at(self.view.framing());
         }
         if widgets::round_button(ui, pos2(right - 100.0, top), Icon::Dice, "Случайный персонаж", false, true) {
             let seed = ui.input(|i| (i.time * 1000.0) as u64 ^ self.random.next());
             self.random = Random::new(seed);
-            let person = self.random.person();
+            let person = self.stranger();
             self.sweep(Sweep::Person(person.into(), "Случайный персонаж".into()));
         }
         for (i, (framing, icon, hint)) in [(Framing::Face, Icon::Face, "Лицо"), (Framing::Bust, Icon::Bust, "По плечи"), (Framing::Body, Icon::Body, "В полный рост")].into_iter().enumerate() {
@@ -348,8 +379,9 @@ impl App {
             Some(old) => {
                 let middle = rect.center().x;
                 ui.painter().line_segment([pos2(middle, rect.top()), pos2(middle, rect.bottom())], egui::Stroke::new(2.0, INK));
-                caption(ui, pos2(rect.left() + 12.0, rect.top() + 64.0), Align2::LEFT_TOP, "Было");
-                caption(ui, pos2(middle + 12.0, rect.top() + 64.0), Align2::LEFT_TOP, "Стало");
+                let names = if kin.is_some() { [old, p].map(|p| if p.name.is_empty() { "Без имени" } else { p.name.as_str() }) } else { ["Было", "Стало"] };
+                caption(ui, pos2(rect.left() + 12.0, rect.top() + 64.0), Align2::LEFT_TOP, names[0]);
+                caption(ui, pos2(middle + 12.0, rect.top() + 64.0), Align2::LEFT_TOP, names[1]);
                 caption(ui, pos2(rect.left() + 12.0, rect.bottom() - 64.0), Align2::LEFT_BOTTOM, &verdict(old, p));
             }
         }
@@ -372,12 +404,12 @@ impl App {
     // --- Панель -------------------------------------------------------------------------
 
     fn panel(&mut self, ui: &mut Ui) {
-        let tabs: Vec<(Tab, &str)> = std::iter::once((Tab::Basics, "Основа")).chain(Group::ALL.map(|g| (Tab::Trait(g), g.name()))).collect();
+        let tabs: Vec<(Tab, &str)> = [(Tab::Basics, "Основа"), (Tab::Family, "Семья")].into_iter().chain(Group::ALL.map(|g| (Tab::Trait(g), g.name()))).collect();
         if let Some(tab) = widgets::chips(ui, "tabs", &tabs, Some(self.tab)) {
             self.open(tab);
         }
         // В «Основе» всё и так на виду, режим там ничего не меняет.
-        let modes = self.tab != Tab::Basics || !self.search.is_empty();
+        let modes = matches!(self.tab, Tab::Trait(_)) || !self.search.is_empty();
         if modes { ui.horizontal(|ui| {
             for (precise, label) in [(false, "Просто"), (true, "Точно")] {
                 if widgets::chip(ui, label, self.saved.precise == precise).clicked() {
@@ -398,6 +430,7 @@ impl App {
             } else {
                 match self.tab {
                     Tab::Basics => self.basics(ui),
+                    Tab::Family => self.family_page(ui),
                     Tab::Trait(group) => self.trait_page(ui, group),
                 }
             }
@@ -421,8 +454,12 @@ impl App {
 
     fn basics(&mut self, ui: &mut Ui) {
         if let Some(sex) = widgets::chips(ui, "sex", &[(Sex::Female, "Женщина"), (Sex::Male, "Мужчина")], Some(self.saved.person.sex)) {
-            self.saved.person.sex = sex;
-            self.changed("Пол");
+            if self.saved.family.people.get(&self.saved.open).is_some_and(|r| r.partner.is_some()) || !self.saved.family.children(self.saved.open).is_empty() {
+                self.say(ui.ctx(), "Пол не сменить: в семье уже есть пара или дети");
+            } else {
+                self.saved.person.sex = sex;
+                self.changed("Пол");
+            }
         }
         let age = self.saved.person.age;
         let suffix = units::years(age);
@@ -687,7 +724,7 @@ impl App {
             });
         });
         for part in parts {
-            let all: Vec<Gene> = genes::builtin().into_iter().filter(|g| g.part == *part).chain(self.saved.library.of(*part).cloned()).collect();
+            let all: Vec<Gene> = genes::builtin().iter().filter(|g| g.part == *part).chain(self.saved.library.of(*part)).cloned().collect();
             if all.is_empty() {
                 continue;
             }
@@ -852,8 +889,16 @@ impl App {
     }
 }
 
+/// Сохранение, в котором открытый персонаж точно есть в семье. До экрана семьи его там не было.
+fn housed(mut saved: Saved) -> Saved {
+    if !saved.family.people.contains_key(&saved.open) {
+        saved.open = saved.family.settle(saved.person.clone());
+    }
+    saved
+}
+
 /// История с начала: помним и то, что настроили руками до закрытия программы.
-fn begun(saved: &Saved) -> History {
+pub fn begun(saved: &Saved) -> History {
     let mut history = History::new(saved.person.clone());
     saved.by_hand.iter().for_each(|what| history.touch(what));
     history
@@ -941,6 +986,7 @@ impl eframe::App for App {
         }
         self.view.set_rules(&self.saved.child_hair);
         self.view.prepare(&self.saved.person);
+        self.view.next_frame();
 
         let all = ui.max_rect();
         // На телефоне сцена сверху, на широком экране слева.
@@ -969,7 +1015,7 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.saved.by_hand = self.history.by_hand().iter().cloned().collect();
+        self.sync();
         eframe::set_value(storage, eframe::APP_KEY, &self.saved);
         crate::keep(&self.saved);
     }

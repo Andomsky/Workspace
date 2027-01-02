@@ -1,6 +1,8 @@
 //! Редактор персонажей: одна программа для Windows и для браузера.
 
 mod app;
+mod developer;
+mod kin;
 mod phone;
 mod sheets;
 mod theme;
