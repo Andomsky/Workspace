@@ -858,6 +858,13 @@ impl App {
                 self.tuned(info.id, info.name);
                 self.history.close();
             }
+            if s == Slider::AlbinismKind && albinism::amount(&self.saved.person) > 0.4 {
+                note(ui, if albinism::Signs::of(&self.saved.person).tremor > 0.0 {
+                    "Без краски радужка просвечивает: у белого вида глаза розово-красные, у золотистого серые с красным отливом. Глаза чуть дрожат и щурятся от света, родинки бледнее."
+                } else {
+                    "У рыжего вида глаза почти обычные: карие, не дрожат и света не боятся."
+                });
+            }
             return;
         }
         if s == Slider::BaldingKind && self.saved.person.get(Slider::Balding) < 0.5 {
@@ -891,13 +898,6 @@ impl App {
             } else if p.sex == Sex::Female {
                 note(ui, "У женщин только лёгкие на руках и голенях, но сыновьям передаётся рисунок целиком.");
             }
-        }
-        if s == Slider::AlbinismKind && albinism::amount(&self.saved.person) > 0.4 {
-            note(ui, if albinism::Signs::of(&self.saved.person).tremor > 0.0 {
-                "Без краски радужка просвечивает: у белого вида глаза розово-красные, у золотистого серые с красным отливом. Глаза чуть дрожат и щурятся от света, родинки бледнее."
-            } else {
-                "У рыжего вида глаза почти обычные: карие, не дрожат и света не боятся."
-            });
         }
         if s == Slider::Stoop {
             note(ui, "Видно с пятидесяти лет. Горбятся не все: это наследственность, позже добавятся здоровье и образ жизни.");

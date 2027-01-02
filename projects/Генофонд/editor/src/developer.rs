@@ -104,7 +104,7 @@ impl App {
         let family = &self.saved.family;
         for (id, share) in whose.iter().take(MOST_SHOWN) {
             let who = if *id == me { "он сам" } else if *id == partner { "пара" } else { family.relation(me, *id).or_else(|| family.relation(partner, *id)).unwrap_or("предок") };
-            bar(ui, &format!("{}, {who}", name(family, *id)), *share, 1.0, SERIES[0]);
+            bar(ui, &format!("{}, {who}", name(family, *id)), 176.0, *share, 1.0, SERIES[0]);
         }
         ui.spacing_mut().item_spacing.y = 14.0;
         let rest = &whose[whose.len().min(MOST_SHOWN)..];
@@ -285,7 +285,7 @@ fn height(s: &Summary) -> String {
 }
 
 fn rare(s: &Summary) -> String {
-    s.rare.iter().map(|(name, share)| if *share == 0.0 { format!("{name} нет") } else if *share < 0.095 { format!("{name} {:.1}%", share * 100.0) } else { format!("{name} {:.0}%", share * 100.0) }).collect::<Vec<_>>().join(", ")
+    s.rare.iter().map(|(name, share)| if *share == 0.0 { format!("{name} нет") } else { format!("{name} {}", percent(*share)) }).collect::<Vec<_>>().join(", ")
 }
 
 fn choose_row(ui: &mut Ui, summary: &Summary, row: &mut usize) {
@@ -302,18 +302,20 @@ fn bars(ui: &mut Ui, row: &Row) {
     let most = row.shares.first().map_or(1.0, |s| s.1).max(0.01);
     ui.spacing_mut().item_spacing.y = 4.0;
     for (name, share) in row.shares[..shown].iter().copied().chain((rest > 0.005).then_some(("остальные", rest))) {
-        bar(ui, name, share, most, if name == "остальные" { LINE } else { SERIES[0] });
+        bar(ui, name, 140.0, share, most, if name == "остальные" { LINE } else { SERIES[0] });
     }
     ui.spacing_mut().item_spacing.y = 14.0;
 }
 
-/// Одна полоска: подпись, доля от самой длинной `most` и число.
-fn bar(ui: &mut Ui, name: &str, share: f32, most: f32, color: Color32) {
+/// Одна полоска: подпись шириной `column`, доля от самой длинной `most` и число. Не поместилось имя, в конце многоточие.
+fn bar(ui: &mut Ui, name: &str, column: f32, share: f32, most: f32, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-    let (from, to) = (rect.left() + 140.0, rect.right() - 44.0);
+    let (from, to) = (rect.left() + column, rect.right() - 44.0);
     let p = ui.painter();
-    let galley = p.layout_no_wrap(name.to_string(), theme::text(14.0), INK);
-    p.with_clip_rect(egui::Rect::from_min_max(rect.min, pos2(from - 4.0, rect.bottom()))).galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, INK);
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), theme::text(14.0), INK);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(column - 6.0);
+    let galley = p.layout_job(job);
+    p.galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, INK);
     let bar = egui::Rect::from_min_max(pos2(from, rect.center().y - 6.0), pos2(from + (to - from) * (share / most).min(1.0), rect.center().y + 6.0));
     p.rect_filled(bar, CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 }, color);
     p.text(pos2(bar.right() + 6.0, rect.center().y), Align2::LEFT_CENTER, percent(share), theme::bold(13.5), INK);
