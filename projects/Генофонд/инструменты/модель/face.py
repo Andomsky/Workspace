@@ -51,7 +51,6 @@ PROFILE = {
     ("male", "asian"): (-7.0, 15.2, 5.0, 3.6, -4.6, -4.4, 9.5), ("female", "asian"): (-7.5, 14.2, 5.0, 3.8, -4.4, -4.0, 9.5),
     ("male", "african"): (-10.0, 14.6, 7.0, 6.4, -2.6, -4.6, 9.5), ("female", "african"): (-10.5, 14.0, 7.0, 6.2, -2.4, -4.2, 10.0),
 }
-NOTCH = {"male": 2.0, "female": 1.2}                     # переносица глубже надпереносья; у средних лиц молодых почти вровень
 # Голова в миллиметрах: длина от надпереносья до затылка, ширина, выемка над козелком уха до темени, длина уха (ANSUR II, 4–6 тысяч
 # человек), и насколько основание носа впереди козелка. Основание черепа у всех народов одной длины, 100–101 мм, поэтому и переносица у всех
 # одинаково далеко от уха. У голов MakeHuman свод был уже на 8–11 мм, у женщин выше на 15, а у монголоидов вдавлена середина лица.
@@ -61,7 +60,7 @@ HEADS = {
     ("male", "african"): (201.1, 154.6, 129.9, 59.5, 110.0), ("female", "african"): (193.2, 148.0, 126.5, 56.8, 99.5),
 }
 # Место уха. Расстояния от него до переносицы, носа, угла глаза, угла рта и подбородка вместе дают одну точку: она на сантиметр ниже,
-# чем у голов MakeHuman, и чуть дальше назад и наружу (приложение к Gugliotta и др., 2026: до 1090 человек на меру). Высокие уши
+# чем у голов MakeHuman, и чуть дальше назад и наружу (приложение к Marcolin, Gugliotta и др., 2026: до 1090 человек на меру). Высокие уши
 # вместе с высоким сводом и делали голову «инопланетной» (владелец, 02.01.2027).
 TRAGUS = {"male": 31.5, "female": 29.0}                  # середина козелка ниже переносицы
 TRAGION = 5.5                                            # выемка над козелком выше его середины: от неё считают все обмеры головы
@@ -75,6 +74,7 @@ FAIR = {"male": dict(chin=0.8, lip=-0.5, mouth=-2.6), "female": dict(chin=-2.3, 
 FAIR_LINE = {"male": [0, 0.006, 0.012, 0.014, 0.012, 0.010], "female": [-0.010, -0.026, -0.038, -0.040, -0.034, -0.026]}
 FAIR_PROFILE = {"male": (0.6, 0, 0, 0, 0, 0.6, 0.3), "female": (0.3, -0.7, 0.2, 0.2, 0, 0.3, 0.8)}
 FAIR_CHEEKS = {"male": (0.3, 0.6, 0.2, 0), "female": (0.6, 1.4, 0.8, 0.2)}
+GLABELLA = 14.0                                          # на этой высоте над переносицей лежит метка надпереносья
 EYES = -6.5                                              # уголки глаз ниже переносицы
 # Середина лица в миллиметрах назад от той же вертикали: край глазницы под зрачком, скула под наружным углом глаза, под зрачком
 # на полпути к крылу, ямка у крыла носа. У европеоидов обмеры Арнетта. Лицо монголоидов площе на 14% у скул и на 19% у глаз,
@@ -86,7 +86,7 @@ GLOBE = {"male": 3.4, "female": 2.3}                     # яблоко глаз
 HOLLOWS = [(0.289, 7.227), (0.445, 7.115), (0.289, 7.08), (0.195, 6.935)]
 # Метка это не точка, а место на лице: на сколько в стороны и вверх-вниз она тянет кожу за собой ровно. Одна сдвинутая точка
 # вытягивала бы кожу конусом: нос выходил острым, губы клювом.
-SPREAD = {"brow": (0.26, 0.08), "bridge": (0.045, 0.05), "tip": (0.075, 0.055), "upper": (0.17, 0.035), "lower": (0.17, 0.035), "line": (0.15, 0.02), "fold": (0.20, 0.03), "chin": (0.22, 0.09), "low": (0.20, 0.04)}
+SPREAD = {"brow": (0.26, 0.08), "tip": (0.075, 0.055), "upper": (0.17, 0.035), "lower": (0.17, 0.035), "line": (0.15, 0.02), "fold": (0.20, 0.03), "chin": (0.22, 0.09), "low": (0.20, 0.04)}
 
 HEAD = BODY[BODY < 13380]
 HEAD = HEAD[mh.BASE[HEAD, 1] > 5.5]
@@ -100,7 +100,7 @@ class Marks:
         x, y, z = neutral[HEAD].T
         self.middle = HEAD[(np.abs(x) < 0.004) & (z > 0.7) & (y > 5.9) & (y < 8.3)]
         at = lambda up, ahead: self.middle[np.argmin(np.hypot(neutral[self.middle, 1] - up, neutral[self.middle, 2] - ahead))]
-        self.top, self.brow, self.root, self.bridge, self.tip, self.base = at(7.962, 1.33), at(7.60, 1.447), at(7.398, 1.413), at(7.22, 1.488), at(7.017, 1.596), at(6.913, 1.493)
+        self.top, self.brow, self.root, self.tip, self.base = at(7.962, 1.33), at(7.60, 1.447), at(7.398, 1.413), at(7.017, 1.596), at(6.913, 1.493)
         self.upper, self.line, self.lower, self.fold = at(6.833, 1.523), at(6.721, 1.466), at(6.667, 1.496), at(6.545, 1.417)
         # Край красной каймы сверху и снизу: губы лицо не растягивает.
         self.rims = sorted((v for v in self.middle if lips.get(v) == 7), key=lambda v: -neutral[v, 1])
@@ -218,8 +218,7 @@ def fit(points, marks, sex, people, blink, old=False):
                                                   (own(marks.line)[1], line), (own(marks.low)[1], low), (own(marks.low)[1] - 0.9, own(marks.low)[1] - 0.9 + 0.25 * (low - own(marks.low)[1]))])).T, extrapolate=True)
     ahead = {marks.brow: glabella, marks.tip: tip, marks.upper: upper, marks.lower: lower, marks.fold: fold, marks.chin: chin, marks.base: 0.0}
     depth = {v: base[2] + d * k - own(v)[2] for v, d in ahead.items()}
-    depth[marks.root] = base[2] + (glabella - NOTCH[sex]) * k
-    depth[marks.bridge] = 0.45 * depth[marks.tip]
+    depth[marks.root] = base[2] + (glabella - living_head.brow(sex, people, GLABELLA)) * k
     depth[marks.line] = (depth[marks.upper] + depth[marks.lower]) / 2
     depth[marks.low] = depth[marks.chin]
     depth[marks.throat] = 0.35 * depth[marks.chin]
@@ -326,12 +325,16 @@ def whole(points, marks, sex, people, blink, old=False, pattern=None):
     же пола, с неё остальные берут устройство щёк и челюсти."""
     out, k = fit(points, marks, sex, people, blink, old), BIG / MM[sex]
     glabella = PROFILE[sex, people][0] + (0 if old else FAIR_PROFILE[sex][0])
+    out += living_head.ridge(points + out, marks, sex, people, k)
     out += living_head.skull(points + out, marks, sex, HEADS[sex, people], glabella, k, TRAGION)
+    out += living_head.brows(points + out, marks, sex, people, k)
     if pattern is None:
-        return out + living_head.sides(points + out, marks, sex, k)
-    own, like = MIDFACE[sex, people], MIDFACE[sex, "european"]
-    malar = [(marks.hollows[i], (own[i] - like[i]) * k) for i in (1, 2)]
-    return out + living_head.alike(points + out, marks, sex, pattern, FACES[sex, people]["cheeks"] / FACES[sex, "european"]["cheeks"], malar, 0.6 if old else 1.0)
+        out += living_head.sides(points + out, marks, sex, k)
+    else:
+        own, like = MIDFACE[sex, people], MIDFACE[sex, "european"]
+        malar = [(marks.hollows[i], (own[i] - like[i]) * k) for i in (1, 2)]
+        out += living_head.alike(points + out, marks, sex, pattern, FACES[sex, people]["cheeks"] / FACES[sex, "european"]["cheeks"], malar, 0.6 if old else 1.0)
+    return out + living_head.soften(points + out, marks, k)
 
 
 # --- Мягкие ткани лица и шеи --------------------------------------------------------------

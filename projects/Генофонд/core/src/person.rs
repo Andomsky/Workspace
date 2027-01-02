@@ -64,6 +64,9 @@ pub struct Person {
     /// Сколько дней прошло после бритья и стрижки, от 0 до `MAX_UNSHAVEN`: проступает щетина.
     #[serde(skip_serializing_if = "is_zero")]
     pub unshaven: f32,
+    /// Брови подправлены: чуть тоньше и ровнее, форма та же. Это уход, как причёска, и детям он не передаётся.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trimmed_brows: bool,
     /// Родовые родинки: каждая на своём месте, как татуировка. Не больше `MAX_MOLES`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub moles: Vec<Mole>,
@@ -88,6 +91,7 @@ impl Default for Person {
             beard: "none".into(),
             moustache: "none".into(),
             unshaven: 0.0,
+            trimmed_brows: false,
             moles: vec![],
             clothes: [[74, 104, 140], [92, 78, 66], [70, 50, 38]],
             values: Slider::ALL.map(|s| s.info().default),

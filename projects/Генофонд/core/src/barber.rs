@@ -314,6 +314,9 @@ pub fn groom(p: &mut Person, random: &mut Random) {
     p.set(Slider::BeardDensity, random.bell(density, 13.0).round());
     // Брились не каждый день: чаще прошло два-три дня, изредка неделя.
     p.unshaven = if male { (random.range(0.0, 1.0).powi(2) * 7.0).round() } else { 0.0 };
+    // Сами по себе брови у всех одной природы. Подправляют их только женщины, и то через одну; мужчине это можно выбрать в редакторе
+    // (владелец, 02.01.2027: «ведь это генетика, а не мейкап»).
+    p.trimmed_brows = !male && p.age >= growth::TRIMMED && random.next() % 2 == 0;
     if male && p.age >= growth::BEARD && random.range(0.0, 1.0) < chance * (0.55 + 0.45 * ((p.age - 18.0) / 12.0).clamp(0.0, 1.0)) {
         if random.range(0.0, 1.0) < only {
             p.moustache = weighted(&moustaches, random).into();

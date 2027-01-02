@@ -14,7 +14,7 @@ struct Scene {
     trousers: vec4f,   // w: в коротких штанах
     boots: vec4f,      // w: насколько велик живот
     trim: vec4f,       // w: в короткой рубахе
-    brow: vec4f,       // половина толщины, подъём дуги, наклон, где кончается хвост
+    brow: vec4f,       // половина толщины (с минусом: брови подправлены), подъём дуги, наклон, где кончается хвост
     brow_more: vec4f,  // где начинается бровь, закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски
     marks: vec4f,      // веснушки, закраска под бородой, место отметин, закраска под усами
     age: vec4f,        // крупные морщины, мелкие морщины, сколько родинок, пигментные пятна
@@ -509,6 +509,7 @@ fn bleached(p: vec3f) -> f32 {
 fn brow(p: vec3f) -> f32 {
     if (p.z < 0.75 || abs(p.y - 7.6) > 0.35) { return 0.0; }
     let x = abs(p.x);
+    // Бровь лежит под надбровной дугой: у носа на 4–7 мм ниже её гребня, вершиной почти на нём (владелец, 02.01.2027; средние лица, расчёты/лицо/лоб.py).
     // Начало у носа, вершина над наружным краем радужки, хвост за углом глаза: места сняты со средних лиц (KNOWLEDGE.md).
     let start = scene.brow_more.x;
     let u = (x - start) / (scene.brow.w - start);
@@ -518,11 +519,13 @@ fn brow(p: vec3f) -> f32 {
     let rise = scene.brow.y;
     let before = max(0.60 - t, 0.0) / 0.60;
     let past = max(t - 0.60, 0.0) / 0.40;
-    let line = 7.555 + scene.freckles[1].w - 0.35 * rise + rise * (1.0 - before * before) - (0.014 + 0.72 * rise) * pow(past, 1.8) + scene.brow.z * (t - 0.45);
-    let half = scene.brow.x * (0.66 + 0.34 * smoothstep(0.0, 0.25, t)) * (1.0 - 0.82 * smoothstep(0.45, 1.0, t));
+    let line = 7.544 + scene.freckles[1].w - 0.35 * rise + rise * (1.0 - before * before) - (0.014 + 0.72 * rise) * pow(past, 1.8) + scene.brow.z * (t - 0.45);
+    let trimmed = scene.brow.x < 0.0;
+    let half = abs(scene.brow.x) * (0.66 + 0.34 * smoothstep(0.0, 0.25, t)) * (1.0 - 0.82 * smoothstep(0.45, 1.0, t));
     // Волоски у носа растут вверх, дальше ложатся к виску. У носа бровь тоньше и мягче, но не рвётся на отдельные чёрточки.
     let lie = mix(35.0, 95.0, smoothstep(0.0, 0.35, t));
-    let strokes = noise(vec2f(x * 110.0 - (p.y - line) * lie, (p.y - line) * 24.0));
+    // У подправленных бровей край ровнее: лишние волоски убраны, но сами волоски те же.
+    let strokes = mix(0.5, noise(vec2f(x * 110.0 - (p.y - line) * lie, (p.y - line) * 24.0)), select(1.0, 0.55, trimmed));
     let ends = smoothstep(-0.05, 0.10, u + 0.05 * (strokes - 0.5)) * (1.0 - smoothstep(0.80, 0.98, u));
     let d = abs(p.y - line);
     return ends * mix(0.55, 1.0, smoothstep(0.0, 0.22, t)) * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes), half * (0.80 + 0.40 * strokes) + 0.005, d));

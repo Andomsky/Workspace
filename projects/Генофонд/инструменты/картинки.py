@@ -29,10 +29,10 @@ LOOKS = {0: AFRICAN, 1: ASIAN, 2: EUROPEAN}
 rust = lambda name: (ROOT / "core/src" / name).read_text(encoding="utf-8")
 
 
-def person(sex="female", age=27, people=2, hair="bald", beard="none", weight=50, muscle=50, bases=None, moustache="none", unshaven=0, **values):
+def person(sex="female", age=27, people=2, hair="bald", beard="none", weight=50, muscle=50, bases=None, moustache="none", unshaven=0, trimmed_brows=False, **values):
     ancestry = people if isinstance(people, tuple) else tuple(float(k == people) for k in range(3))
     look = LOOKS[people] if isinstance(people, int) else {}
-    return {"sex": sex, "age": age, "ancestry": ancestry, "hairstyle": hair, "beard": beard, "moustache": moustache, "unshaven": unshaven, "weight": weight, "muscle": muscle,
+    return {"sex": sex, "age": age, "ancestry": ancestry, "hairstyle": hair, "beard": beard, "moustache": moustache, "unshaven": unshaven, "trimmed_brows": trimmed_brows, "weight": weight, "muscle": muscle,
             "bases": bases or {}, "values": {**look, **values}}
 
 
@@ -202,6 +202,18 @@ def ends():
     sheet("кисти-и-ступни", shots, 5, (320, 300), names)
 
 
+def heads():
+    """Головы шести основ в двадцать пять лет со всех сторон и брови: одни у брата и сестры, естественные и подправленные."""
+    rows, turns = [], ((0, "прямо"), (45, "вполоборота"), (90, "сбоку"))
+    for title, k in (("Европа", 2), ("Азия", 1), ("Африка", 0)):
+        rows.append((title, [{"person": person(sex, 25, k, "none"), "view": "face", "yaw": yaw} for sex in ("male", "female") for yaw, _ in turns], [name for _ in range(2) for _, name in turns]))
+    brows = [(sex, trimmed) for sex in ("female", "male") for trimmed in (False, True)]
+    looks = {"brow_thickness": 58, "brow_curve": 60}
+    rows.append(("Брови брата и сестры", [{"person": person(sex, 25, 2, "none", trimmed_brows=trimmed, **looks), "zoom": 2.3, "lift": 1.2, "yaw": yaw} for sex, trimmed in brows for yaw in ((0, 40) if not trimmed else (0,))],
+                 [("сестра" if sex == "female" else "брат") + (", подправленные" if trimmed else ", естественные") for sex, trimmed in brows for _ in range(1 if trimmed else 2)]))
+    shelves("головы", rows, 6, (250, 290))
+
+
 def lips():
     shots, names = [], []
     for k, (name, values) in enumerate(templates("Mouth") + [("обычные мужские", {})]):
@@ -335,7 +347,7 @@ def crowd():
     sheet("случайные-люди-стало", [{"random": 300 + i, "people": k, "zoom": 0.86, "lift": -0.8, "yaw": 12} for k in (2, 1, 0) for i in range(9)], 9, (175, 205))
 
 
-ALL = {"причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "руки": arms, "кисти-и-ступни": ends, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
+ALL = {"головы": heads, "причёски": hairstyles, "бороды": beards, "дети": children, "облысение": balding, "тело": body, "руки": arms, "кисти-и-ступни": ends, "губы": lips, "глаза-и-ресницы": lashes, "отметины": marks, "живот-и-ремень": belly,
        "типы-полноты": fat_kinds, "старение": aging, "пересадка-носа": noses, "случайные-люди-стало": crowd, "семьи": families, "тело-по-слоям": layers, "альбинизм-и-косоглазие": rare}
 
 if __name__ == "__main__":

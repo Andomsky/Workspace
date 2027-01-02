@@ -200,6 +200,7 @@ impl App {
                 "hairstyle" => ("Причёска", now.hairstyle != new.hairstyle),
                 "beard" => ("Борода", now.beard != new.beard),
                 "moustache" => ("Усы", now.moustache != new.moustache),
+                "trimmed_brows" => ("Уход за бровями", now.trimmed_brows != new.trimmed_brows),
                 "clothes" => ("Цвет одежды", now.clothes != new.clothes),
                 "Цвет кожи" => ("Цвет кожи", moved(Slider::SkinTone) || moved(Slider::SkinWarmth)),
                 "Цвет волос" => ("Цвет волос", moved(Slider::HairDark) || moved(Slider::HairRed)),
@@ -587,6 +588,14 @@ impl App {
         }
         if group == Group::Hair {
             self.hair(ui);
+        }
+        if group == Group::Brows && self.saved.person.age >= growth::TRIMMED {
+            heading(ui, "Уход");
+            if let Some(trimmed) = widgets::chips(ui, "trimmed brows", &[(false, "Естественные"), (true, "Подправленные")], Some(self.saved.person.trimmed_brows)) {
+                self.saved.person.trimmed_brows = trimmed;
+                self.tuned("trimmed_brows", "Уход за бровями");
+            }
+            note(ui, "Форма бровей достаётся от предков и у мужчин и женщин одна. Подправленные чуть тоньше и ровнее, детям это не передаётся.");
         }
         self.palettes(ui, group);
         let parts: Vec<Part> = Part::shown(group).collect();

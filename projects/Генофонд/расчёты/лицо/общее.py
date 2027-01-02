@@ -1,8 +1,10 @@
 """Общее для расчётов лица: наши головы без волос, точки на них, источники из сети.
 
-Источники, обе лицензии разрешают брать и менять с указанием авторов:
+Источники открытые, с указанием авторов:
 - средние головы по томографии, TemplateFlow: ICBM152 2009c (Фонов и др., 2011) и fsaverage (Фишль и др., 1999);
-- средние лица молодых и обзор обмеров: Gugliotta, Marcolin и др., 2026, J Clin Med 15:7518, CC BY, PMC13666107.
+- средние лица молодых и обзор обмеров: Marcolin, Gugliotta и др., 2026, J Clin Med 15:7518, CC BY, PMC13666107.
+- средние лица турок и японцев с картами высот: Tanikawa и др., 2021, Sci Rep 11:16692, CC BY, PMC8371176;
+- средние лица зимбабвийцев и афроамериканцев: Bhaskar, Kau, 2020, Eur J Dent 14:100, CC BY-NC-ND, PMC7069752: берём только измерения.
 В репозитории лежат только числа, снятые с них. Сами файлы скачиваются в .cache и в git не попадают.
 """
 import os
@@ -25,7 +27,10 @@ import face  # noqa: E402
 import living_head  # noqa: E402
 import makehuman as mh  # noqa: E402
 
-ARTICLE = "https://pmc-oa-opendata.s3.amazonaws.com/PMC13666107.1/jcm-15-07518-"
+PMC = "https://pmc-oa-opendata.s3.amazonaws.com/"
+ARTICLE = PMC + "PMC13666107.1/jcm-15-07518-"
+MOIRE = PMC + "PMC8371176.1/41598_2021_96029_Fig1_HTML.jpg"
+AFRICA = PMC + "PMC7069752.1/10-1055-s-0040-1702258_90230_0"
 SCANS = "https://templateflow.s3.amazonaws.com/"
 SEXES = ("female", "male")
 

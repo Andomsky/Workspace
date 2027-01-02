@@ -804,9 +804,7 @@ mod tests {
         let ((m1, d1), (m2, d2)) = (stats(&children, Slider::SkinTone), stats(&grandchildren, Slider::SkinTone));
         assert!((38.0..64.0).contains(&m1) && (m1 - m2).abs() < 5.0, "дети посередине: {m1:.0}, внуки {m2:.0}");
         assert!(d2 > d1 * 1.25, "внуки разнообразнее: {d1:.1} → {d2:.1}");
-        // Кроме тех немногих, у кого черта вернулась к шаблону одного из родов.
-        let even = children.iter().filter(|o| (o.0.ancestry[0] - 0.5).abs() < 0.005).count();
-        assert!(even > 520 && children.iter().all(|o| (o.0.ancestry[0] - 0.5).abs() < 0.07), "у детей предки поровну: {even} из 600");
+        assert!(children.iter().all(|o| (o.0.ancestry[0] - 0.5).abs() < 0.005), "у детей предки поровну");
         let (low, high) = grandchildren.iter().fold((1.0f32, 0.0f32), |(a, b), o| (a.min(o.0.ancestry[0]), b.max(o.0.ancestry[0])));
         assert!(low < 0.43 && high > 0.57, "а у внуков доли свои, в жизни они гуляют на 3–4%: от {low:.2} до {high:.2}");
     }

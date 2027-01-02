@@ -441,7 +441,7 @@ impl Roots {
 
 /// По этому зерну находим гены и удачу человека без предков: имя, возраст и одежда на них не влияют.
 fn seed(person: &Person) -> u64 {
-    let face = Person { name: String::new(), age: 30.0, weight: 50.0, muscle: 50.0, hairstyle: String::new(), beard: String::new(), moustache: "none".into(), unshaven: 0.0, clothes: [[0; 3]; 3], ..person.clone() };
+    let face = Person { name: String::new(), age: 30.0, weight: 50.0, muscle: 50.0, hairstyle: String::new(), beard: String::new(), moustache: "none".into(), unshaven: 0.0, trimmed_brows: false, clothes: [[0; 3]; 3], ..person.clone() };
     code::encode(&face).bytes().fold(0xCBF2_9CE4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01B3))
 }
 
@@ -732,10 +732,15 @@ mod tests {
         let people = family.people.len();
         let all: Vec<Person> = family.chances(0, 1, 600, &mut random).unwrap().into_iter().map(|(p, _)| p).collect();
         assert_eq!((all.len(), family.people.len()), (600, people));
-        let mean = |p: &[Person], s: Slider| p.iter().map(|p| p.get(s)).sum::<f32>() / p.len() as f32;
+        // Среднее и его ошибка в квадрате: у цвета волос разброс широкий, и тридцать рыжих детей из шестисот заметно двигают среднее.
+        let mean = |p: &[Person], s: Slider| {
+            let (n, m) = (p.len() as f32, p.iter().map(|p| p.get(s)).sum::<f32>() / p.len() as f32);
+            (m, p.iter().map(|p| (p.get(s) - m).powi(2)).sum::<f32>() / (n * n))
+        };
         let born: Vec<Person> = (0..600).map(|_| { let id = family.born(0, 1, 30.0, &mut random).unwrap()[0]; family.people[&id].person.clone() }).collect();
         for s in [Slider::NoseBridge, Slider::EyeTilt, Slider::SkinTone, Slider::HairDark] {
-            assert!((mean(&all, s) - mean(&born, s)).abs() < 3.0, "{s:?}: {} и {}", mean(&all, s), mean(&born, s));
+            let ((m, e), (n, f)) = (mean(&all, s), mean(&born, s));
+            assert!((m - n).abs() < 4.0 * (e + f).sqrt(), "{s:?}: {m:.1} и {n:.1}, ошибка {:.1}", (e + f).sqrt());
         }
         assert_eq!(family.chances(0, 2, 5, &mut random).err(), Some(Refusal::Kin).filter(|_| family.people[&2].person.sex == Sex::Male).or(Some(Refusal::Pair)));
     }

@@ -202,10 +202,16 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         * Mat4::look_at_rh(centre + from * 30.0, centre, Vec3::Y);
 
     let lips = skin * Vec3::new(0.76, 0.33, 0.33) + Vec3::new(0.030, 0.0, 0.004);
-    let brows = (0.013 + 0.042 * set(Slider::BrowThickness) / 100.0) * (0.88 + 0.32 * male) * (1.0 - 0.30 * child);
-    // При 0 брови прямые, при 100 крутая дуга. У мужчин и у монголоидов дуга положе.
+    // Форма бровей у мужчин и женщин одна: её задают гены. Мужские чуть гуще и лежат на два миллиметра ниже, вместе с краем глазницы (320 человек).
+    // У монголоидов бровь выше над глазом.
+    // Подправленные тоньше на пятую часть, убирают их снизу, поэтому дуга кажется чуть выше.
+    let trimmed = growth::trimmed_brows(p) as u8 as f32;
+    let natural = (0.013 + 0.042 * set(Slider::BrowThickness) / 100.0) * (0.98 + 0.12 * male) * (1.0 - 0.30 * child);
+    let brows = natural * (1.0 - 0.22 * trimmed);
+    // При 0 брови прямые, при 100 крутая дуга. Обычная поднимается от носа к вершине на 6 мм, у монголоидов на 8, и хвост у них не опускается:
+    // так у средних лиц турок и японцев (расчёты/лицо/лоб.py).
     let [_, asian, _] = p.base(Part::Brows);
-    let rise = three(set(Slider::BrowCurve), [0.004, (0.044 - 0.016 * male) * (1.0 - 0.40 * asian), 0.092]);
+    let rise = three(set(Slider::BrowCurve), [0.010, 0.057 - 0.007 * asian, 0.090]) + 0.004 * trimmed;
     let gaze = Vec3::new(eyes.gaze[0].sin(), eyes.gaze[1].sin(), 1.0).normalize();
     let [shirt, trousers, boots] = p.clothes.map(linear);
     Scene {
@@ -221,10 +227,10 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         trousers: with(trousers, (outfit == Outfit::Linen) as u8 as f32),
         boots: with(boots, ((shape.belly - 0.4) / 1.0).clamp(0.0, 1.0)),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), (outfit == Outfit::Linen && p.sex == Sex::Female) as u8 as f32),
-        // У монголоидов бровь у носа лежит ниже, и при том же наклоне взгляд выходил сердитым.
-        brow: [brows, rise, 0.07 * brow(Slider::BrowAngle) - 0.012 * asian + 0.034 * male * (1.0 - child), 0.578 + 0.07 * brow(Slider::BrowLength)],
+        // Минус у толщины: брови подправлены.
+        brow: [if trimmed > 0.0 { -brows } else { brows }, rise, 0.07 * brow(Slider::BrowAngle) + 0.018 + 0.039 * asian, 0.578 + 0.07 * brow(Slider::BrowLength)],
         brow_more: [
-            three(set(Slider::BrowSpacing), [0.012, 0.106 - 0.018 * male, 0.165]),
+            three(set(Slider::BrowSpacing), [0.012, 0.096, 0.165]) + 0.008 * trimmed,
             (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),
             parting(growing[0].map_or("", |g| g.0)),
             growing[0].map_or(0.0, |g| g.1.shade).max(0.85 * growth::stubble(p.unshaven)) * growth::scalp(p.age),
@@ -241,7 +247,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, ((pose::stoop(p) - 0.1) / 0.8).clamp(0.0, 1.0), if albinism::kind(p) < 2 { albinism::amount(p) } else { 0.0 }]],
         // Косоглазие: куда ещё повёрнуты правый и левый глаз.
         squint: { let [right, left] = squint::angles(p); [right[0].sin(), right[1].sin(), left[0].sin(), left[1].sin()] },
-        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), -0.036 * male * (1.0 - child)]] },
+        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), (0.042 * asian - 0.022 * male) * (1.0 - child) + 0.6 * (natural - brows)]] },
         patch_reach: shape.patches.reach.to_array(),
         patch_centres: shape.patches.centres.map(|c| c.to_array()),
         patch_cloud: shape.patches.cloud.to_array(),

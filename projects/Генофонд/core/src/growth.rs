@@ -77,6 +77,14 @@ pub fn beard(p: &Person) -> &str {
     }
 }
 
+/// С этого возраста брови могут быть подправлены.
+pub const TRIMMED: f32 = 15.0;
+
+/// Подправлены ли брови. Детям их не трогают.
+pub fn trimmed_brows(p: &Person) -> bool {
+    p.trimmed_brows && p.age >= TRIMMED
+}
+
 /// Усы, которые видны в этом возрасте. Если борода уже с усами, отдельных нет.
 pub fn moustache(p: &Person) -> &str {
     if p.sex == Sex::Female || p.age < BEARD || barber::beard_has_moustache(&p.beard) { "none" } else { &p.moustache }
