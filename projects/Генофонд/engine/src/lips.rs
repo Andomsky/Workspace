@@ -360,6 +360,30 @@ mod tests {
         }
     }
 
+    /// Владелец, 02.01.2027: «в редакторе почти всегда игра генерирует слишком маленький рот». Сначала основы, потом случайные люди: ширина от уголка до
+    /// уголка как у живых (сводка обмеров в `face.FACES`), мм. Порядок народов как в `Person::ancestry`.
+    #[test]
+    fn mouths_are_as_wide_as_living_ones() {
+        let model = Model::load();
+        let living = [[52.9, 54.6], [46.9, 48.9], [48.6, 52.3]];
+        let wide = |p: &Person| {
+            let shape = Shape::new(&model, p);
+            let corners: Vec<f32> = model.lips.columns.iter().filter(|c| c.side == 0.0).map(|c| shape.points[c.points[LINE]].x).collect();
+            (corners[0] - corners[1]).abs() * 103.4 / shape.head_scale
+        };
+        let mut random = Random::new(8);
+        for (people, sizes) in living.into_iter().enumerate() {
+            let ancestry = std::array::from_fn(|k| (k == people) as u8 as f32);
+            for (sex, size) in [Sex::Female, Sex::Male].into_iter().zip(sizes) {
+                let base = wide(&Person { sex, ancestry, age: 25.0, ..Default::default() });
+                assert!((-1.5..3.0).contains(&(base - size)), "{sex:?}, народ {people}: рот {base:.1} мм, у живых {size}");
+                let all: Vec<f32> = std::iter::repeat_with(|| random.settler(ancestry)).filter(|p| p.sex == sex && p.age > 18.0).take(40).map(|p| wide(&p)).collect();
+                let mean = all.iter().sum::<f32>() / all.len() as f32;
+                assert!((mean - size).abs() < 3.0, "{sex:?}, народ {people}: у случайных людей рот {mean:.1} мм, у живых {size}");
+            }
+        }
+    }
+
     #[test]
     fn any_sliders_give_real_lips() {
         let model = Model::load();

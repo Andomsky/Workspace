@@ -170,8 +170,8 @@ pub fn iris_color(p: &Person) -> Vec3 {
     let x = p.get(Slider::EyeDark) / 100.0;
     let next = points.iter().position(|q| q.0 >= x).unwrap_or(4).max(1);
     let (a, b) = (points[next - 1], points[next]);
-    // Без меланина радужка бледная, серо-голубая с сиреневым: сквозь неё просвечивают сосуды.
-    without_melanin(p, a.1.lerp(b.1, (x - a.0) / (b.0 - a.0)), [[158, 164, 190], [136, 146, 146], [128, 92, 56]])
+    // Без меланина радужка бледная, сиреневая или серая, а красный отлив ей добавляет шейдер: он зависит от того, куда смотрит глаз.
+    without_melanin(p, a.1.lerp(b.1, (x - a.0) / (b.0 - a.0)), [[176, 164, 192], [140, 148, 150], [128, 92, 56]])
 }
 
 /// Движение глаз: взгляд и веки.
@@ -204,16 +204,18 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         * Mat4::look_at_rh(centre + from * 30.0, centre, Vec3::Y);
 
     let lips = skin * Vec3::new(0.76, 0.33, 0.33) + Vec3::new(0.030, 0.0, 0.004);
-    let gaze = Vec3::new(eyes.gaze[0].sin(), eyes.gaze[1].sin(), 1.0).normalize();
+    // Глаза альбиноса сами мелко дрожат из стороны в сторону, три-четыре раза в секунду, а веки прикрыты от света.
+    let signs = albinism::Signs::of(p);
+    let gaze = Vec3::new((eyes.gaze[0] + signs.tremor * (time * 21.0).sin()).sin(), eyes.gaze[1].sin(), 1.0).normalize();
     let [shirt, trousers, boots] = p.clothes.map(linear);
     Scene {
         view_proj: camera.matrix(aspect),
         sun_proj: sun,
         sun: with(from, camera.yaw),
         eye: with(camera.eye(), time),
-        skin: with(skin, (0.15 + 0.95 * part(Slider::Blush)) * (1.0 + 0.25 * child)),
+        skin: with(skin, (0.15 + 0.95 * part(Slider::Blush)) * (1.0 + 0.25 * child) + 0.45 * signs.rosy),
         lips: with(lips, (0.46 + 0.54 * part(Slider::LipColor)) * (1.0 - 0.15 * male)),
-        hair: with(hair, eyes.closed),
+        hair: with(hair, signs.dazzled + (1.0 - signs.dazzled) * eyes.closed),
         iris: with(iris_color(p), shape.head_scale),
         shirt: with(shirt, (outfit == Outfit::Dressed) as u8 as f32),
         trousers: with(trousers, (outfit == Outfit::Linen) as u8 as f32),
@@ -224,7 +226,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
             (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),
             parting(growing[0].map_or("", |g| g.0)),
             growing[0].map_or(0.0, |g| g.1.shade).max(0.85 * growth::stubble(p.unshaven)) * growth::scalp(p.age),
-            0.0,
+            signs.pale_moles,
         ],
         marks: [marks::freckles(p), under(growing[1], p), part(Slider::MolePlace), under(growing[2], p)],
         age: [aging.coarse, aging.fine, shape.moles.len().min(MOLES) as f32, aging.spots],
@@ -238,7 +240,7 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, ((pose::stoop(p) - 0.1) / 0.8).clamp(0.0, 1.0), if albinism::kind(p) < 2 { albinism::amount(p) } else { 0.0 }]],
         // Косоглазие: куда ещё повёрнуты правый и левый глаз.
         squint: { let [right, left] = squint::angles(p); [right[0].sin(), right[1].sin(), left[0].sin(), left[1].sin()] },
-        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), 0.0]] },
+        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), signs.red_eyes]] },
         brow_half: std::array::from_fn(|k| std::array::from_fn(|i| shape.brows.half[k * 4 + i])),
         patch_reach: shape.patches.reach.to_array(),
         patch_centres: shape.patches.centres.map(|c| c.to_array()),

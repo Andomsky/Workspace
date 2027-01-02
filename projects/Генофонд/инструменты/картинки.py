@@ -209,7 +209,7 @@ def heads():
         rows.append((title, [{"person": person(sex, 25, k, "none"), "view": "face", "yaw": yaw} for sex in ("male", "female") for yaw, _ in turns], [name for _ in range(2) for _, name in turns]))
     brows = [(sex, trimmed) for sex in ("female", "male") for trimmed in (False, True)]
     looks = {"brow_thickness": 58, "brow_curve": 60}
-    rows.append(("Брови брата и сестры", [{"person": person(sex, 25, 2, "none", trimmed_brows=trimmed, **looks), "zoom": 2.3, "lift": 1.2, "yaw": yaw} for sex, trimmed in brows for yaw in ((0, 40) if not trimmed else (0,))],
+    rows.append(("Брови брата и сестры", [{"person": person(sex, 25, 2, "none", trimmed_brows=trimmed, **looks), "zoom": 1.9, "lift": 1.0, "yaw": yaw} for sex, trimmed in brows for yaw in ((0, 40) if not trimmed else (0,))],
                  [("сестра" if sex == "female" else "брат") + (", подправленные" if trimmed else ", естественные") for sex, trimmed in brows for _ in range(1 if trimmed else 2)]))
     shelves("головы", rows, 6, (250, 290))
 

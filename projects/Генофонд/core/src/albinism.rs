@@ -30,6 +30,37 @@ pub fn amount(p: &Person) -> f32 {
     p.get(Slider::Albinism) / 100.0
 }
 
+/// Что ещё, кроме цвета кожи и волос, бывает у альбиноса. Меланин нужен и глазу: без него не вырастает самое зоркое место сетчатки, а радужка
+/// пропускает свет (Grønskov и др., 2007; Neveu и др., 2022). По видам: белый, золотистый, рыжий. У рыжего зрение почти обычное.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Signs {
+    /// Насколько радужка просвечивает красным: у белого она «от голубой до почти розовой и совсем прозрачная», у остальных отлив слабый.
+    pub red_eyes: f32,
+    /// Глаза мелко дрожат из стороны в сторону, сами по себе: размах в радианах. У малышей сильнее, с годами слабеет.
+    pub tremor: f32,
+    /// На сколько прикрыты веки: свет режет глаза.
+    pub dazzled: f32,
+    /// Насколько родинки бледно-розовые, а не коричневые: краски в них нет.
+    pub pale_moles: f32,
+    /// Насколько сквозь тонкую светлую кожу виднее кровь: розовеют нос, уши, веки и костяшки.
+    pub rosy: f32,
+}
+
+impl Signs {
+    pub fn of(p: &Person) -> Signs {
+        let full = ((amount(p) - 0.4) / 0.6).clamp(0.0, 1.0);
+        let of = |kinds: [f32; 3]| kinds[kind(p)] * full;
+        let small = (1.0 - p.age / 12.0).clamp(0.0, 1.0);
+        Signs {
+            red_eyes: of([1.0, 0.38, 0.10]),
+            tremor: of([0.062, 0.048, 0.0]) * (1.0 + 0.5 * small),
+            dazzled: of([0.20, 0.14, 0.02]),
+            pale_moles: of([1.0, 0.35, 0.0]),
+            rosy: of([1.0, 0.5, 0.1]),
+        }
+    }
+}
+
 /// Какие копии генов меланина сломаны у этого человека: у альбиноса обе копии своего гена, у обычного бывает одна, и он об этом не знает.
 /// Носителей много: при одном больном на 4000 это каждый тридцатый.
 pub fn genes_behind(p: &Person, random: &mut Random) -> [[bool; 2]; 3] {
@@ -76,6 +107,22 @@ pub fn settle(p: &mut Person, random: &mut Random) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Владелец, 02.01.2027: «Альбиносам добавь красные глаза, в целом и другие признаки альбиноса, кроме кожи и волос».
+    #[test]
+    fn albinos_have_more_than_pale_skin_and_hair() {
+        let signs = |kind: usize, much: f32| {
+            let mut p = Person { age: 30.0, ..Default::default() };
+            p.set(Slider::Albinism, much);
+            p.set(Slider::AlbinismKind, marks::value(kind, KINDS.len()));
+            Signs::of(&p)
+        };
+        assert_eq!(signs(0, 0.0), Signs::default(), "у обычного человека признаков нет");
+        let [white, golden, rufous] = [0, 1, 2].map(|k| signs(k, 100.0));
+        assert!(white.red_eyes > 0.9 && white.red_eyes > 2.0 * golden.red_eyes && golden.red_eyes > 2.0 * rufous.red_eyes, "красные глаза у белого");
+        assert!(white.tremor > golden.tremor && golden.tremor > 0.0 && rufous.tremor == 0.0, "дрожат глаза у первых двух");
+        assert!(white.dazzled > golden.dazzled && white.dazzled < 0.3, "щурится, но глаза открыты");
+    }
 
     #[test]
     fn albinos_are_rare_and_look_their_own_way_in_every_people() {

@@ -15,7 +15,7 @@ struct Scene {
     boots: vec4f,      // w: насколько велик живот
     trim: vec4f,       // w: в короткой рубахе
     brow: vec4f,       // длина брови и половина ширины её полоски в миллиметрах, подправлена ли, взрослый ли мужчина
-    hairline: vec4f,   // закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски
+    hairline: vec4f,   // закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски; w: насколько родинки бледно-розовые
     marks: vec4f,      // веснушки, закраска под бородой, место отметин, закраска под усами
     age: vec4f,        // крупные морщины, мелкие морщины, сколько родинок, пигментные пятна
     gaze: vec4f,       // взгляд в координатах головы; w: вид ресниц
@@ -24,7 +24,7 @@ struct Scene {
     flesh: vec4f,      // костлявость старых рук, соски у взрослых мужчин, детский комбинезон, есть ли волосы на теле
     pelt: array<vec4f, 2>, // волосы на теле: грудь, дорожка, живот, спина; руки, ноги, насколько голова запрокинута над согнутой спиной, белые брови альбиноса
     squint: vec4f,     // косоглазие: на сколько ещё повёрнут правый глаз и левый
-    freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело, доля седины, щетина на лице
+    freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело, доля седины, щетина на лице, насколько глаза альбиноса просвечивают красным
     brow_half: array<vec4f, 2>, // половина толщины брови, мм, на восьми равных шагах от носа к виску (engine/src/brow.rs)
     // Витилиго (engine/src/marks.rs): предел, сторона, размах неровностей, сколько очагов; очаги; рисунок края.
     patch_reach: vec4f,
@@ -1072,6 +1072,9 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     // Ногти тоже мелкие: на пальцах ног в двух миллиметрах от них остались бы клочки.
     let on_nail = nail(vec3f(abs(raw.rest.x), raw.rest.yz)).z > 0.5;
     let finest = to_texel(side_uv * EYE_PIXELS);
+    // Насколько губа здесь тонкая: какая доля её высоты приходится на миллиметр. У уголков рта она тоньше пикселя рисунка.
+    let moved = max(vec2f(length(dpdx(raw.rest.xy)), length(dpdy(raw.rest.xy))) * 100.0, vec2f(1e-4));
+    let steep = 2.0 * length(vec2f(dpdx(raw.masks.x), dpdy(raw.masks.x)) / moved);
     let in = snapped(raw, select(select(coarse, fine, on_mouth || on_lid), finest, on_nail));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
@@ -1152,13 +1155,19 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
             tint *= select(vec3f(1.04, 1.02, 1.02), vec3f(0.88, 0.80, 0.80), above);                                 // верхняя губа смотрит вниз и темнее
             // К самому краю цвет губ слабеет, поэтому они не похожи на наклейку.
             color = mix(color, tint, lips * scene.lips.w * (1.0 - 0.30 * smoothstep(0.55, 1.0, reach)));
-            // Линия между губами: тонкая посередине, глубже к углам.
-            let line = exp(-pow(reach / mix(0.12, 0.24, smoothstep(0.10, 0.24, side.x)), 2.0)) * (1.0 - smoothstep(0.240, 0.262, side.x));
-            color *= mix(vec3f(1.0), vec3f(0.36, 0.26, 0.25), line);
             // Губы влажные, но в бороздках и в самой щели блика нет: иначе рот кажется приоткрытым.
             let wet = smoothstep(0.12, 0.42, reach);
             mirror = mix(mirror, 0.036 * relief * wet, lips);
             rough = mix(rough, mix(0.95, 0.38 * dry, wet), lips);
+        }
+        if (p.z > 0.9 && side.x < 0.27) {
+            // Линия между губами: тонкая посередине, глубже к углам и нигде не тоньше пикселя. Раньше она терялась за 2 мм до уголков, и рот казался
+            // маленьким (владелец, 02.01.2027).
+            let thin = max(mix(0.12, 0.24, smoothstep(0.10, 0.24, side.x)), 0.60 * steep);
+            let line = exp(-pow((1.0 - in.masks.x) * 2.0 / thin, 2.0)) * (1.0 - smoothstep(0.238, 0.256, side.x));
+            // У самого уголка кольца губ сошлись в точку, там линию ведём по её месту на нейтральном лице.
+            let end = exp(-pow((p.y - 6.736 + 0.0157 * smoothstep(0.195, 0.239, side.x)) / 0.0068, 2.0)) * smoothstep(0.180, 0.205, side.x) * (1.0 - smoothstep(0.2375, 0.2470, side.x));
+            color *= mix(vec3f(1.0), vec3f(0.36, 0.26, 0.25), max(line, 0.85 * end));
         }
         color *= mix(vec3f(1.0), vec3f(0.62, 0.42, 0.32), freckles(p, head_uv, true) * (1.0 - lips) * (1.0 - pale) * (1.0 - spot(side, vec2f(0.180, 6.95), vec2f(0.075, 0.095))) * 0.62);
         let lines = wrinkles(p, uv);
@@ -1252,7 +1261,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         }
     }
     let mole = moles(p);
-    color *= mix(vec3f(1.0), vec3f(0.46, 0.33, 0.28), mole);
+    color *= mix(vec3f(1.0), mix(vec3f(0.46, 0.33, 0.28), vec3f(0.92, 0.66, 0.62), scene.hairline.w), mole);      // без краски родинка бледно-розовая
     mirror *= 1.0 - mole;                                                     // иначе на тёмной коже они светлеют
     // Край кожи против света просвечивает тёплым.
     let s = Surface(color, mix(vec3f(0.42, 0.22, 0.17), vec3f(0.30), scalp), vec3f(mirror), clamp(rough, 0.2, 1.0), open * (1.0 - 0.35 * scalp), color * vec3f(0.62, 0.36, 0.30) * (1.0 - mouth), 0.0);
@@ -1282,8 +1291,13 @@ fn fs_eye(raw: Pixel) -> @location(0) vec4f {
     let rays = 0.80 + 0.26 * hash(vec2f(ray, 5.0)) + 0.16 * hash(cell - gaze + vec2f(17.0, 5.0));
     let grey = vec3f(dot(scene.iris.rgb, vec3f(0.30, 0.59, 0.11)));
     var iris = mix(grey, scene.iris.rgb, 0.80) * rays * mix(vec3f(0.98, 0.84, 0.66), vec3f(0.56), smoothstep(3.2, 5.8, r)) * (1.0 - 0.09 * at.y);
-    iris *= 1.0 - 0.70 * smoothstep(6.2, 7.8, r);
-    iris = mix(vec3f(0.012, 0.010, 0.012), iris, smoothstep(3.1, 3.7, r));
+    // Без краски радужка прозрачная: сквозь неё и сквозь зрачок идёт красный свет от глазного дна. У зрачка он сильнее всего, к краю остаётся
+    // сиреневый. Чем прямее глаз смотрит на нас, тем он краснее, как на снимке со вспышкой.
+    let straight = pow(max(dot(normalize(in.normal), normalize(scene.eye.xyz - in.world)), 0.0), 3.0);
+    let red = scene.freckles[1].w * (0.55 + 0.45 * straight);
+    iris = mix(iris, vec3f(0.56, 0.115, 0.125) * rays, red * mix(0.92, 0.34, smoothstep(3.4, 7.2, r)));
+    iris *= 1.0 - mix(0.70, 0.34, scene.freckles[1].w) * smoothstep(6.2, 7.8, r);
+    iris = mix(mix(vec3f(0.012, 0.010, 0.012), vec3f(0.20, 0.012, 0.016), red), iris, smoothstep(3.1, 3.7, r));
     // Белок не белый: он влажный, в тени век, к уголкам розовеет.
     let white = vec3f(0.445, 0.405, 0.375) * (0.96 + 0.06 * hash(cell)) * mix(vec3f(1.0), vec3f(0.94, 0.70, 0.66), smoothstep(9.0, 15.5, abs(cell.x) * mm));
     let color = mix(iris, white, smoothstep(8.2, 9.2, r));
