@@ -146,7 +146,7 @@ impl App {
         let own = family.people[&me].luck;
         note(ui, &match luck::modifier(own) {
             0 => format!("Удача {own}: к броскам D20 ничего не добавляет."),
-            plus => format!("Удача {own}: {plus:+} к броскам D20."),
+            plus => format!("Удача {own}: {plus:+} к броскам D20.").replace('-', "−"),
         });
     }
 
@@ -232,7 +232,7 @@ fn dispute(ui: &mut Ui, d: &Dispute, who: &[String; 2], plus: [i32; 2]) {
     ui.painter().rect_filled(rect, theme::ROUND, RAISED);
     let p = ui.painter();
     p.text(rect.left_top() + vec2(10.0, 5.0), Align2::LEFT_TOP, LOCI[d.locus].name(), theme::text(13.0), MUTED);
-    let dice = |k: usize| { let roll = [d.roll.first, d.roll.second][k]; if plus[k] == 0 { roll.to_string() } else { format!("{roll}{:+}", plus[k]) } };
+    let dice = |k: usize| { let roll = [d.roll.first, d.roll.second][k]; if plus[k] == 0 { roll.to_string() } else { format!("{roll}{:+}", plus[k]).replace('-', "−") } };
     let won = !d.roll.won as usize;
     let style = |k: usize| if k == won { (theme::bold(14.5), INK) } else { (theme::text(14.5), MUTED) };
     let middle = rect.left() + rect.width() * 0.66;

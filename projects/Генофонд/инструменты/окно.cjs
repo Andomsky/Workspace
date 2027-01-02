@@ -15,6 +15,7 @@ const http = require("http"), fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..", "сборка", "веб");
 const [out, steps = "", size] = process.argv.slice(2);
 if (!out) throw new Error("Первым укажите папку для снимков");
+const density = Number(process.env.GENOFOND_DENSITY || 1);             // 2 для снимков, которые увидит владелец
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 
 const server = http.createServer((ask, answer) => {
@@ -27,7 +28,7 @@ const server = http.createServer((ask, answer) => {
 server.listen(0, async () => {
   const wide = size === "широко";
   const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
-  const context = await browser.newContext(wide ? { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 } : { ...devices["Pixel 7"], deviceScaleFactor: 1 });
+  const context = await browser.newContext(wide ? { viewport: { width: 1280, height: 800 }, deviceScaleFactor: density } : { ...devices["Pixel 7"], deviceScaleFactor: density });
   // Эмулятор отдаёт этот размер без учёта плотности экрана, настоящий телефон отдаёт верно.
   await context.addInitScript(() => { delete ResizeObserverEntry.prototype.devicePixelContentBoxSize; });
   if (process.env.GENOFOND_SAVED) {

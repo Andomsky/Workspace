@@ -346,7 +346,7 @@ impl Family {
                 return (part, Likeness::Both);
             }
             let owners: BTreeSet<Id> = genome::LOCI.iter().zip(&genes.pairs).filter(|(l, _)| l.part == part).flat_map(|(_, pair)| pair).map(|a| a.from).collect();
-            let near = lines.iter().filter(|(a, line)| parents.contains(a) || owners.iter().any(|o| line.contains(o)))
+            let near = lines.iter().filter(|(_, line)| owners.iter().any(|o| line.contains(o)))
                 .map(|(a, _)| (*a, genome::strangers_as_alike(part, me, &self.people[a].person))).min_by(|a, b| a.1.total_cmp(&b.1));
             (part, match near {
                 Some((a, share)) if share <= 0.02 => Likeness::Copy(a),
@@ -724,6 +724,15 @@ mod tests {
         }
         let share = close as f32 / all as f32;
         assert!((0.35..0.95).contains(&share), "понятно, в кого черта, в {share:.2} случаев");
+        // На кого похожи случайно, того не называем: все копии носа от матери, и отец ни при чём, даже если носы у них одинаковые.
+        let mut family = couple(&mut random);
+        let kid = family.born(0, 1, 30.0, &mut random).unwrap()[0];
+        let father = family.people[&1].person.clone();
+        let r = family.people.get_mut(&kid).unwrap();
+        r.genes.as_mut().unwrap().pairs.iter_mut().zip(genome::LOCI.iter()).filter(|(_, l)| l.part == Part::Nose).for_each(|(p, _)| p[1].from = 0);
+        Part::Nose.sliders().for_each(|s| r.person.set(s, father.get(s)));
+        let nose = family.likeness(kid).into_iter().find(|l| l.0 == Part::Nose).unwrap().1;
+        assert!(!matches!(nose, Likeness::Copy(1) | Likeness::Close(1)), "{nose:?}");
         // У детей двух народов почти всё посередине.
         let mut family = Family::default();
         for (sex, people) in [(Sex::Female, [1.0, 0.0, 0.0]), (Sex::Male, EUROPEAN)] {
