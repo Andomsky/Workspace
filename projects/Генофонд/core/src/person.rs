@@ -138,6 +138,11 @@ impl Person {
         self.set_base(part, with_share(self.base(part), index, share, kept));
     }
 
+    /// Одинаковы ли доли народов у этой части внешности. Сохранение и загрузка могут изменить последнюю цифру, её не считаем.
+    pub fn same_base(&self, other: &Person, part: Part) -> bool {
+        self.base(part).iter().zip(other.base(part)).all(|(a, b)| (a - b).abs() < 0.002)
+    }
+
     /// Врождённые черты, которые заметно отличаются у двух людей.
     pub fn differences(&self, other: &Person) -> Vec<Slider> {
         Slider::ALL.into_iter().filter(|s| s.compares() && (self.get(*s) - other.get(*s)).abs() >= NOTICEABLE).collect()

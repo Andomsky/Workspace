@@ -29,7 +29,7 @@ pub enum Tab {
 }
 
 /// То, что переживает закрытие программы.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     /// Открытый персонаж. В семье он лежит под номером `open`, туда его правки переносит `App::sync`.
@@ -97,8 +97,8 @@ pub struct App {
     pub files: Files,
     /// Шаг истории, с которым сравниваем. None: сравнение выключено.
     pub compare: Option<usize>,
-    /// Родственник, который стоит рядом для сравнения.
-    pub beside: Option<u32>,
+    /// Родственник, который стоит рядом для сравнения, и черта, которую в нём смотрим.
+    pub beside: Option<(u32, Part)>,
     /// В кого пошёл открытый персонаж: считаем один раз, пока он не изменится.
     pub likeness: Option<Likeness>,
     /// Кто только что родился: к его портрету ряд детей прокрутится сам.
@@ -117,6 +117,8 @@ pub struct App {
     toast: Option<(String, f64)>,
     pub random: Random,
     pub gpu: RenderState,
+    /// Что уже записано: пока ничего не изменилось, семью не упаковываем заново.
+    stored: Option<Saved>,
 }
 
 impl App {
@@ -132,7 +134,7 @@ impl App {
             history: begun(&saved),
             no_warnings: false, any_hair: false,
             saved, view, tab: Tab::Basics, sheet: None, files: Files::default(), compare: None, beside: None, likeness: None, newborn: None, lab: Lab::default(), placing: false,
-            search: String::new(), worn: BTreeMap::new(), typing: None, toast: None, random: Random::new(1), gpu: state.clone(),
+            search: String::new(), worn: BTreeMap::new(), typing: None, toast: None, random: Random::new(1), gpu: state.clone(), stored: None,
         }
     }
 
@@ -331,7 +333,7 @@ impl App {
 
     fn scene(&mut self, ui: &mut Ui, rect: Rect, frame: &eframe::Frame) {
         let state = frame.wgpu_render_state().expect("рисуем через wgpu").clone();
-        let kin = self.beside.and_then(|id| self.saved.family.people.get(&id)).map(|r| r.person.clone());
+        let kin = self.beside.and_then(|(id, _)| self.saved.family.people.get(&id)).map(|r| r.person.clone());
         let before = kin.clone().or_else(|| self.compare.map(|step| self.history.person(step).clone()));
         if let Some(touched) = self.view.show(ui, &state, rect, &self.saved.person, before.as_ref(), self.placing) {
             self.place_mole(ui.ctx(), touched);
@@ -1016,8 +1018,12 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.sync();
+        if self.stored.as_ref() == Some(&self.saved) {
+            return;
+        }
         eframe::set_value(storage, eframe::APP_KEY, &self.saved);
         crate::keep(&self.saved);
+        self.stored = Some(self.saved.clone());
     }
 
     fn auto_save_interval(&self) -> std::time::Duration {

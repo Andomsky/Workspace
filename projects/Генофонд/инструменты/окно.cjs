@@ -1,7 +1,9 @@
 // Открывает сборку/веб, нажимает кнопки по списку и снимает экран: так можно увидеть редактор без владельца.
 //
 // Нужен Playwright. Запуск: node инструменты/окно.cjs папка "шаг шаг ..." [широко]
-// Без слова «широко» это телефон Pixel 7, с ним окно компьютера 1280×800. Шаги через пробел, места в пикселях экрана:
+// Без слова «широко» это телефон Pixel 7, с ним окно компьютера 1280×800. Переменная GENOFOND_SAVED=файл.json открывает сохранение
+// редактора: готовую семью делает cargo run --release -p genofond-core --example family -- 5 6 0,0,2,2 редактор.
+// Шаги через пробел, места в пикселях экрана:
 //   x,y            нажать
 //   т:x,y,x2,y2    провести пальцем или мышью
 //   к:x,y,сколько  прокрутить колесом вниз, с минусом вверх
@@ -28,6 +30,14 @@ server.listen(0, async () => {
   const context = await browser.newContext(wide ? { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 } : { ...devices["Pixel 7"], deviceScaleFactor: 1 });
   // Эмулятор отдаёт этот размер без учёта плотности экрана, настоящий телефон отдаёт верно.
   await context.addInitScript(() => { delete ResizeObserverEntry.prototype.devicePixelContentBoxSize; });
+  if (process.env.GENOFOND_SAVED) {
+    // Вместо личного хранилища владельца отдаём странице этот файл.
+    const saved = JSON.parse(fs.readFileSync(process.env.GENOFOND_SAVED, "utf8"));
+    await context.addInitScript(saved => {
+      const doc = { get: async () => ({ exists: true, metadata: {}, data: () => ({ saved }) }), set: async () => {} };
+      window.claude = { use: async name => name === "db" ? { doc: () => doc } : name === "user" ? { id: async () => "me" } : undefined };
+    }, saved);
+  }
   const page = await context.newPage();
   page.on("pageerror", e => { process.exitCode = 1; console.log("Ошибка на странице:", String(e).slice(0, 400)); });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);

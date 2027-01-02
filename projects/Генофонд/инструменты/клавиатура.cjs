@@ -1,7 +1,7 @@
 // Появится ли на телефоне клавиатура. Телефон показывает её, только если настоящее видимое поле получило фокус прямо внутри
 // касания. Здесь редактор открыт в чужой рамке, как в приложении Claude, и каждое поле нажимаем пальцем.
 //
-// Нужен Playwright и сборка/веб. Запуск: node инструменты/клавиатура.cjs [папка для снимков] [число|персонаж|ген|компьютер]
+// Нужен Playwright и сборка/веб. Запуск: node инструменты/клавиатура.cjs [папка для снимков] [число|персонаж|ген|семья|компьютер]
 const { chromium, devices } = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..", "сборка", "веб"), out = process.argv[2];
@@ -80,10 +80,15 @@ async function run(port, close) {
       check("имя", (await state()).person?.name, "Ярослава");
     },
     async ген() {
-      await type("имя-гена", [206, 153], "Мой подбородок", { before: async () => { await tap(132, 452); await tap(324, 544); } });
+      await type("имя-гена", [206, 153], "Мой подбородок", { before: async () => { await tap(211, 452); await tap(324, 544); } });
       await shot("новый-ген");
       await type("поиск", [288, 498], "скул", { before: async () => { await tap(363, 49); await tap(134, 497); } });
       await shot("найдено");
+    },
+    async семья() {
+      await type("имя-в-семье", [206, 723], "Ярослава", { before: () => tap(150, 452, 1500) });
+      await page.waitForTimeout(3200);
+      check("имя", (await state()).person?.name, "Ярослава");
     },
   };
   if (computer) {

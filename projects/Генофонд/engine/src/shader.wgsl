@@ -528,6 +528,14 @@ fn brow(p: vec3f) -> f32 {
     return ends * mix(0.55, 1.0, smoothstep(0.0, 0.22, t)) * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes), half * (0.80 + 0.40 * strokes) + 0.005, d));
 }
 
+/// Насколько щетина закрывает кожу. В первые дни видны отдельные чёрточки, через пару недель волоски смыкаются, и у черноволосого
+/// бритая голова уже тёмная. `grown`: насколько отросла, `hairs`: случайное число этой чёрточки.
+fn cover(grown: f32, hairs: f32) -> f32 {
+    let met = smoothstep(0.30, 0.80, grown);
+    let dots = grown * mix(0.42 + 0.56 * hairs, 1.0, met);
+    return mix(dots, 1.0 - (1.0 - dots) * (1.0 - dots), met);
+}
+
 /// Насколько точка внутри зон роста: волосы, щетина на голове и на лице, борода, усы. Больше 0 внутри,
 /// в десятках сантиметров. Числа те же, что в engine/src/roots.rs.
 fn rooted(p: vec3f) -> vec4f {
@@ -1177,7 +1185,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let regrown = scene.freckles[1].z * smoothstep(-0.03, 0.05, zones.y + 0.08 * (hairs - 0.6)) * on_cheek * (1.0 - lips);
         let beard = max(max(grown.x, grown.y), regrown);
         let thick = clamp(beard - 1.0, 0.0, 1.0);
-        color = mix(color, mix(scene.hair.rgb * 0.45 + scene.skin.rgb * 0.12, scene.hair.rgb * 0.36, thick), min(beard, 1.0) * mix(0.45 + 0.50 * hairs, 0.97, thick));
+        color = mix(color, mix(scene.hair.rgb * 0.50 + scene.skin.rgb * 0.06, scene.hair.rgb * 0.36, thick), mix(cover(min(beard, 1.0), hairs), 0.97, thick));
         // Кожа под причёской: чтобы между прядями не светилась лысина. Здесь просвечивает не краска,
         // а гуща тёмных корней, поэтому цвет глубокий и в тени. Вдоль пробора корни светлее, и видно
         // мелкие волоски: сам пробор в один пиксель.
@@ -1185,8 +1193,8 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         let parting = (1.0 - smoothstep(0.006, 0.014, away)) * step(7.9, p.y) * smoothstep(-0.30, -0.10, p.z);
         let bare = 1.0 - smoothstep(0.10, 0.35, in.masks.z);                  // на ушах волосы не растут
         scalp = scene.brow_more.y * smoothstep(-0.03, 0.07, zones.x + torn) * bare;
-        let fuzz = scene.brow_more.w * smoothstep(-0.05, 0.05, zones.y + 0.10 * (hairs - 0.6)) * (0.40 + 0.60 * hairs) * bare * (1.0 - scalp) * (1.0 - on_cheek);
-        color = mix(color, scene.hair.rgb * 0.62 + scene.skin.rgb * 0.10, fuzz);
+        let fuzz = cover(scene.brow_more.w, hairs) * smoothstep(-0.05, 0.05, zones.y + 0.10 * (hairs - 0.6)) * bare * (1.0 - scalp) * (1.0 - on_cheek);
+        color = mix(color, scene.hair.rgb * 0.62 + scene.skin.rgb * 0.06, fuzz);
         let roots = 0.75 + 0.50 * hash(floor(head_uv * CLOTH_PIXELS) + 9.5);
         let deep = scene.hair.rgb * mix(0.62, 0.30 * roots, scalp);
         color = mix(color, mix(deep, scene.hair.rgb * 0.55 + scene.skin.rgb * 0.22, parting * (0.45 + 0.55 * hairs)), min(scalp * 1.15, 0.97));

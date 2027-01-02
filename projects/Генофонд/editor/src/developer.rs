@@ -16,6 +16,8 @@ const SERIES: [Color32; 8] = [
     Color32::from_rgb(0x33, 0x8C, 0xED), Color32::from_rgb(0xE7, 0x66, 0x24), Color32::from_rgb(0x00, 0xA8, 0x88), Color32::from_rgb(0xD2, 0x8E, 0x05),
     Color32::from_rgb(0xE2, 0x4D, 0x8B), Color32::from_rgb(0x0A, 0xAC, 0x23), Color32::from_rgb(0x98, 0x87, 0xEF), Color32::from_rgb(0xEB, 0x62, 0x63),
 ];
+/// Место для названия черты в карте копий.
+const LABEL: f32 = 150.0;
 /// Сколько детей рождаем в уме и сколько поколений живёт деревня.
 const CHILDREN: usize = 400;
 const GENERATIONS: usize = 30;
@@ -80,7 +82,8 @@ impl App {
         note(ui, &format!("Каких детей ждать этой паре: {CHILDREN} рождений в уме."));
         choose_row(ui, summary, &mut self.lab.row);
         bars(ui, &summary.rows[self.lab.row]);
-        note(ui, &height(summary));
+        let tall = |k: usize| format!("{:.0} ± {:.0} см", summary.height[k].0, summary.height[k].1);
+        note(ui, &format!("Рост дочерей {}, сыновей {}.", tall(0), tall(1)));
         note(ui, &format!("Редкое: {}.", rare(summary)));
     }
 
@@ -119,14 +122,14 @@ impl App {
             ui.spacing_mut().item_spacing.y = 3.0;
             for (number, genes) in LOCI.chunks(4).enumerate() {
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-                let step = ((rect.width() - 132.0) / 4.0).min(62.0);
+                let step = ((rect.width() - LABEL) / 4.0).min(62.0);
                 let wide = (step - 10.0) / 2.0;
-                let job = egui::text::LayoutJob::simple_singleline(genes[0].part.name().into(), theme::text(13.0), INK);
+                let job = egui::text::LayoutJob::simple_singleline(genes[0].part.name().into(), theme::text(12.5), INK);
                 let galley = ui.painter().layout_job(job);
-                ui.painter().with_clip_rect(egui::Rect::from_min_size(rect.min, vec2(128.0, 20.0))).galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, INK);
+                ui.painter().with_clip_rect(egui::Rect::from_min_size(rect.min, vec2(LABEL - 4.0, 20.0))).galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, INK);
                 for g in 0..4 {
                     for side in 0..2 {
-                        let left = rect.left() + 132.0 + step * g as f32 + (wide + 2.0) * side as f32;
+                        let left = rect.left() + LABEL + step * g as f32 + (wide + 2.0) * side as f32;
                         mark(ui, egui::Rect::from_min_size(pos2(left, rect.top() + 1.0), vec2(wide, 18.0)), &owners, found.genes.pairs[number * 4 + g][side].from, family);
                     }
                 }
@@ -141,7 +144,10 @@ impl App {
             note(ui, &format!("Скрытый ген альбинизма ({}): если он есть и у пары, болен будет каждый четвёртый ребёнок.", broken.join(", ").to_lowercase()));
         }
         let own = family.people[&me].luck;
-        note(ui, &format!("Удача {own}: {:+} к броскам D20.", luck::modifier(own)));
+        note(ui, &match luck::modifier(own) {
+            0 => format!("Удача {own}: к броскам D20 ничего не добавляет."),
+            plus => format!("Удача {own}: {plus:+} к броскам D20."),
+        });
     }
 
     /// Журнал: кто из предков победил в споре за каждую копию.
@@ -156,11 +162,8 @@ impl App {
             });
         };
         note(ui, "За каждую копию спорят мать и отец родителя: D20 плюс удача. Проигравший бросает ещё раз с преимуществом и, если победит, сдвигает копию к себе на 5%.");
-        let parts: Vec<(Part, &str)> = LOCI.chunks(4).map(|g| (g[0].part, g[0].part.name())).collect();
         let part = self.lab.part.unwrap_or(Part::Nose);
-        if let Some(other) = widgets::chips(ui, "dispute part", &parts, Some(part)) {
-            self.lab.part = Some(other);
-        }
+        ui.label(egui::RichText::new(part.name()).font(theme::bold(17.0)));
         let family = &self.saved.family;
         for (side, parent) in family.parents(me).into_iter().flatten().enumerate() {
             ui.label(egui::RichText::new(format!("От {}", if side == 0 { "матери" } else { "отца" })).font(theme::bold(15.0)));
@@ -172,6 +175,11 @@ impl App {
                 dispute(ui, d, &who, plus);
             }
             ui.spacing_mut().item_spacing.y = 14.0;
+        }
+        note(ui, "Другая черта");
+        let parts: Vec<(Part, &str)> = LOCI.chunks(4).map(|g| (g[0].part, g[0].part.name())).collect();
+        if let Some(other) = widgets::chips(ui, "dispute part", &parts, Some(part)) {
+            self.lab.part = Some(other);
         }
     }
 
@@ -202,8 +210,8 @@ impl App {
         let (first, last) = (&village.history[0], &village.history[village.history.len() - 1]);
         choose_row(ui, first, &mut self.lab.row);
         lines(ui, &village.history, self.lab.row);
-        note(ui, &format!("Было: {} Редкое: {}.", height(first), rare(first)));
-        note(ui, &format!("Стало: {} Редкое: {}.", height(last), rare(last)));
+        note(ui, &format!("Было: {}, {}.", height(first), rare(first)));
+        note(ui, &format!("Стало: {}, {}.", height(last), rare(last)));
     }
 }
 
@@ -237,7 +245,7 @@ fn dispute(ui: &mut Ui, d: &Dispute, who: &[String; 2], plus: [i32; 2]) {
 }
 
 fn height(s: &Summary) -> String {
-    format!("Рост женщин {:.0} ± {:.0} см, мужчин {:.0} ± {:.0} см.", s.height[0].0, s.height[0].1, s.height[1].0, s.height[1].1)
+    format!("рост женщин {:.0} ± {:.0} см, мужчин {:.0} ± {:.0} см", s.height[0].0, s.height[0].1, s.height[1].0, s.height[1].1)
 }
 
 fn rare(s: &Summary) -> String {
@@ -287,7 +295,8 @@ fn lines(ui: &mut Ui, history: &[Summary], row: usize) {
     }
     let touched = r.hover_pos().or_else(|| ui.input(|i| i.pointer.interact_pos()).filter(|at| ui.input(|i| i.any_touches()) && rect.contains(*at)));
     let now = touched.map_or(history.len() - 1, |at| (((at.x - plot.left()) / plot.width() * GENERATIONS as f32).round().max(0.0) as usize).min(history.len() - 1));
-    for (x, text) in [(0, "первые"), (GENERATIONS, "30-е")] {
+    // Подпись поколения, на которое смотрят, важнее: крайние ей уступают.
+    for (x, text) in [(0, "первые"), (GENERATIONS, "30-е")].into_iter().filter(|(x, _)| x.abs_diff(now) > 9) {
         p.text(pos2(at(x, 0.0).x, plot.bottom() + 5.0), if x == 0 { Align2::LEFT_TOP } else { Align2::RIGHT_TOP }, text, theme::text(11.5), MUTED);
     }
     p.text(pos2(at(now, 0.0).x.clamp(plot.left() + 62.0, plot.right() - 62.0), plot.bottom() + 5.0), Align2::CENTER_TOP, format!("поколение {now}"), theme::text(11.5), INK);

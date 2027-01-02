@@ -1,9 +1,10 @@
 //! Семья для картинок: бабушки и дедушки, родители, дети. Печатает JSON, рисует инструменты/картинки.py.
 //!
-//! cargo run --release -p genofond-core --example family -- зерно [детей 6] [народы: бабушка деда и так далее, номера 0–2 через запятую]
+//! cargo run --release -p genofond-core --example family -- зерно [детей 6] [народы: бабушка деда и так далее, номера 0–2 через запятую] [редактор]
+//! Со словом «редактор» печатает сохранение редактора с этой семьёй: его открывает инструменты/окно.cjs.
 
 use genofond_core::random::Random;
-use genofond_core::{Family, Person, Sex};
+use genofond_core::{Family, Person, Sex, names};
 
 fn main() {
     let arg = |k: usize| std::env::args().nth(k);
@@ -17,7 +18,7 @@ fn main() {
         let ancestry = std::array::from_fn(|i| (i == *people) as u8 as f32);
         let person = loop {
             let p = random.settler(ancestry);
-            if p.sex == sex { break Person { age: 34.0, ..p }; }
+            if p.sex == sex { break Person { age: 34.0, name: names::pick(ancestry, sex, &[], &mut random).into(), ..p }; }
         };
         family.settle(person);
     }
@@ -29,6 +30,11 @@ fn main() {
     let (mother, father) = (child(&mut family, 0, 1, Some(Sex::Female)), child(&mut family, 2, 3, Some(Sex::Male)));
     for _ in 0..count {
         child(&mut family, mother, father, None);
+    }
+    if arg(4).is_some() {
+        let open = *family.people.last_key_value().unwrap().0;
+        println!("{}", serde_json::json!({ "person": family.people[&open].person, "family": family, "open": open, "developer": true, "alive": false }));
+        return;
     }
     println!("{}", serde_json::to_string(&family.people.values().map(|r| &r.person).collect::<Vec<_>>()).unwrap());
 }

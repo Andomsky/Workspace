@@ -64,7 +64,9 @@ pub enum Likeness {
     Copy(Id),
     /// Похоже на этого предка: среди чужих так похож один из шести.
     Close(Id),
-    /// Ни на кого: копии смешались.
+    /// Посередине между матерью и отцом: ближе к каждому из них, чем они друг к другу.
+    Between,
+    /// Ни на кого: копии смешались по-своему.
     Own,
 }
 
@@ -338,8 +340,9 @@ impl Family {
         // Через кого могла прийти копия: её первый владелец это сам предок или кто-то из его предков.
         let lines: Vec<(Id, BTreeSet<Id>)> = ancestors.keys().map(|a| (*a, self.ancestors(*a).into_keys().chain([*a]).collect())).collect();
         let me = &self.people[&id].person;
+        let [mother, father] = parents.map(|i| &self.people[&i].person);
         SEEN.into_iter().map(|part| {
-            if parents.iter().all(|i| alike_to_the_eye(part, me, &self.people[i].person)) {
+            if alike_to_the_eye(part, me, mother) && alike_to_the_eye(part, me, father) {
                 return (part, Likeness::Both);
             }
             let owners: BTreeSet<Id> = genome::LOCI.iter().zip(&genes.pairs).filter(|(l, _)| l.part == part).flat_map(|(_, pair)| pair).map(|a| a.from).collect();
@@ -348,6 +351,7 @@ impl Family {
             (part, match near {
                 Some((a, share)) if share <= 0.02 => Likeness::Copy(a),
                 Some((a, share)) if share <= 0.17 => Likeness::Close(a),
+                _ if [mother, father].iter().all(|p| genome::apart(part, me, p) < 0.8 * genome::apart(part, mother, father)) => Likeness::Between,
                 _ => Likeness::Own,
             })
         }).collect()
@@ -378,7 +382,7 @@ fn seed(person: &Person) -> u64 {
 
 /// Передадут ли эти двое детям одно и то же: сравниваем всё, что наследуется.
 fn same_look(a: &Person, b: &Person) -> bool {
-    a.sex == b.sex && a.ancestry == b.ancestry && a.bases == b.bases && Slider::ALL.into_iter().filter(|s| genome::inherited(*s)).all(|s| (a.get(s) - b.get(s)).abs() <= 0.05)
+    a.sex == b.sex && Part::ALL.into_iter().all(|part| a.same_base(b, part)) && Slider::ALL.into_iter().filter(|s| genome::inherited(*s)).all(|s| (a.get(s) - b.get(s)).abs() <= 0.05)
 }
 
 /// На глаз эта часть у двоих одинакова: главные черты отличаются меньше, чем на половину ступени, и основа народа одна.
@@ -387,7 +391,8 @@ fn alike_to_the_eye(part: Part, a: &Person, b: &Person) -> bool {
     base < 0.2 && part.sliders().filter(|s| s.info().role == Role::Main || matches!(s, Slider::SkinTone | Slider::HairDark | Slider::HairRed | Slider::EyeDark | Slider::HairCurl)).all(|s| (a.get(s) - b.get(s)).abs() < NOTICEABLE / 2.0)
 }
 
-/// Семья в файле. Гены лежат строками, а `layout` говорит, какой ползунок где: появятся новые ползунки, и старые семьи не сломаются.
+/// Семья в файле. Люди и гены лежат строками: личное хранилище страницы плохо переносит тысячи мелких полей. `layout` говорит, какой
+/// ползунок где в строке генов: появятся новые ползунки, и старые семьи не сломаются.
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 struct Stored {
@@ -399,11 +404,12 @@ struct Stored {
 #[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 struct StoredRelative {
-    person: Person,
+    /// Код персонажа, такой же, каким делятся с другими.
+    person: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     genes: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    birth: Option<Box<Person>>,
+    birth: Option<String>,
     luck: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     parents: Option<[Id; 2]>,
@@ -419,7 +425,7 @@ struct StoredRelative {
 impl From<Family> for Stored {
     fn from(family: Family) -> Stored {
         let people: BTreeMap<Id, StoredRelative> = family.people.into_iter().map(|(id, r)| {
-            (id, StoredRelative { person: r.person, genes: r.genes.map(|g| g.pack()), birth: r.birth, luck: r.luck, parents: r.parents, twin: r.twin, partner: r.partner, seed: r.seed, by_hand: r.by_hand })
+            (id, StoredRelative { person: code::encode(&r.person), genes: r.genes.map(|g| g.pack()), birth: r.birth.map(|b| code::encode(&b)), luck: r.luck, parents: r.parents, twin: r.twin, partner: r.partner, seed: r.seed, by_hand: r.by_hand })
         }).collect();
         Stored { layout: if people.values().any(|r| r.genes.is_some()) { genome::layout() } else { vec![] }, people }
     }
@@ -427,15 +433,22 @@ impl From<Family> for Stored {
 
 impl From<Stored> for Family {
     fn from(stored: Stored) -> Family {
-        // Файл мог быть повреждён или поправлен руками: связей с теми, кого нет, не оставляем.
-        let known: BTreeSet<Id> = stored.people.keys().copied().collect();
         let layout = stored.layout;
-        Family { people: stored.people.into_iter().map(|(id, r)| {
-            let real = |i: &Id| *i != id && known.contains(i);
-            let parents = r.parents.filter(|p| p.iter().all(|i| *i < id && known.contains(i)));
-            let genes = r.genes.and_then(|g| Genome::unpack(&g, &layout, r.birth.as_deref().unwrap_or(&r.person), id));
-            (id, Relative { person: r.person, birth: r.birth.filter(|_| genes.is_some()), genes, luck: r.luck, parents, twin: r.twin.filter(real), partner: r.partner.filter(real), seed: r.seed, by_hand: r.by_hand })
-        }).collect() }
+        let mut people: BTreeMap<Id, Relative> = stored.people.into_iter().filter_map(|(id, r)| {
+            let person = code::decode(&r.person).ok()?;
+            let birth = r.birth.and_then(|b| code::decode(&b).ok()).map(Box::new);
+            let genes = r.genes.and_then(|g| Genome::unpack(&g, &layout, birth.as_deref().unwrap_or(&person), id));
+            Some((id, Relative { person, birth: birth.filter(|_| genes.is_some()), genes, luck: r.luck, parents: r.parents, twin: r.twin, partner: r.partner, seed: r.seed, by_hand: r.by_hand }))
+        }).collect();
+        // Файл мог быть повреждён или поправлен руками: связей с теми, кого нет, не оставляем.
+        let known: BTreeSet<Id> = people.keys().copied().collect();
+        for (id, r) in &mut people {
+            r.parents = r.parents.filter(|p| p.iter().all(|i| i < id && known.contains(i)));
+            for link in [&mut r.twin, &mut r.partner] {
+                *link = link.filter(|i| i != id && known.contains(i));
+            }
+        }
+        Family { people }
     }
 }
 
@@ -644,7 +657,7 @@ mod tests {
         family.people.get_mut(&son).unwrap().by_hand.insert("jaw_width".into());
         let text = serde_json::to_string(&family).unwrap();
         let each = text.len() / family.people.len();
-        assert!(each < 9000, "на человека {each} байт");
+        assert!(each < 5500, "на человека {each} байт");
         let mut back: Family = serde_json::from_str(&text).unwrap();
         for (id, old) in &family.people.clone() {
             let new = &back.people[id];
@@ -686,9 +699,13 @@ mod tests {
             }
         }
         // Испорченная строка не ломает семью: гены находятся по внешности.
-        let broken = serde_json::to_string(&family).unwrap().replace("\"genes\":\"", "\"genes\":\"@");
-        let mut back: Family = serde_json::from_str(&broken).unwrap();
+        let text = serde_json::to_string(&family).unwrap();
+        let mut back: Family = serde_json::from_str(&text.replace("\"genes\":\"", "\"genes\":\"@")).unwrap();
         assert_eq!(back.genes(son).pairs.len(), genome::LOCI.len());
+        // А испорченный человек пропадает вместе со связями, но не тянет за собой остальных.
+        let first = code::encode(&family.people[&0].person);
+        let back: Family = serde_json::from_str(&text.replace(&first, "GF1.@@")).unwrap();
+        assert!(!back.people.contains_key(&0) && back.people[&1].partner.is_none() && back.people[&son].parents.is_none());
     }
 
     #[test]
@@ -706,7 +723,16 @@ mod tests {
             close += list.iter().filter(|l| l.1 != Likeness::Own).count();
         }
         let share = close as f32 / all as f32;
-        assert!((0.35..0.90).contains(&share), "понятно, в кого черта, в {share:.2} случаев");
+        assert!((0.35..0.95).contains(&share), "понятно, в кого черта, в {share:.2} случаев");
+        // У детей двух народов почти всё посередине.
+        let mut family = Family::default();
+        for (sex, people) in [(Sex::Female, [1.0, 0.0, 0.0]), (Sex::Male, EUROPEAN)] {
+            let p = person(&mut random, sex, people);
+            family.settle(p);
+        }
+        let kid = family.born(0, 1, 30.0, &mut random).unwrap()[0];
+        let list = family.likeness(kid);
+        assert!(list.iter().filter(|l| l.1 == Likeness::Between).count() >= 6, "{list:?}");
         // Близнец отца с другой женой: нос, снятый с деда целиком, узнаётся сразу.
         let mut family = couple(&mut random);
         let mut twin = family.people[&1].person.clone();

@@ -94,6 +94,7 @@ impl App {
         let me = self.saved.open;
         let (parents, partner, kids, siblings) = (self.saved.family.parents(me), self.partner(), self.saved.family.children(me), self.saved.family.siblings(me));
         let mut open = None;
+        ui.add_space(2.0);
         self.tree(ui, me, parents, partner, &mut open);
         self.row_of(ui, "kids", &kids, partner.is_some(), &mut open);
         if partner.is_some() {
@@ -281,7 +282,9 @@ impl App {
             if p.sex != self.saved.person.sex {
                 let age = self.random.bell(self.saved.person.age, 3.0).clamp(ADULT, 90.0).round();
                 let p = self.named(Person { age, ..p });
-                suitors.people.push(p);
+                if suitors.people.iter().all(|other| other.name != p.name) {
+                    suitors.people.push(p);
+                }
             }
         }
     }
@@ -375,9 +378,10 @@ impl App {
                 Like::Copy(id) => (format!("{} {}", if self.saved.family.people[id].person.sex == Sex::Male { "вылитый" } else { "вылитая" }, called(*id, &self.saved.family)), ACCENT, Some(*id)),
                 Like::Close(id) => (called(*id, &self.saved.family), INK, Some(*id)),
                 Like::Both => ("как у обоих родителей".into(), MUTED, None),
+                Like::Between => ("между матерью и отцом".into(), MUTED, None),
                 Like::Own => ("своё".into(), MUTED, None),
             };
-            if like_row(ui, part.name(), &text, color, who.is_some() && self.beside == who) {
+            if like_row(ui, part.name(), &text, color, who.is_some() && self.beside == who.map(|id| (id, *part))) {
                 beside = who.map(|id| (id, *part));
             }
         }
@@ -391,8 +395,8 @@ impl App {
         ui.spacing_mut().item_spacing.y = 14.0;
         note(ui, "Нажмите на строку, и предок встанет рядом для сравнения.");
         self.likeness = Some(found);
-        if let Some((id, part)) = beside {
-            self.beside = if self.beside == Some(id) { None } else { Some(id) };
+        if let Some((_, part)) = beside {
+            self.beside = if self.beside == beside { None } else { beside };
             self.compare = None;
             self.view.look_at(if matches!(part, Part::Body | Part::Height) { Framing::Body } else { Framing::Face });
         }

@@ -324,7 +324,7 @@ def family_tree(people, size=(250, 290)):
 
 def families():
     """Две семьи: у темноволосых родителей рыжая дочь, и дети двух народов."""
-    trees = [family_tree(relatives(3)), family_tree(relatives(5, (0, 0, 2, 2)))]
+    trees = [family_tree(relatives(6)), family_tree(relatives(5, (0, 0, 2, 2)))]
     out = Image.new("RGB", (trees[0].width, sum(t.height for t in trees) + 24), (28, 35, 41))
     out.paste(trees[0], (0, 0))
     out.paste(trees[1], (0, trees[0].height + 24))

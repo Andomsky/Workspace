@@ -169,6 +169,18 @@ struct Looks {
     people: Vec<[f32; COUNT]>,
 }
 
+impl Looks {
+    /// Расстояние между двумя людьми по ползункам этой части, в обычных разбросах.
+    fn apart(&self, part: Part, a: impl Fn(Slider) -> f32, b: impl Fn(Slider) -> f32) -> f32 {
+        let (mut sum, mut weights) = (0.0, 0.0);
+        for s in part.sliders() {
+            sum += weight(s) * ((a(s) - b(s)) / self.spread[s as usize].max(1.0)).powi(2);
+            weights += weight(s);
+        }
+        (sum / f32::max(weights, 0.1)).sqrt()
+    }
+}
+
 impl Crowd {
     fn of(index: usize) -> &'static Crowd {
         static ALL: [OnceLock<Crowd>; 3] = [const { OnceLock::new() }; 3];
@@ -253,21 +265,28 @@ fn weight(s: Slider) -> f32 {
     }
 }
 
-/// Доля чужих людей, которые похожи этой частью внешности так же сильно или сильнее. 0.02: так похож только один из пятидесяти.
-/// Пол не мешает: сравниваем, насколько каждый отличается от обычного мужчины или обычной женщины.
-pub fn strangers_as_alike(part: Part, a: &Person, b: &Person) -> f32 {
-    let main = (0..3).max_by(|x, y| a.ancestry[*x].total_cmp(&a.ancestry[*y])).unwrap_or(2);
-    let looks = &Crowd::of(main).looks;
-    let sliders: Vec<(usize, f32)> = part.sliders().map(|s| (s as usize, weight(s) / looks.spread[s as usize].max(1.0).powi(2))).collect();
-    let apart = |x: &dyn Fn(usize) -> f32, y: &dyn Fn(usize) -> f32| sliders.iter().map(|(s, w)| w * (x(*s) - y(*s)).powi(2)).sum::<f32>();
-    let own = |p: &Person, s: usize| p.values[s] - looks.mean[(p.sex == Sex::Male) as usize][s];
+/// Народ, которого в человеке больше всего.
+fn main_folk(p: &Person) -> usize {
+    (0..3).max_by(|x, y| p.ancestry[*x].total_cmp(&p.ancestry[*y])).unwrap_or(2)
+}
+
+/// Насколько двое расходятся этой частью внешности, в обычных разбросах народа первого из них. Пол не мешает: сравниваем, насколько каждый
+/// отличается от обычного мужчины или обычной женщины.
+pub fn apart(part: Part, a: &Person, b: &Person) -> f32 {
+    let looks = &Crowd::of(main_folk(a)).looks;
+    let own = |p: &Person, s: Slider| p.get(s) - looks.mean[(p.sex == Sex::Male) as usize][s as usize];
     // Другая основа народа это другая форма при тех же ползунках: нос африканца и европейца отличаются примерно на 2,5 обычных разброса.
     let base: f32 = a.base(part).iter().zip(b.base(part)).map(|(x, y)| (x - y).abs()).sum::<f32>() / 2.0;
-    let weights: f32 = part.sliders().map(weight).sum();
-    let between = apart(&|s| own(a, s), &|s| own(b, s)) + weights * if part.has_base() { (2.5 * base).powi(2) } else { 0.0 };
+    let form = looks.apart(part, |s| own(a, s), |s| own(b, s));
+    (form * form + if part.has_base() { (2.5 * base).powi(2) } else { 0.0 }).sqrt()
+}
+
+/// Доля чужих людей, которые похожи этой частью внешности так же сильно или сильнее. 0.02: так похож только один из пятидесяти.
+pub fn strangers_as_alike(part: Part, a: &Person, b: &Person) -> f32 {
+    let (looks, between) = (&Crowd::of(main_folk(a)).looks, apart(part, a, b));
     let people = &looks.people;
     let pairs = (1..=4).flat_map(|step| (0..people.len()).map(move |i| (i, (i + step * 7) % people.len())));
-    let closer = pairs.clone().filter(|(i, j)| apart(&|s| people[*i][s], &|s| people[*j][s]) <= between).count();
+    let closer = pairs.clone().filter(|(i, j)| looks.apart(part, |s| people[*i][s as usize], |s| people[*j][s as usize]) <= between).count();
     closer as f32 / pairs.count() as f32
 }
 
@@ -338,12 +357,12 @@ impl Genome {
     /// Гены человека, которого после рождения изменили руками: у изменённых частей находим копии заново, остальные прежние.
     pub fn mended(&self, born: &Person, now: &Person, owner: u32, random: &mut Random) -> Genome {
         // При другом поле или других предках те же ползунки значат другое: это уже другой человек.
-        if born.sex != now.sex || born.ancestry != now.ancestry {
+        if born.sex != now.sex || born.ancestry.iter().zip(now.ancestry).any(|(a, b)| (a - b).abs() > 0.002) {
             return Genome::behind(now, owner, random);
         }
         let moved = |s: Slider| (born.get(s) - now.get(s)).abs() > 0.05;
         let painted = pigment::COLORS.into_iter().chain([Slider::Freckles]).any(moved);
-        let changed = |part: Part| part.sliders().any(moved) || born.base(part) != now.base(part)
+        let changed = |part: Part| part.sliders().any(moved) || !born.same_base(now, part)
             || painted && matches!(part, Part::SkinTone | Part::HairColor | Part::EyeColor | Part::Marks);
         let found = if painted { Genome::behind(now, owner, random) } else { Genome::with_pigment(now, owner, self.pigment, random) };
         Genome {
