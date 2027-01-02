@@ -15,6 +15,7 @@ from scipy import sparse
 from scipy.interpolate import PchipInterpolator, RBFInterpolator
 from scipy.spatial import cKDTree
 
+import living_head
 import makehuman as mh
 from trunk import BODY, ramp, skin_normals
 
@@ -50,16 +51,23 @@ PROFILE = {
     ("male", "asian"): (-7.0, 15.2, 5.0, 3.6, -4.6, -4.4, 9.5), ("female", "asian"): (-7.5, 14.2, 5.0, 3.8, -4.4, -4.0, 9.5),
     ("male", "african"): (-10.0, 14.6, 7.0, 6.4, -2.6, -4.6, 9.5), ("female", "african"): (-10.5, 14.0, 7.0, 6.2, -2.4, -4.2, 10.0),
 }
-NOTCH = {"male": 3.5, "female": 2.5}                     # переносица глубже надпереносья
-# Голова в миллиметрах: длина от надпереносья до затылка, ширина, козелок уха до темени, длина уха (ANSUR II, 4–6 тысяч человек),
-# и насколько основание носа впереди козелка. Основание черепа у всех народов одной длины, 100–101 мм, поэтому и переносица у всех
+NOTCH = {"male": 2.0, "female": 1.2}                     # переносица глубже надпереносья; у средних лиц молодых почти вровень
+# Голова в миллиметрах: длина от надпереносья до затылка, ширина, выемка над козелком уха до темени, длина уха (ANSUR II, 4–6 тысяч
+# человек), и насколько основание носа впереди козелка. Основание черепа у всех народов одной длины, 100–101 мм, поэтому и переносица у всех
 # одинаково далеко от уха. У голов MakeHuman свод был уже на 8–11 мм, у женщин выше на 15, а у монголоидов вдавлена середина лица.
 HEADS = {
-    ("male", "european"): (199.9, 154.0, 131.3, 63.0, 103.0), ("female", "european"): (188.8, 147.1, 126.1, 58.5, 96.0),
-    ("male", "asian"): (192.3, 158.2, 132.0, 62.5, 101.5), ("female", "asian"): (183.7, 151.9, 129.0, 58.8, 94.5),
-    ("male", "african"): (201.1, 154.6, 129.9, 59.5, 106.0), ("female", "african"): (193.2, 148.0, 126.5, 56.8, 99.0),
+    ("male", "european"): (199.9, 154.0, 131.3, 63.0, 107.0), ("female", "european"): (188.8, 147.1, 126.1, 58.5, 96.5),
+    ("male", "asian"): (192.3, 158.2, 132.0, 62.5, 105.5), ("female", "asian"): (183.7, 151.9, 129.0, 58.8, 95.0),
+    ("male", "african"): (201.1, 154.6, 129.9, 59.5, 110.0), ("female", "african"): (193.2, 148.0, 126.5, 56.8, 99.5),
 }
-TRAGUS = {"male": 20.5, "female": 19.5}                  # козелок ниже переносицы
+# Место уха. Расстояния от него до переносицы, носа, угла глаза, угла рта и подбородка вместе дают одну точку: она на сантиметр ниже,
+# чем у голов MakeHuman, и чуть дальше назад и наружу (приложение к Gugliotta и др., 2026: до 1090 человек на меру). Высокие уши
+# вместе с высоким сводом и делали голову «инопланетной» (владелец, 02.01.2027).
+TRAGUS = {"male": 31.5, "female": 29.0}                  # середина козелка ниже переносицы
+TRAGION = 5.5                                            # выемка над козелком выше его середины: от неё считают все обмеры головы
+BEHIND = {"male": 4.0, "female": 0.5}                    # ухо дальше назад, чем у голов MakeHuman
+# Между козелками: доля от среднего между шириной скул и шириной свода.
+EARS = {"male": 1.007, "female": 0.986}
 # Красивое лицо это среднее, чуть сдвинутое к своему полу и к молодости: так лепят и лица CK3. У женщин меньше подбородок и нос,
 # уже контур книзу, выше скулы, у мужчин крепче челюсть. Сдвиги в миллиметрах, каждый не больше 0,7 стандартного отклонения
 # по Фаркашу: лицо остаётся живым.
@@ -67,7 +75,7 @@ FAIR = {"male": dict(chin=0.8, lip=-0.5, mouth=-2.6), "female": dict(chin=-2.3, 
 FAIR_LINE = {"male": [0, 0.006, 0.012, 0.014, 0.012, 0.010], "female": [-0.010, -0.026, -0.038, -0.040, -0.034, -0.026]}
 FAIR_PROFILE = {"male": (0.6, 0, 0, 0, 0, 0.6, 0.3), "female": (0.3, -0.7, 0.2, 0.2, 0, 0.3, 0.8)}
 FAIR_CHEEKS = {"male": (0.3, 0.6, 0.2, 0), "female": (0.6, 1.4, 0.8, 0.2)}
-EYES = -4.5                                              # уголки глаз ниже переносицы
+EYES = -6.5                                              # уголки глаз ниже переносицы
 # Середина лица в миллиметрах назад от той же вертикали: край глазницы под зрачком, скула под наружным углом глаза, под зрачком
 # на полпути к крылу, ямка у крыла носа. У европеоидов обмеры Арнетта. Лицо монголоидов площе на 14% у скул и на 19% у глаз,
 # африканцев на 4% (Ханихара, 2000, 112 народов).
@@ -202,7 +210,8 @@ def fit(points, marks, sex, people, blink, old=False):
     own = lambda v: points[v] - origin
     move = {}                                            # точка сетки -> куда её сдвинуть
     # Середина лица: высоты по обмерам, глубина от основания носа.
-    base = np.array([0, -want["nose"] * k, tragus[2] - origin[2] + reach * k])
+    ear_at = tragus[2] - BEHIND[sex] * k                  # куда отойдёт ухо
+    base = np.array([0, -want["nose"] * k, ear_at - origin[2] + reach * k])
     line, low = base[1] - want["lip"] * k, base[1] - (want["lip"] + want["chin"]) * k
     rim = [(own(v)[1], own(v)[1] - own(marks.line)[1] + line) for v in marks.rims]
     heights = PchipInterpolator(*np.array(sorted([*rim, (own(marks.top)[1], own(marks.top)[1]), (own(marks.brow)[1], own(marks.brow)[1]), (0, 0), (own(marks.tip)[1], base[1] + rise * k), (own(marks.base)[1], base[1]),
@@ -223,15 +232,15 @@ def fit(points, marks, sex, people, blink, old=False):
     crown = HEAD[marks.neutral[HEAD, 1] > 7.45]
     vault = crown[marks.lobe[crown] < 0.3]
     wider, back, top = broad * k / 2 / np.abs(points[vault, 0]).max(), points[vault, 2].min(), points[vault, 1].max()
-    face, face_now = base[2] + glabella * k + origin[2] - tragus[2], points[marks.brow, 2] - tragus[2]
-    behind = (long * k - face) / (tragus[2] - back)
+    face, face_now = base[2] + glabella * k + origin[2] - ear_at, points[marks.brow, 2] - ear_at
+    behind = (long * k - face) / (ear_at - back)
     level = origin[1] - TRAGUS[sex] * k                      # куда встанет козелок
     def skull(v):
         x, y, z = points[v]
-        ahead = ramp(0.0, face_now, z - tragus[2])
-        rise = lambda ground, goal: goal + (y - ground) * ((level + tall * k - goal) / (top - ground)) - y
+        ahead = ramp(0.0, face_now, z - ear_at)
+        rise = lambda ground, goal: goal + (y - ground) * ((level + (TRAGION + tall) * k - goal) / (top - ground)) - y
         return np.array([x * (wider - 1), (1 - ahead) * rise(tragus[1], level) + ahead * rise(origin[1], origin[1]),
-                         (z - tragus[2]) * ((face / face_now if z > tragus[2] else behind) - 1)])
+                         (z - ear_at) * ((face / face_now if z > ear_at else behind) - 1)])
     # Бок лица: ширина от виска до челюсти меняется плавно, у подбородка она идёт за челюстью.
     y = marks.neutral[:, 1]
     cheek, jaw = marks.side[(y[marks.side] > 6.95) & (y[marks.side] < 7.35)], marks.side[(y[marks.side] > 6.42) & (y[marks.side] < 6.66)]
@@ -239,6 +248,7 @@ def fit(points, marks, sex, people, blink, old=False):
     share = lambda up: np.interp(up, [6.30, 6.53, 6.85, 7.12, 7.40], [1 + 0.7 * (narrow - 1), narrow, (narrow + wide) / 2, wide, (wide + wider) / 2])
     down = lambda v: heights(own(v)[1]) - own(v)[1]
     by_ear = cKDTree(marks.neutral[marks.ear]).query(marks.neutral[marks.side])[0]
+    ear_far = dict(zip(marks.side, by_ear))
     for v in marks.side[by_ear > 0.10]:
         if y[v] > 7.45:
             move[v] = skull(v)
@@ -246,6 +256,9 @@ def fit(points, marks, sex, people, blink, old=False):
         # Угол челюсти опускается вместе с подбородком, но слабее.
         front = ramp(-0.10, 0.42, marks.neutral[v, 2])        # к шее и затылку сдвиг сходит на нет
         move[v] = np.array([points[v, 0] * (share(y[v]) - 1) * front, 0.55 * down(v) * (1 - ramp(6.6, 7.1, y[v])) * front, 0])
+        # Кожа у самого уха едет вместе с ним, дальше трёх сантиметров стоит на месте. Иначе волосы у уха растягивало в шипы.
+        slide = np.exp(-(ear_far[v] / 0.24) ** 2)
+        move[v][1:] = (1 - slide) * move[v][1:] + slide * np.array([level - tragus[1], -BEHIND[sex] * k])
     # Глаз сдвигается целиком, вместе с яблоком: у него меняется только место и чуть длина щели.
     inner, outer = want["inner"] * k / 2, want["outer"] * k / 2
     # Середина лица: глубина от основания носа. Глаз сидит в глазнице и двигается вместе с её краем.
@@ -253,9 +266,10 @@ def fit(points, marks, sex, people, blink, old=False):
     deeper = [base[2] + d * k - np.mean([own(v)[2] for v in ids]) for d, ids in zip(middle, marks.hollows)]
     globe = base[2] + (middle[0] - (0 if old else FAIR_CHEEKS[sex][0]) + GLOBE[sex]) * k - (points[marks.eyes, 2].max() - origin[2])
     eye = np.array([(inner + outer) / 2 - (points[marks.inner, 0] + points[marks.outer, 0]) / 2, EYES * k - (own(marks.inner)[1] + own(marks.outer)[1]) / 2, globe])
-    for d, ids in zip(deeper, marks.hollows):
+    # Кожа под глазом опускается вместе с ним, чем ниже, тем меньше: иначе она мнётся у нижнего века.
+    for d, ids, part in zip(deeper, marks.hollows, (0.85, 0.5, 0.35, 0)):
         for v in ids:
-            move[v] = np.array([0, down(v), d])
+            move[v] = np.array([0, down(v) + part * min(eye[1], 0), d])
     longer = (outer - inner) / (points[marks.outer, 0] - points[marks.inner, 0])
     centre = (points[marks.inner, 0] + points[marks.outer, 0]) / 2
     for v in marks.lids:
@@ -269,7 +283,8 @@ def fit(points, marks, sex, people, blink, old=False):
         move[v] = aside
     # Ухо растёт до своей длины вокруг козелка и встаёт на своё место. Шея не двигается.
     size = ear * k / np.ptp(points[marks.ear, 1])
-    placed = np.array([0.8 * half(points, cheek) * (wide - 1), level - tragus[1], 0])
+    apart = EARS[sex] * (want["cheeks"] + broad) / 4 * k      # полрасстояния между козелками
+    placed = np.array([apart - tragus[0], level - tragus[1], -BEHIND[sex] * k])
     for v in marks.ear[::3]:
         move[v] = placed + (points[v] - tragus) * (size - 1)
     x, up, z = marks.neutral[HEAD].T
@@ -299,11 +314,24 @@ def fit(points, marks, sex, people, blink, old=False):
     if not old:                                          # под подбородком подтянуто: шея отделена от челюсти, а не идёт от неё прямым скатом
         x, y, z = marks.neutral.T
         under = np.exp(-(x / 0.40) ** 2) * ramp(5.70, 6.02, y) * (1 - ramp(6.16, 6.32, y)) * ramp(0.35, 0.60, z) * (1 - ramp(0.92, 1.14, z)) * np.isin(np.arange(len(y)), BODY)
-        out += under[:, None] * [0, 0.040, -0.034]
+        out += under[:, None] * [0, 0.018, -0.020]
     # Яблоко круглое: оно только переезжает вместе с глазом.
     for name, sign in (("helper-l-eye", 1), ("helper-r-eye", -1)):
         out[np.unique(mh.quads(name))] = eye * [sign, 1, 1]
     return out
+
+
+def whole(points, marks, sex, people, blink, old=False, pattern=None):
+    """Лицо по обмерам, а кожа между метками лежит на форме живой головы (living_head.py). pattern: готовая европейская основа того
+    же пола, с неё остальные берут устройство щёк и челюсти."""
+    out, k = fit(points, marks, sex, people, blink, old), BIG / MM[sex]
+    glabella = PROFILE[sex, people][0] + (0 if old else FAIR_PROFILE[sex][0])
+    out += living_head.skull(points + out, marks, sex, HEADS[sex, people], glabella, k, TRAGION)
+    if pattern is None:
+        return out + living_head.sides(points + out, marks, sex, k)
+    own, like = MIDFACE[sex, people], MIDFACE[sex, "european"]
+    malar = [(marks.hollows[i], (own[i] - like[i]) * k) for i in (1, 2)]
+    return out + living_head.alike(points + out, marks, sex, pattern, FACES[sex, people]["cheeks"] / FACES[sex, "european"]["cheeks"], malar, 0.6 if old else 1.0)
 
 
 # --- Мягкие ткани лица и шеи --------------------------------------------------------------
@@ -337,8 +365,6 @@ LAYERS = {
     "muscle": dict([("masseter", 1.6), ("buccal", 0.3), ("gonion", 0.9), ("before ear", 0.6), ("temple", 0.9), ("behind jaw", 1.6), ("jaw and neck", 2.6), ("neck side", 4.2), ("neck low", 4.8),
         ("neck and shoulder", 5.0), ("nape", 3.4), ("low nape", 4.6), ("side nape", 5.0), ("throat", 0.4), ("neck front", 1.0), ("neck base", 1.6), ("under jaw", 0.8)]),
 }
-# Молодое женское лицо полнее в щеках и у висков.
-YOUTH = dict([("buccal", 1.8), ("malar", 1.3), ("infraorbital", 0.8), ("temple", 0.9), ("masseter", 0.7), ("nasolabial", 0.8), ("jowl", 0.3), ("lower lid", 0.5), ("side forehead", 0.5)])
 # Женская шея у MakeHuman на 26 мм толще живой (314 мм в обхвате при обычном весе, ANSUR II), и под подбородком лежала складка.
 SLENDER = {"neck side": -4.8, "neck low": -4.4, "neck front": -2.6, "neck base": -1.0, "throat": -3.4, "under chin": -2.6, "under jaw": -2.6, "jaw and neck": -3.8, "behind jaw": -1.0,
            "side nape": -4.4, "low nape": -3.4, "nape": -2.2, "neck and shoulder": -1.5}

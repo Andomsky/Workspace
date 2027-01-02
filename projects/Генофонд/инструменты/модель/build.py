@@ -469,11 +469,15 @@ def faces(here, socket, shapes, corners):
     shapes = dict(shapes)
     marks = face.Marks(here, corners, mouth_rings()[1])
     # Старики подогнаны отдельно: у старых мужских голов MakeHuman подбородок длиннее людского на сантиметр и вдвое шире.
+    like = {}
     for sex in SEXES:
         for age in ("young", "old"):
             own = {kind: shapes[f"{kind}-{sex}-{age}"] for kind in TYPES[:2]}
             own["european"] = -sum(own.values())
-            fits = {kind: face.fit(here + socket + shapes[f"base-{sex}-{age}"] + move, marks, sex, kind, closed_eyes(), age == "old") for kind, move in own.items()}
+            whole, fits = here + socket + shapes[f"base-{sex}-{age}"], {}
+            for kind in ("european", *TYPES[:2]):
+                fits[kind] = face.whole(whole + own[kind], marks, sex, kind, closed_eyes(), age == "old", like.get(sex))
+                like.setdefault(sex, whole + own[kind] + fits[kind])      # молодой европеец: устройство щёк и челюсти берут с него
             middle = sum(fits.values()) / 3
             shapes[f"base-{sex}-{age}"] = shapes[f"base-{sex}-{age}"] + middle
             for kind in TYPES[:2]:
@@ -487,9 +491,7 @@ def faces(here, socket, shapes, corners):
             shapes[f"base-{sex}-{age}"] = shapes[f"base-{sex}-{age}"] + middle
             for kind in TYPES[:2]:
                 shapes[f"{kind}-{sex}-{age}"] = shapes[f"{kind}-{sex}-{age}"] + fixes[kind] - middle
-    # Молодая женщина в MakeHuman суха лицом и выглядит на 35 лет. Щёки у неё полнее, с возрастом это проходит.
     flesh = face.Flesh(here)
-    shapes["base-female-young"] += flesh.grow(face.YOUTH, 1.0)
     for age in ("young", "old"):
         shapes[f"base-female-{age}"] += flesh.grow(face.SLENDER, 1.0)
     for sex in SEXES:

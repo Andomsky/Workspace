@@ -696,6 +696,11 @@ fn lip_relief(p: vec2f) -> f32 {
     return wide * 0.60 + thin * 0.40;
 }
 
+/// Сколько прожито на лице: 0 до тридцати, 1 к пятидесяти, когда крупные морщины уже видны.
+fn ripe() -> f32 {
+    return smoothstep(0.0, 0.50, max(scene.age.x, scene.age.y));
+}
+
 /// Лепка лица цветом, как у художников по игровым моделям: ямка у крыла носа, ноздри, складка под нижней губой,
 /// желобок над губой, глазницы. Уголки рта не рисуем: кожа там растянута, и точка выходила тёмным крючком. В сетке эти места есть, но они мельче её граней. Возвращает, насколько там темнее.
 fn painted(p: vec3f, reach: f32) -> f32 {
@@ -709,7 +714,9 @@ fn painted(p: vec3f, reach: f32) -> f32 {
     let under_lip = spot(q, vec2f(0.0, 6.560), vec2f(0.130, 0.030));
     let philtrum = spot(q, vec2f(0.0, 6.862), vec2f(0.017, 0.030));
     let fold = exp(-pow((q.x - mix(0.275, 0.175, smoothstep(6.74, 7.00, q.y))) / 0.022, 2.0)) * smoothstep(6.74, 6.86, q.y) * (1.0 - smoothstep(6.92, 7.04, q.y));
-    let socket = spot(q, vec2f(0.150, 7.455), vec2f(0.060, 0.050)) + 0.55 * spot(q, vec2f(0.285, 7.300), vec2f(0.140, 0.022));
+    // Впалая щека и висок, складка у носа, темнота под глазом это признаки возраста. В двадцать лет их почти нет, иначе лицу дают сорок.
+    let years = ripe();
+    let socket = (0.65 + 0.35 * years) * spot(q, vec2f(0.150, 7.455), vec2f(0.060, 0.050)) + mix(0.15, 0.55, years) * spot(q, vec2f(0.285, 7.300), vec2f(0.140, 0.022));
     // Под скулой, на боку челюсти и на виске лицо уходит от света: без этого щека сбоку плоская, как пластик.
     let hollow = spot(q, vec2f(0.560, 6.860), vec2f(0.190, 0.130)) * smoothstep(1.18, 0.95, p.z);
     let temple = spot(q, vec2f(0.640, 7.560), vec2f(0.130, 0.170));
@@ -718,7 +725,7 @@ fn painted(p: vec3f, reach: f32) -> f32 {
     // Мужской взгляд собранный: у переносицы две складки, над ней поперечная. С годами они глубже.
     let man = clamp(-scene.freckles[1].w / 0.036, 0.0, 1.0);
     let frown = exp(-pow((q.x - 0.058 - 0.10 * max(q.y - 7.52, 0.0)) / 0.014, 2.0)) * smoothstep(7.44, 7.50, q.y) * (1.0 - smoothstep(7.60, 7.68, q.y)) + 0.6 * spot(q, vec2f(0.0, 7.425), vec2f(0.060, 0.012));
-    return min((0.22 + 0.16 * scene.age.x) * man * frown + 0.20 * wing + 0.90 * nostril + 0.18 * under_nose + 0.46 * under_lip + 0.30 * philtrum + 0.18 * fold + 0.44 * socket + 0.20 * hollow + 0.12 * temple + 0.16 * tired, 1.0)
+    return min((0.22 + 0.16 * scene.age.x) * man * frown + 0.20 * wing + 0.90 * nostril + 0.18 * under_nose + 0.46 * under_lip + 0.30 * philtrum + 0.44 * socket + years * (0.18 * fold + 0.20 * hollow + 0.12 * temple + 0.16 * tired) + (1.0 - years) * 0.05 * (fold + hollow), 1.0)
         * smoothstep(0.98, 1.10, reach);
 }
 
@@ -1127,14 +1134,16 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         rough -= 0.10 * front * min(oily, 1.0);
         // Соседние пиксели кожи чуть разного тона, иначе она выглядит литой.
         let tone_ = hash(floor(head_uv * SKIN_PIXELS) + 0.5);
-        color *= 1.0 + 0.13 * (tone_ - 0.5) + 0.15 * (noise3(p * 6.0) - 0.5) + 0.10 * (noise3(p * 26.0) - 0.5);
+        // Ровный тон кожи читается как молодость, пёстрый прибавляет годы.
+        let patchy = mix(0.62, 1.0, ripe());
+        color *= 1.0 + 0.10 * (tone_ - 0.5) + patchy * (0.15 * (noise3(p * 6.0) - 0.5) + 0.10 * (noise3(p * 26.0) - 0.5));
         // Кровь под кожей лежит неровно: где-то розовее, где-то желтее.
-        color *= mix(vec3f(0.97, 1.045, 1.03), vec3f(1.06, 0.89, 0.87), noise3(p * 13.0 + vec3f(5.0)));
-        let warm = scene.skin.w * (in.masks.z * 0.65 + front * (spot(side, vec2f(0.43, 7.02), vec2f(0.21, 0.16)) * 0.88 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.13, 0.11)) * 0.85
+        color *= mix(vec3f(1.0), mix(vec3f(0.97, 1.045, 1.03), vec3f(1.06, 0.89, 0.87), noise3(p * 13.0 + vec3f(5.0))), patchy);
+        let warm = scene.skin.w * (in.masks.z * 0.65 + front * (spot(side, vec2f(0.42, 7.07), vec2f(0.24, 0.17)) * 0.70 + spot(p.xy, vec2f(0.0, 7.03), vec2f(0.13, 0.11)) * 0.85
                  + spot(p.xy, vec2f(0.0, 6.42), vec2f(0.16, 0.10)) * 0.45 + spot(side, vec2f(0.29, 7.31), vec2f(0.15, 0.04)) * 0.45));
         color *= mix(vec3f(1.0), vec3f(1.06, 0.60, 0.54), clamp(warm * 1.15, 0.0, 0.9));
-        color *= mix(vec3f(1.0), vec3f(0.88, 0.76, 0.76), in.masks.y * 0.55);
-        color *= 1.0 - 0.10 * front * spot(side, vec2f(0.20, 7.28), vec2f(0.10, 0.05));
+        color *= mix(vec3f(1.0), vec3f(0.88, 0.76, 0.76), in.masks.y * mix(0.34, 0.55, ripe()));
+        color *= 1.0 - mix(0.03, 0.10, ripe()) * front * spot(side, vec2f(0.20, 7.28), vec2f(0.10, 0.05));
         // Доля пути от линии рта (0) до края красной каймы (1). Край чуть неровный: кожа переходит
         // в губу не по линейке. Над верхней губой по краю идёт светлый валик.
         let reach = (1.0 - in.masks.x) * 2.0 + select(4.0, 0.0, p.z > 0.9);
@@ -1181,7 +1190,8 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         // Борода и усы. До 1 бледная щетина, дальше гуща: между прядями видна не щека, а тёмные корни.
         let grown = vec2f(scene.marks.y, scene.marks.w) * smoothstep(vec2f(-0.02), vec2f(0.05), zones.zw + torn) * (1.0 - lips);
         // Чья здесь щетина: спереди под скулой и на шее борода, выше и на затылке голова.
-        let on_cheek = step(p.y, 7.12) * step(mix(0.42, 0.02, smoothstep(7.0, 6.75, p.y)), p.z);
+        // Перед ухом борода доходит выше: иначе верх её зоны красился щетиной головы, и на бритом виске оставалась строчка точек.
+        let on_cheek = step(p.y, 7.12 + 0.20 * smoothstep(0.58, 0.66, p.z)) * step(mix(0.42, 0.02, smoothstep(7.0, 6.75, p.y)), p.z);
         let regrown = scene.freckles[1].z * smoothstep(-0.03, 0.05, zones.y + 0.08 * (hairs - 0.6)) * on_cheek * (1.0 - lips);
         let beard = max(max(grown.x, grown.y), regrown);
         let thick = clamp(beard - 1.0, 0.0, 1.0);

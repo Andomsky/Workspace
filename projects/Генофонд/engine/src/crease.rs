@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn no_sliders_crease_the_face_and_ordinary_faces_are_left_alone() {
-        let model = Model::load();
+        let model = std::env::var("GENOFOND_MODEL").map_or_else(|_| Model::load(), |f| Model::read(&std::fs::read(f).unwrap()));
         let mut random = Random::new(5);
         let (mut touched, mut bad) = (0, 0);
         for i in 0..60 {
@@ -194,6 +194,8 @@ mod tests {
             let mut points = shape::young_face(&model, &p);
             model.crease.iron(&mut points);
             bad += (model.crease.worst(&points) > 25.0) as usize;
+            let w = model.crease.edges.iter().map(|e| (bend(&points, e.points) - e.limit, e.points)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            if w.0 > 12.0 { println!("лицо {i}: {:?} {:.0}° сверх {:?}", p.sex, w.0, model.rest[w.1[0] as usize]); }
         }
         assert!(touched < 6, "страховка тронула {touched} обычных лиц из 60");
         assert!(bad < 3, "у {bad} лиц из 60 кожа осталась изломанной");

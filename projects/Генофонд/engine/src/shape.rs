@@ -289,7 +289,7 @@ impl Shape {
         let mut soft = vec![Soft::default(); points.len()];
         waist.soft.iter().for_each(|(i, s)| soft[*i] = *s);
         let closed: Vec<Vec3> = points.iter().zip(&closing).map(|(p, c)| *p + *c).collect();
-        let closed_normals = self::normals(&closed, &model.triangles);
+        let (opened, closed_normals) = (self::normals(&points, &model.triangles), self::normals(&closed, &model.triangles));
         if waist.belted {
             // Под штанами кожи не видно никогда, а в шаге нога у паха сгибается круче ткани: поджимаем кожу глубже.
             for &i in skin {
@@ -317,6 +317,10 @@ impl Shape {
         }
         shape.normals = self::normals(&shape.points, &model.triangles);
         model.lips.level_corners(&mut shape.normals);
+        // Закрытый глаз меняет свет только на веках. Остальной коже нужны те же нормали, что у открытого: раньше при моргании у уголков
+        // губ на миг проступала тень (снимок владельца, 02.01.2027).
+        let turned = shape.closed_normals.iter().zip(&opened).zip(&shape.normals);
+        shape.closed_normals = turned.map(|((shut, open), now)| if shut.distance_squared(*open) < 1e-9 { *now } else { (*now + *shut - *open).normalize_or(*now) }).collect();
         shape.flanks = model.flanks.widest(&shape.points);
         shape.flesh = Flesh::new(model, &shape, &bones, p, size);
         shape.give = flesh.iter().map(|f| (0.06 + 0.7 * f.length()) * scale).collect();
@@ -1040,6 +1044,22 @@ mod tests {
         for kg in [55.0, 74.0, 100.0] {
             let mut p = Person { sex: Sex::Male, ..Default::default() };
             assert!((set_weight_kg(&model, &mut p, kg) - kg).abs() < 0.2, "{kg}");
+        }
+    }
+
+    #[test]
+    fn blinking_leaves_the_mouth_alone() {
+        let model = Model::load();
+        for seed in 0..12 {
+            let shape = Shape::new(&model, &Random::new(seed).person());
+            let lids = shape.closing.iter().zip(&shape.normals).zip(&shape.closed_normals).enumerate();
+            let (mut moved, mut lit) = (0, 0);
+            for (i, ((closing, open), shut)) in lids {
+                let (near_mouth, still) = (model.rest[i].y < 6.95 && model.rest[i].y > 6.3, closing.length() < 1e-6);
+                moved += !still as usize;
+                if near_mouth && still { assert_eq!(open, shut, "точка {i} у рта меняет свет при моргании"); lit += 1; }
+            }
+            assert!(moved > 100 && lit > 100, "веки {moved}, рот {lit}");
         }
     }
 
