@@ -2,6 +2,7 @@
 
 use crate::anatomy;
 use crate::blend;
+use crate::brow;
 use crate::flesh::{Flesh, Soft};
 use crate::marks::Patches;
 use crate::pose::{self, Motion, Walls};
@@ -39,6 +40,8 @@ pub struct Shape {
     pub head_tall: f32,
     /// Какая доля хода осталась у каждого ползунка: меньше 1, если вместе с другими он упёрся в предел анатомии.
     pub kept: [f32; COUNT],
+    /// Брови: своя сетка, посаженная на кожу.
+    pub brows: brow::Pair,
     /// На какой высоте над полом босые ступни: толщина подошвы сапог.
     pub barefoot: f32,
     /// Родинки, посаженные на кожу: место на нейтральном теле и радиус. Сначала родовые, потом обычные.
@@ -147,6 +150,8 @@ struct Body {
     padding: Vec<f32>,
     /// Какая доля каждого ползунка подействовала.
     kept: [f32; COUNT],
+    /// Как кожа натянута под бровью у головы этого пола, возраста и народа, ещё без ползунков лица.
+    lay: brow::Lay,
 }
 
 /// То же самое без страховки `crease`: по таким лицам обычных людей она и узнаёт, как гнётся кожа.
@@ -191,6 +196,7 @@ fn grown(model: &Model, p: &Person) -> Body {
             model.blend.add(&mut points, &model.rest, &name, &model.shapes[&name], &shares, k);
         }
     }
+    let lay = model.brows.lay(&points, model.seams.eye_corners().0);
     let (effect, kept) = model.ruler.effective(p, &points);
     let mut on_face = vec![Vec3::ZERO; points.len()];
     for s in Slider::ALL {
@@ -217,12 +223,12 @@ fn grown(model: &Model, p: &Person) -> Body {
     model.contour.fill(&mut points);
     let room = model.contour.at_mouth(&points);
     model.lips.sculpt(p, &effect, &on_face, room, &mut points);
-    Body { points, flesh, padding, kept }
+    Body { points, flesh, padding, kept, lay }
 }
 
 impl Shape {
     pub fn new(model: &Model, p: &Person) -> Shape {
-        let Body { mut points, flesh, padding, kept } = grown(model, p);
+        let Body { mut points, flesh, padding, kept, lay } = grown(model, p);
         model.crease.iron(&mut points);
         if p.age > 30.0 {
             let young = points.clone();
@@ -299,7 +305,7 @@ impl Shape {
             }
         }
 
-        let mut shape = Shape { narrow, womanly: pose::womanly(p), weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], under: anatomy::seen(model, p, &padding), joints: vec![], carry: joints::carry(p), arch: p.signed(Slider::BackCurve), droop: genofond_core::posture::droop(p), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, barefoot,
+        let mut shape = Shape { narrow, womanly: pose::womanly(p), weight_kg: weight_kg(model, p, height_cm), belly: waist.belly, girth_cm: waist.girth_cm, bare, soft, flanks: model.flanks.widest(&points), flesh: Flesh::default(), touch: Touch::default(), give: vec![], under: anatomy::seen(model, p, &padding), joints: vec![], carry: joints::carry(p), arch: p.signed(Slider::BackCurve), droop: genofond_core::posture::droop(p), strap, closing, closed_normals, points, normals, height_cm, head_scale: head * scale, head_tall, kept, brows: Default::default(), barefoot,
             moles: p.moles.iter().map(|m| model.on_skin(m.at.into()).extend(m.size * 0.01)).chain(model.marks.moles(p)).collect(),
             patches: model.marks.vitiligo(p) };
         // Подвижность уменьшает ожирение: индекс массы тела от 25 до 35.
@@ -325,6 +331,7 @@ impl Shape {
         shape.flesh = Flesh::new(model, &shape, &bones, p, size);
         shape.give = flesh.iter().map(|f| (0.06 + 0.7 * f.length()) * scale).collect();
         shape.touch = Touch::new(model, &shape, size);
+        shape.brows = brow::grow(model, p, &lay, &shape.kept, &shape.points, &shape.normals, shape.head_scale);
         shape
     }
 

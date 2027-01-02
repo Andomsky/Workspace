@@ -3,6 +3,7 @@
 python3 расчёты/лицо/лоб.py профили       середина лба и спинка носа пяти народов: отсюда FRONT_LINE и RIDGE в living_head.py
 python3 расчёты/лицо/лоб.py рельеф        насколько лоб отступает назад к вискам: карты высот турок и японцев и две томографии (RELIEF)
 python3 расчёты/лицо/лоб.py сверка        рельеф лба наших шести основ рядом с таблицами
+python3 расчёты/лицо/лоб.py брови         где у турок и японцев лежит бровь и какой она толщины: отсюда линия в engine/src/brow.rs
 
 Рисунки сняты с разным наклоном головы, поэтому все профили повёрнуты так, чтобы линия от переносицы до ямки под носом отклонялась от
 отвеса на 9,5 градуса. Независимые работы после этого сошлись до миллиметра: итальянцы с турками, зимбабвийцы с афроамериканцами,
@@ -40,6 +41,11 @@ MAPS = {"турки м": ((222, 312, 317, 462), 47.5, 53.5, 13.8), "турчан
         "японцы м": ((222, 780, 317, 925), 51, 53.3, 18.4), "японки": ((432, 780, 527, 925), 52, 51.7, 20.2)}
 MAP_SCALE, STEP = 0.69, 2.0                                # пикселей в миллиметре и шаг линий уровня, мм
 TILT = 15.0                                                # посадка томографии: Франкфурт (свод.py) и кивок living_head.PITCH
+
+
+# Снимок того же лица стоит над картой: на сколько пикселей выше и левее. Внутренние уголки глаз ниже переносицы, мм: сняты на глаз с
+# увеличенного рисунка, ошибка около миллиметра.
+FACES = {"турки м": (153, 1, 7.5), "турчанки": (153, 0, 9.0), "японцы м": (144, 1, 5.0), "японки": (142, 1, 7.9)}
 
 
 def outline(url, box, facing):
@@ -141,6 +147,31 @@ def from_scan(image, zero, bright, home):
     return np.array([[skin(x, up) - skin(0, up) for x in living_head.ASIDE] for up in living_head.ROWS])
 
 
+def brows():
+    """Середина и толщина брови на среднем лице. Бровь здесь самое тёмное место столбца, края там, где темнота падает вдвое."""
+    light = np.array(Image.open(fetched(MOIRE)).convert("RGB")).astype(float).mean(2)
+    up, aside = np.arange(-2, 36, 0.25), np.arange(12, 59, 4.0)
+    print("мм вбок от середины лица      ", " ".join(f"{x:5.0f}" for x in aside))
+    for name, ((left, top, _, _), middle, root, _) in MAPS.items():
+        higher, aleft, corner = FACES[name]
+        rows = []
+        for x in aside:
+            line = np.mean([map_coordinates(gaussian_filter(light, 0.5), [top + root - higher - up * MAP_SCALE, np.full(len(up), left + middle - aleft + side * x * MAP_SCALE)], order=3) for side in (1, -1)], 0)
+            seen = np.flatnonzero((up > 3) & (up < 32))
+            k = seen[np.argmin(line[seen])]
+            half = (min(line[k: k + 44].max(), line[max(0, k - 36): k + 1].max()) + line[k]) / 2
+            a, b = k, k
+            while a > 0 and line[a] < half:
+                a -= 1
+            while b < len(up) - 1 and line[b] < half:
+                b += 1
+            rows.append(((up[a] + up[b]) / 2, up[b] - up[a]))
+        mid, thick = np.array(rows).T
+        seen = thick > 2                                     # где брови нет, самое тёмное место случайно
+        for title, v in (("над переносицей", mid), ("над уголками глаз", mid + corner), ("толщина", thick)):
+            print(f"{name:10} {title:19}", " ".join(f"{k:5.1f}" if ok else "    ." for k, ok in zip(v, seen)))
+
+
 def relief():
     light = np.array(Image.open(fetched(MOIRE)).convert("L")).astype(float)
     found = {name: from_map(light, name) for name in MAPS}
@@ -189,4 +220,4 @@ def ours():
 
 
 if __name__ == "__main__":
-    {"профили": profiles, "рельеф": relief, "сверка": ours}[sys.argv[1] if len(sys.argv) > 1 else "профили"]()
+    {"профили": profiles, "рельеф": relief, "брови": brows, "сверка": ours}[sys.argv[1] if len(sys.argv) > 1 else "профили"]()

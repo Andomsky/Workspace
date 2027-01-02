@@ -1,6 +1,7 @@
 //! Рисование на видеокарте. Кадр попадает в текстуру, её показывает редактор или игра.
 
 use crate::anatomy;
+use crate::brow;
 use crate::camera::{Camera, Framing};
 use crate::flesh::Wobble;
 use crate::look::{self, Backdrop, Eyes, Outfit, Scene};
@@ -9,7 +10,7 @@ use crate::roots::{Baldness, TALL, WIDE, Zones};
 use crate::model::{LASH, Model, Sheets};
 use crate::pose::{self, Motion};
 use crate::shape::Shape;
-use crate::waist::{self, Strap};
+use crate::waist;
 use bytemuck::{Pod, Zeroable};
 use genofond_core::barber::ChildHair;
 use genofond_core::{Aging, Balding, Person, Sex, Slider, growth, lashes};
@@ -72,8 +73,8 @@ struct Piece {
     count: u32,
 }
 
-/// Ремень. Его форма и длина свои у каждого человека, поэтому оба набора точек меняются.
-struct Belt {
+/// Ремень или брови. Форма у каждого человека своя, поэтому меняются оба набора точек. Держатся за одну кость.
+struct Fitted {
     piece: Piece,
     bone: u8,
 }
@@ -105,6 +106,7 @@ struct Studio {
     parts: Vec<(&'static str, wgpu::RenderPipeline, std::ops::Range<u32>)>,
     hair: wgpu::RenderPipeline,
     lash: wgpu::RenderPipeline,
+    brow: wgpu::RenderPipeline,
     belt: wgpu::RenderPipeline,
     floor: wgpu::RenderPipeline,
     sky: wgpu::RenderPipeline,
@@ -130,7 +132,8 @@ pub struct Renderer {
     roots: wgpu::Texture,
     rooted: Option<(Zones, Baldness)>,
     lashes: Piece,
-    belt: Belt,
+    brows: Fitted,
+    belt: Fitted,
     targets: Option<Targets>,
 }
 
@@ -277,6 +280,7 @@ impl Studio {
             shadow: pipeline("vs_shadow", None, &body, None, true),
             hair: pipeline("vs_hair", Some("fs_hair"), &body, None, true),
             lash: pipeline("vs_body", Some("fs_lash"), &body, Some(wgpu::BlendState::ALPHA_BLENDING), false),
+            brow: pipeline("vs_body", Some("fs_brow"), &body, Some(wgpu::BlendState::ALPHA_BLENDING), false),
             belt: pipeline("vs_body", Some("fs_belt"), &body, None, true),
             floor: pipeline("vs_floor", Some("fs_floor"), &[], Some(wgpu::BlendState::ALPHA_BLENDING), false),
             sky: pipeline("vs_sky", Some("fs_sky"), &[], None, false),
@@ -329,7 +333,8 @@ impl Renderer {
         });
         Renderer {
             lashes: Piece::new(device, "lash", &model.lashes, model, true),
-            belt: Belt::new(device, model),
+            brows: Fitted::new(device, "brows", &brow::triangles(), model.bone_index("head")),
+            belt: Fitted::new(device, "belt", &waist::strap_triangles(), model.bone_index("pelvis")),
             pieces: [None, None, None],
             rooted: None,
             shape: Shape::new(model, &Person::default()),
@@ -384,8 +389,10 @@ impl Renderer {
         };
         let (points, normals, closing) = self.shape.lashes(&model);
         self.studio.queue.write_buffer(&self.lashes.moving, 0, bytemuck::cast_slice(&moving(&points, &normals, Some((&closing, &normals)))));
+        let brows = &self.shape.brows;
+        self.brows.fit(&self.studio.queue, &brows.points, &brows.normals, &brows.rest, |i| { let [u, v] = brows.at[i].map(|k| (k * 255.0).round() as u8); [u, v, 0, 255] });
         if let Some(strap) = &self.shape.strap {
-            self.belt.fit(&self.studio.queue, strap);
+            self.belt.fit(&self.studio.queue, &strap.points, &strap.normals, &strap.along, |_| [0, 0, 0, 255]);
         }
         // Густота это и объём, и число прядей: жидкие волосы ложатся ближе к голове, и их меньше.
         let thick = person.signed(Slider::HairVolume) - 0.35 * Aging::of(person).bone;
@@ -517,7 +524,9 @@ impl Renderer {
             self.pieces.iter().flatten().for_each(|p| p.0.draw(&mut pass));
             pass.set_pipeline(&self.studio.sky);
             pass.draw(0..3, 0..1);
-            // Ресницы полупрозрачные, поэтому после всего, что может быть за ними.
+            // Брови и ресницы полупрозрачные, поэтому после всего, что может быть за ними.
+            pass.set_pipeline(&self.studio.brow);
+            self.brows.piece.draw(&mut pass);
             pass.set_pipeline(&self.studio.lash);
             self.lashes.draw(&mut pass);
             pass.set_pipeline(&self.studio.floor);
@@ -646,32 +655,33 @@ impl Piece {
     }
 }
 
-impl Belt {
-    fn new(device: &wgpu::Device, model: &Model) -> Belt {
-        let triangles = waist::strap_triangles();
-        let points = *triangles.iter().max().expect("у ремня есть треугольники") as u64 + 1;
+impl Fitted {
+    fn new(device: &wgpu::Device, name: &str, triangles: &[u16], bone: usize) -> Fitted {
+        let points = *triangles.iter().max().expect("у сетки есть треугольники") as u64 + 1;
         let buffer = |size| device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("belt"), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+            label: Some(name), size, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
         });
+        let mut corners = triangles.to_vec();
+        corners.resize(corners.len().next_multiple_of(2), 0);
         let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("belt"), contents: bytemuck::cast_slice(&triangles), usage: wgpu::BufferUsages::INDEX,
+            label: Some(name), contents: bytemuck::cast_slice(&corners), usage: wgpu::BufferUsages::INDEX,
         });
         let piece = Piece {
-            name: "belt".into(),
+            name: name.into(),
             moving: buffer(points * size_of::<Moving>() as u64),
             fixed: buffer(points * size_of::<Fixed>() as u64),
             index,
             count: triangles.len() as u32,
         };
-        Belt { piece, bone: model.bone_index("pelvis") as u8 }
+        Fitted { piece, bone: bone as u8 }
     }
 
-    /// Надевает ремень на человека. Он держится за таз и вместо места на теле помнит место вдоль себя.
-    fn fit(&self, queue: &wgpu::Queue, strap: &Strap) {
-        let fixed: Vec<Fixed> = strap.along.iter().map(|a| Fixed {
-            rest: (*a).into(), bone: [self.bone, 0, 0, 0], weight: [255, 0, 0, 0], masks: [0, 0, 0, 255], edge: 0.0, tangent: [0.0; 3], cover: [0; 4],
+    /// Надевает сетку на человека. `rest`: место точки на нейтральном теле, у ремня вместо него место вдоль ремня. `masks`: что нужно шейдеру.
+    fn fit(&self, queue: &wgpu::Queue, points: &[Vec3], normals: &[Vec3], rest: &[Vec3], masks: impl Fn(usize) -> [u8; 4]) {
+        let fixed: Vec<Fixed> = rest.iter().enumerate().map(|(i, a)| Fixed {
+            rest: (*a).into(), bone: [self.bone, 0, 0, 0], weight: [255, 0, 0, 0], masks: masks(i), edge: 0.0, tangent: [0.0; 3], cover: [0; 4],
         }).collect();
-        queue.write_buffer(&self.piece.moving, 0, bytemuck::cast_slice(&moving(&strap.points, &strap.normals, None)));
+        queue.write_buffer(&self.piece.moving, 0, bytemuck::cast_slice(&moving(points, normals, None)));
         queue.write_buffer(&self.piece.fixed, 0, bytemuck::cast_slice(&fixed));
     }
 }

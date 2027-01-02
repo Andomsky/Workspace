@@ -589,13 +589,16 @@ impl App {
         if group == Group::Hair {
             self.hair(ui);
         }
-        if group == Group::Brows && self.saved.person.age >= growth::TRIMMED {
-            heading(ui, "Уход");
-            if let Some(trimmed) = widgets::chips(ui, "trimmed brows", &[(false, "Естественные"), (true, "Подправленные")], Some(self.saved.person.trimmed_brows)) {
-                self.saved.person.trimmed_brows = trimmed;
-                self.tuned("trimmed_brows", "Уход за бровями");
+        if group == Group::Brows {
+            if self.saved.person.age >= growth::TRIMMED {
+                heading(ui, "Уход");
+                if let Some(trimmed) = widgets::chips(ui, "trimmed brows", &[(false, "Естественные"), (true, "Подправленные")], Some(self.saved.person.trimmed_brows)) {
+                    self.saved.person.trimmed_brows = trimmed;
+                    self.tuned("trimmed_brows", "Уход за бровями");
+                }
+                note(ui, "Форма бровей достаётся от предков и у мужчин и женщин одна. Подправленные чуть тоньше и ровнее, детям это не передаётся.");
             }
-            note(ui, "Форма бровей достаётся от предков и у мужчин и женщин одна. Подправленные чуть тоньше и ровнее, детям это не передаётся.");
+            note(ui, "На лоб брови не залезут: выше, чем у живых людей, они не поднимаются, а под низким лбом и сильными дугами им ещё теснее.");
         }
         self.palettes(ui, group);
         let parts: Vec<Part> = Part::shown(group).collect();

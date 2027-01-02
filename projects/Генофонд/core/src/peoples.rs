@@ -92,8 +92,10 @@ fn own_spread(s: Slider) -> f32 {
     match s {
         EyeSpacing | NoseWidth | ChinForward => 6.0,
         FaceLength | JawWidth | NoseLength | MouthWidth | EyeSize => 8.0,
-        // Надбровные дуги: у большинства мягкие, у немногих крепкие. Десять единиц это 0,7 мм выступа. Разброс мой, обмеры Хауэллса ждём.
-        NoseBridge | NoseTip | Cheekbones | ChinShape | ForeheadHeight | BrowRidge => 10.0,
+        NoseBridge | NoseTip | Cheekbones | ChinShape | ForeheadHeight => 10.0,
+        // Надбровные дуги: у большинства мягкие, у немногих крепкие. 14 единиц это 1 мм выступа. У живых надпереносье гуляет ещё сильнее, на 1,7–2,3 мм
+        // (120 японцев и окинавцев, Miyazato и др., 2014), но владелец просил мягкие дуги у большинства (02.01.2027).
+        BrowRidge => 14.0,
         EyeTilt => 13.0,
         Lashes => 20.0,
         LipShape | LipEnds | LipLine | LipSplit | BowWidth | UpperLip | LowerLip => 12.0,

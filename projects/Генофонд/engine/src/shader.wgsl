@@ -14,8 +14,8 @@ struct Scene {
     trousers: vec4f,   // w: в коротких штанах
     boots: vec4f,      // w: насколько велик живот
     trim: vec4f,       // w: в короткой рубахе
-    brow: vec4f,       // половина толщины (с минусом: брови подправлены), подъём дуги, наклон, где кончается хвост
-    brow_more: vec4f,  // где начинается бровь, закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски
+    brow: vec4f,       // длина брови и половина ширины её полоски в миллиметрах, подправлена ли, взрослый ли мужчина
+    hairline: vec4f,   // закраска кожи под волосами, место пробора (9: нет), щетина вокруг причёски
     marks: vec4f,      // веснушки, закраска под бородой, место отметин, закраска под усами
     age: vec4f,        // крупные морщины, мелкие морщины, сколько родинок, пигментные пятна
     gaze: vec4f,       // взгляд в координатах головы; w: вид ресниц
@@ -25,6 +25,7 @@ struct Scene {
     pelt: array<vec4f, 2>, // волосы на теле: грудь, дорожка, живот, спина; руки, ноги, насколько голова запрокинута над согнутой спиной, белые брови альбиноса
     squint: vec4f,     // косоглазие: на сколько ещё повёрнут правый глаз и левый
     freckles: array<vec4f, 2>, // сколько веснушек: нос, щёки, лоб, подбородок; тело, доля седины, щетина на лице
+    brow_half: array<vec4f, 2>, // половина толщины брови, мм, на восьми равных шагах от носа к виску (engine/src/brow.rs)
     // Витилиго (engine/src/marks.rs): предел, сторона, размах неровностей, сколько очагов; очаги; рисунок края.
     patch_reach: vec4f,
     patch_centres: array<vec4f, 20>,
@@ -505,32 +506,6 @@ fn bleached(p: vec3f) -> f32 {
     return max(step(order, reach.x), 0.35 * step(order, reach.x + 0.018));
 }
 
-/// Сколько брови в этой точке, 0..1.
-fn brow(p: vec3f) -> f32 {
-    if (p.z < 0.75 || abs(p.y - 7.6) > 0.35) { return 0.0; }
-    let x = abs(p.x);
-    // Бровь лежит под надбровной дугой: у носа на 4–7 мм ниже её гребня, вершиной почти на нём (владелец, 02.01.2027; средние лица, расчёты/лицо/лоб.py).
-    // Начало у носа, вершина над наружным краем радужки, хвост за углом глаза: места сняты со средних лиц (KNOWLEDGE.md).
-    let start = scene.brow_more.x;
-    let u = (x - start) / (scene.brow.w - start);
-    if (u < -0.05 || u > 1.05) { return 0.0; }
-    let t = clamp(u, 0.0, 1.0);
-    // Одна плавная дуга без перегибов: круче всего у носа, к вершине всё положе, а хвост опускается всё быстрее.
-    let rise = scene.brow.y;
-    let before = max(0.60 - t, 0.0) / 0.60;
-    let past = max(t - 0.60, 0.0) / 0.40;
-    let line = 7.544 + scene.freckles[1].w - 0.35 * rise + rise * (1.0 - before * before) - (0.014 + 0.72 * rise) * pow(past, 1.8) + scene.brow.z * (t - 0.45);
-    let trimmed = scene.brow.x < 0.0;
-    let half = abs(scene.brow.x) * (0.66 + 0.34 * smoothstep(0.0, 0.25, t)) * (1.0 - 0.82 * smoothstep(0.45, 1.0, t));
-    // Волоски у носа растут вверх, дальше ложатся к виску. У носа бровь тоньше и мягче, но не рвётся на отдельные чёрточки.
-    let lie = mix(35.0, 95.0, smoothstep(0.0, 0.35, t));
-    // У подправленных бровей край ровнее: лишние волоски убраны, но сами волоски те же.
-    let strokes = mix(0.5, noise(vec2f(x * 110.0 - (p.y - line) * lie, (p.y - line) * 24.0)), select(1.0, 0.55, trimmed));
-    let ends = smoothstep(-0.05, 0.10, u + 0.05 * (strokes - 0.5)) * (1.0 - smoothstep(0.80, 0.98, u));
-    let d = abs(p.y - line);
-    return ends * mix(0.55, 1.0, smoothstep(0.0, 0.22, t)) * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes), half * (0.80 + 0.40 * strokes) + 0.005, d));
-}
-
 /// Насколько щетина закрывает кожу. В первые дни видны отдельные чёрточки, через пару недель волоски смыкаются, и у черноволосого
 /// бритая голова уже тёмная. `grown`: насколько отросла, `hairs`: случайное число этой чёрточки.
 fn cover(grown: f32, hairs: f32) -> f32 {
@@ -725,10 +700,10 @@ fn painted(p: vec3f, reach: f32) -> f32 {
     let temple = spot(q, vec2f(0.640, 7.560), vec2f(0.130, 0.170));
     // Под глазами кожа тоньше и темнее.
     let tired = spot(q, vec2f(0.270, 7.235), vec2f(0.150, 0.050));
-    // Мужской взгляд собранный: у переносицы две складки, над ней поперечная. С годами они глубже.
-    let man = clamp(-scene.freckles[1].w / 0.036, 0.0, 1.0);
+    // Мужской взгляд собранный: у переносицы две складки, над ней поперечная. В двадцать лет их почти нет, с годами они глубже.
+    let man = scene.brow.w;
     let frown = exp(-pow((q.x - 0.058 - 0.10 * max(q.y - 7.52, 0.0)) / 0.014, 2.0)) * smoothstep(7.44, 7.50, q.y) * (1.0 - smoothstep(7.60, 7.68, q.y)) + 0.6 * spot(q, vec2f(0.0, 7.425), vec2f(0.060, 0.012));
-    return min((0.22 + 0.16 * scene.age.x) * man * frown + 0.20 * wing + 0.90 * nostril + 0.18 * under_nose + 0.46 * under_lip + 0.30 * philtrum + 0.44 * socket + years * (0.18 * fold + 0.20 * hollow + 0.12 * temple + 0.16 * tired) + (1.0 - years) * 0.05 * (fold + hollow), 1.0)
+    return min((0.06 + 0.16 * years + 0.16 * scene.age.x) * man * frown + 0.20 * wing + 0.90 * nostril + 0.18 * under_nose + 0.46 * under_lip + 0.30 * philtrum + 0.44 * socket + years * (0.18 * fold + 0.20 * hollow + 0.12 * temple + 0.16 * tired) + (1.0 - years) * 0.05 * (fold + hollow), 1.0)
         * smoothstep(0.98, 1.10, reach);
 }
 
@@ -1084,7 +1059,7 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let head = raw.rest.y > 5.5 && abs(raw.rest.x) < 1.2;
     let side_uv = side_view(raw.local);
     let head_uv = around_head(raw.rest);
-    // На губах и бровях пиксель вдвое мельче: в двух миллиметрах потерялся бы изгиб края и волоски.
+    // На губах и веках пиксель вдвое мельче: в двух миллиметрах потерялись бы изгиб края и складка.
     // Тело крупнее головы, и пиксель на нём крупнее: 4 мм. На руках от локтя, стопах, сосках и пупке 2 мм, как на лице.
     let chest = min(length(vec2f(abs(raw.rest.x) - 1.005, raw.rest.y - 3.925)), length(raw.rest.xy - vec2f(0.0, NAVEL))) < 0.20 && raw.rest.z > 0.8;
     // У старых мелкая сетка морщин по всему телу: на крупном пикселе она стала бы полосами.
@@ -1093,11 +1068,11 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
     let coarse = to_texel(select(side_uv * body_pixels, head_uv * SKIN_PIXELS, head));
     let fine = to_texel(head_uv * EYE_PIXELS);
     let on_mouth = head && raw.masks.x > 0.36 && raw.rest.z > 0.9;
-    let on_brow = head && abs(raw.rest.y - 7.60) < 0.20 && abs(raw.rest.x) < 0.62 && raw.rest.z > 0.75;
+    let on_lid = head && abs(raw.rest.y - 7.52) < 0.12 && abs(raw.rest.x) < 0.62 && raw.rest.z > 0.75;
     // Ногти тоже мелкие: на пальцах ног в двух миллиметрах от них остались бы клочки.
     let on_nail = nail(vec3f(abs(raw.rest.x), raw.rest.yz)).z > 0.5;
     let finest = to_texel(side_uv * EYE_PIXELS);
-    let in = snapped(raw, select(select(coarse, fine, on_mouth || on_brow), finest, on_nail));
+    let in = snapped(raw, select(select(coarse, fine, on_mouth || on_lid), finest, on_nail));
     let p = in.rest;
     let face = p.y > 5.5 && abs(p.x) < 1.2;
     // Без пигмента кожа молочно-белая, чуть розовая: одинаковая у людей любого тона.
@@ -1207,21 +1182,17 @@ fn fs_skin(raw: Pixel) -> @location(0) vec4f {
         // Кожа под причёской: чтобы между прядями не светилась лысина. Здесь просвечивает не краска,
         // а гуща тёмных корней, поэтому цвет глубокий и в тени. Вдоль пробора корни светлее, и видно
         // мелкие волоски: сам пробор в один пиксель.
-        let away = abs(p.x - scene.brow_more.z - 0.012 * (noise(vec2f(p.z * 9.0, 3.0)) - 0.5));
+        let away = abs(p.x - scene.hairline.y - 0.012 * (noise(vec2f(p.z * 9.0, 3.0)) - 0.5));
         let parting = (1.0 - smoothstep(0.006, 0.014, away)) * step(7.9, p.y) * smoothstep(-0.30, -0.10, p.z);
         let bare = 1.0 - smoothstep(0.10, 0.35, in.masks.z);                  // на ушах волосы не растут
-        scalp = scene.brow_more.y * smoothstep(-0.03, 0.07, zones.x + torn) * bare;
-        let fuzz = cover(scene.brow_more.w, hairs) * smoothstep(-0.05, 0.05, zones.y + 0.10 * (hairs - 0.6)) * bare * (1.0 - scalp) * (1.0 - on_cheek);
+        scalp = scene.hairline.x * smoothstep(-0.03, 0.07, zones.x + torn) * bare;
+        let fuzz = cover(scene.hairline.z, hairs) * smoothstep(-0.05, 0.05, zones.y + 0.10 * (hairs - 0.6)) * bare * (1.0 - scalp) * (1.0 - on_cheek);
         color = mix(color, scene.hair.rgb * 0.62 + scene.skin.rgb * 0.06, fuzz);
         let roots = 0.75 + 0.50 * hash(floor(head_uv * CLOTH_PIXELS) + 9.5);
         let deep = scene.hair.rgb * mix(0.62, 0.30 * roots, scalp);
         color = mix(color, mix(deep, scene.hair.rgb * 0.55 + scene.skin.rgb * 0.22, parting * (0.45 + 0.55 * hairs)), min(scalp * 1.15, 0.97));
         mirror *= 1.0 - max(max(min(beard, 1.0) * 0.8, fuzz * 0.8), scalp);
         scalp = max(scalp, max(fuzz * 0.7, min(beard, 1.0) * thick));             // под гущей волос кожа не светится
-        let b = brow(p);
-        // В пятне витилиго волоски тоже белые.
-        color = mix(color, mix(scene.hair.rgb * mix(0.46, 0.92, scene.pelt[1].w), vec3f(0.78, 0.74, 0.70), step(0.9, pale)), b * 0.94 * scene.sky_bottom.w);
-        mirror *= 1.0 - b;
     }
     // Шея общая: от челюсти к плечам рисунок лица плавно сменяется рисунком тела, и границы не видно.
     let trunk = select(1.0, smoothstep(6.42, 5.72, p.y), face);
@@ -1342,6 +1313,47 @@ fn fs_lash(in: Pixel) -> @location(0) vec4f {
     let color = mix(mix(scene.hair.rgb * 0.28, vec3f(0.018, 0.013, 0.012), 0.58), scene.hair.rgb * 0.85, scene.pelt[1].w);
     let s = Surface(color, vec3f(0.2), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
     return vec4f(screen(lit(s, in.normal, in.world)), ink);
+}
+
+// --- Брови ---------------------------------------------------------------------------
+// Отдельная полоска со своей сеткой (engine/src/brow.rs). Всё в миллиметрах: вдоль брови от носа к виску и поперёк от её середины.
+
+/// На сколько полоска длиннее самой брови с каждого конца.
+const BROW_SPARE = 0.04;
+
+/// Сколько волос в этом месте брови, 0..1. `side`: левая или правая, чтобы волоски не повторялись зеркально.
+fn brow_hair(at: vec2f, side: f32, far: f32) -> f32 {
+    let u = at.x / scene.brow.x;
+    let t = clamp(u, 0.0, 1.0);
+    let k = min(u32(t * 7.0), 6u);
+    let half = mix(scene.brow_half[k / 4u][k % 4u], scene.brow_half[(k + 1u) / 4u][(k + 1u) % 4u], t * 7.0 - f32(k));
+    // Волоски у носа растут вверх, дальше ложатся к виску.
+    let lie = mix(0.30, 0.83, smoothstep(0.0, 0.35, t));
+    // У подправленных бровей край ровнее: лишние волоски убраны, но сами волоски те же. Издалека отдельных волосков не видно.
+    let grain = select(1.0, 0.55, scene.brow.z > 0.5) * (1.0 - smoothstep(0.7, 2.0, far));
+    let strokes = mix(0.5, noise(vec2f(at.x * 0.96 - at.y * lie + side * 37.0, at.y * 0.21)), grain);
+    let ends = smoothstep(-0.03, 0.09, u + 0.05 * (strokes - 0.5)) * (1.0 - smoothstep(0.82, 1.0, u));
+    // Волосков больше всего в середине, у носа их втрое меньше, к хвосту редеют: так на средних лицах живых людей.
+    let thickness = mix(0.34, 1.0, smoothstep(0.0, 0.36, t)) * mix(1.0, 0.72, smoothstep(0.60, 1.0, t));
+    // Сквозь волоски просвечивает кожа: сплошная заливка смотрелась бы наклейкой.
+    return ends * thickness * mix(0.66, 1.06, strokes) * (1.0 - smoothstep(half * (0.35 + 0.40 * strokes) - far * 0.5, half * (0.80 + 0.40 * strokes) + 0.5 + far * 0.5, abs(at.y)));
+}
+
+@fragment
+fn fs_brow(in: Pixel) -> @location(0) vec4f {
+    let at = vec2f((in.masks.x * (1.0 + 2.0 * BROW_SPARE) - BROW_SPARE) * scene.brow.x, (in.masks.y * 2.0 - 1.0) * scene.brow.y);
+    let side = step(0.0, in.rest.x);
+    let wide = max(fwidth(at), vec2f(1e-4));
+    let far = max(wide.x, wide.y);
+    // Пиксели рисунка по миллиметру, как на губах. Вблизи они чёткие, а граница между ними сглажена на одну точку экрана.
+    let cell = floor(at - 0.5) + 0.5;
+    let f = clamp((fract(at - 0.5) - 0.5) / min(wide, vec2f(1.0)) + 0.5, vec2f(0.0), vec2f(1.0));
+    let low = mix(brow_hair(cell, side, far), brow_hair(cell + vec2f(1.0, 0.0), side, far), f.x);
+    let top = mix(brow_hair(cell + vec2f(0.0, 1.0), side, far), brow_hair(cell + vec2f(1.0, 1.0), side, far), f.x);
+    // В пятне витилиго волоски тоже белые, у альбиноса светлые.
+    let color = mix(scene.hair.rgb * mix(0.60, 0.92, scene.pelt[1].w), vec3f(0.78, 0.74, 0.70), step(0.9, bleached(in.rest)));
+    let s = Surface(color, vec3f(0.2), vec3f(0.0), 1.0, 1.0, vec3f(0.0), 0.0);
+    return vec4f(screen(lit(s, in.normal, in.world)), mix(low, top, f.y) * 0.94 * scene.sky_bottom.w);
 }
 
 // --- Волосы --------------------------------------------------------------------------

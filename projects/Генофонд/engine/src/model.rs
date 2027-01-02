@@ -122,6 +122,8 @@ pub struct Model {
     pub marks: Marks,
     /// Кромки век и губ.
     pub seams: Seams,
+    /// Место под бровь: где на коже лежит каждая строка сетки.
+    pub brows: crate::brow::Brows,
     /// Бока тела и одежды: мимо них проходят руки.
     pub flanks: Flanks,
     /// Кожа вокруг каждой кости: по ней меряем толщину рук и ног (`touch::sleeves`).
@@ -313,6 +315,7 @@ impl Model {
             crease: Default::default(),
             relief: Relief::new(&rest, skin, &masks, &sliders, |s, side| ruler.reach(race, s, side)),
             marks: Marks::new(&rest, skin, &masks),
+            brows: crate::brow::Brows::new(&rest, skin),
             sleeves: crate::touch::sleeves(&bones, &bone, &weight, corners("skin").to_vec()),
             flanks: Flanks::new(&rest, &bones, &bone, &weight, [&["shirt", "skirt", "trousers"][..], &["skin", "shorts", "top", "suit"]].map(|worn| worn.iter().flat_map(|part| corners(part)).copied().collect())),
             torso: Torso::new(&rest, |i| fat_places[i][4], &layers),

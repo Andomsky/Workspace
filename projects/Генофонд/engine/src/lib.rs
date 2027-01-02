@@ -2,6 +2,7 @@
 
 pub mod anatomy;
 mod blend;
+mod brow;
 pub mod camera;
 mod contour;
 mod crease;

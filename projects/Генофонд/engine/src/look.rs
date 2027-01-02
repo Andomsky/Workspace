@@ -4,10 +4,10 @@ use crate::camera::Camera;
 use crate::hair::Cut;
 use crate::marks::CENTRES;
 use crate::pose;
-use crate::shape::{Shape, three};
+use crate::shape::Shape;
 use bytemuck::{Pod, Zeroable};
 use genofond_core::person::ADULT;
-use genofond_core::{Aging, Part, Pelt, Person, Sex, Slider, albinism, growth, marks, squint};
+use genofond_core::{Aging, Pelt, Person, Sex, Slider, albinism, growth, marks, squint};
 use glam::{Mat4, Vec3};
 
 /// То же, что struct Scene в shader.wgsl.
@@ -27,7 +27,7 @@ pub struct Scene {
     boots: [f32; 4],
     trim: [f32; 4],
     brow: [f32; 4],
-    brow_more: [f32; 4],
+    hairline: [f32; 4],
     marks: [f32; 4],
     age: [f32; 4],
     gaze: [f32; 4],
@@ -37,6 +37,7 @@ pub struct Scene {
     pelt: [[f32; 4]; 2],
     squint: [f32; 4],
     freckles: [[f32; 4]; 2],
+    brow_half: [[f32; 4]; 2],
     patch_reach: [f32; 4],
     patch_centres: [[f32; 4]; CENTRES],
     patch_cloud: [f32; 4],
@@ -91,6 +92,11 @@ fn with(c: Vec3, w: f32) -> [f32; 4] {
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Насколько лицо ещё детское: 1 у малыша, 0 у взрослого.
+pub(crate) fn childlike(age: f32) -> f32 {
+    1.0 - smooth(4.0, 17.0, age)
 }
 
 fn along(points: &[(f32, [u8; 3])], x: f32) -> Vec3 {
@@ -187,13 +193,9 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
     let pelt = Pelt::of(p);
     let skin = skin_color(p);
     let hair = hair_color(p);
-    let child = 1.0 - smooth(4.0, 17.0, p.age);
+    let child = childlike(p.age);
     let male = if p.sex == Sex::Male { 1.0 } else { 0.0 };
     let part = |s: Slider| p.get(s) / 100.0;
-    // Брови рисуем, а не лепим, но общий предел крайностей лица действует и на них.
-    let brow = |s: Slider| p.signed(s) * shape.kept[s as usize];
-    let set = |s: Slider| 50.0 + 50.0 * brow(s);
-
     // Солнце светит на весь рост, но чем ближе камера, тем плотнее карта теней.
     let radius = (camera.distance * 0.32).clamp(1.6, shape.height_cm * 0.062);
     let centre = camera.target;
@@ -202,16 +204,6 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         * Mat4::look_at_rh(centre + from * 30.0, centre, Vec3::Y);
 
     let lips = skin * Vec3::new(0.76, 0.33, 0.33) + Vec3::new(0.030, 0.0, 0.004);
-    // Форма бровей у мужчин и женщин одна: её задают гены. Мужские чуть гуще и лежат на два миллиметра ниже, вместе с краем глазницы (320 человек).
-    // У монголоидов бровь выше над глазом.
-    // Подправленные тоньше на пятую часть, убирают их снизу, поэтому дуга кажется чуть выше.
-    let trimmed = growth::trimmed_brows(p) as u8 as f32;
-    let natural = (0.013 + 0.042 * set(Slider::BrowThickness) / 100.0) * (0.98 + 0.12 * male) * (1.0 - 0.30 * child);
-    let brows = natural * (1.0 - 0.22 * trimmed);
-    // При 0 брови прямые, при 100 крутая дуга. Обычная поднимается от носа к вершине на 6 мм, у монголоидов на 8, и хвост у них не опускается:
-    // так у средних лиц турок и японцев (расчёты/лицо/лоб.py).
-    let [_, asian, _] = p.base(Part::Brows);
-    let rise = three(set(Slider::BrowCurve), [0.010, 0.057 - 0.007 * asian, 0.090]) + 0.004 * trimmed;
     let gaze = Vec3::new(eyes.gaze[0].sin(), eyes.gaze[1].sin(), 1.0).normalize();
     let [shirt, trousers, boots] = p.clothes.map(linear);
     Scene {
@@ -227,13 +219,12 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         trousers: with(trousers, (outfit == Outfit::Linen) as u8 as f32),
         boots: with(boots, ((shape.belly - 0.4) / 1.0).clamp(0.0, 1.0)),
         trim: with(shirt.lerp(Vec3::new(0.62, 0.50, 0.30), 0.72), (outfit == Outfit::Linen && p.sex == Sex::Female) as u8 as f32),
-        // Минус у толщины: брови подправлены.
-        brow: [if trimmed > 0.0 { -brows } else { brows }, rise, 0.07 * brow(Slider::BrowAngle) + 0.018 + 0.039 * asian, 0.578 + 0.07 * brow(Slider::BrowLength)],
-        brow_more: [
-            three(set(Slider::BrowSpacing), [0.012, 0.096, 0.165]) + 0.008 * trimmed,
+        brow: [shape.brows.size[0], shape.brows.size[1], growth::trimmed_brows(p) as u8 as f32, male * (1.0 - child)],
+        hairline: [
             (0.80 + 0.20 * part(Slider::HairVolume)) * growth::scalp(p.age),
             parting(growing[0].map_or("", |g| g.0)),
             growing[0].map_or(0.0, |g| g.1.shade).max(0.85 * growth::stubble(p.unshaven)) * growth::scalp(p.age),
+            0.0,
         ],
         marks: [marks::freckles(p), under(growing[1], p), part(Slider::MolePlace), under(growing[2], p)],
         age: [aging.coarse, aging.fine, shape.moles.len().min(MOLES) as f32, aging.spots],
@@ -247,7 +238,8 @@ pub fn scene(p: &Person, shape: &Shape, camera: &Camera, aspect: f32, eyes: Eyes
         pelt: [[pelt.chest, pelt.trail, pelt.belly, pelt.back], [pelt.arms, pelt.legs, ((pose::stoop(p) - 0.1) / 0.8).clamp(0.0, 1.0), if albinism::kind(p) < 2 { albinism::amount(p) } else { 0.0 }]],
         // Косоглазие: куда ещё повёрнуты правый и левый глаз.
         squint: { let [right, left] = squint::angles(p); [right[0].sin(), right[1].sin(), left[0].sin(), left[1].sin()] },
-        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), (0.042 * asian - 0.022 * male) * (1.0 - child) + 0.6 * (natural - brows)]] },
+        freckles: { let [nose, cheeks, forehead, chin, body] = marks::freckle_places(p); [[nose, cheeks, forehead, chin], [body, gray(p), 0.80 * (0.35 + 0.65 * part(Slider::BeardDensity)) * growth::face_stubble(p), 0.0]] },
+        brow_half: std::array::from_fn(|k| std::array::from_fn(|i| shape.brows.half[k * 4 + i])),
         patch_reach: shape.patches.reach.to_array(),
         patch_centres: shape.patches.centres.map(|c| c.to_array()),
         patch_cloud: shape.patches.cloud.to_array(),
